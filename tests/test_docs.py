@@ -240,6 +240,52 @@ def test_reusable_workflow_requires_an_explicit_scar_version():
     assert "x-release-please-version" not in WORKFLOW.read_text(encoding="utf-8")
 
 
+def _job_runners() -> dict[str, str]:
+    """Raw ``runs-on`` value of every job in the reusable workflow."""
+    lines, start, end, _ = _yaml_path(WORKFLOW.read_text(encoding="utf-8"), "jobs")
+    runners: dict[str, str] = {}
+    child = job = None
+    for line in lines[start:end]:
+        if not _significant(line):
+            continue
+        depth = _indent(line)
+        if child is None:
+            child = depth
+        name, _, rest = line.strip().partition(":")
+        if depth == child:
+            job = name
+            runners[job] = ""
+        elif depth == child + 2 and name == "runs-on":
+            runners[job] = rest.split(" #", 1)[0].strip()
+    return runners
+
+
+def test_reusable_workflow_never_decides_the_callers_runner():
+    """#454: callers on self-hosted runners could not adopt the workflow while
+    its jobs hard-coded ubuntu-latest. The invariant is that no job picks the
+    infrastructure, so this walks every job: a third job cannot slip one in."""
+    runners = _job_runners()
+    assert len(runners) >= 2, "expected the lint and review-queue jobs"
+    for job, value in runners.items():
+        assert value == "${{ fromJSON(inputs.runs-on) }}", (
+            f"job {job!r} must take runs-on from the runs-on input, got {value!r}"
+        )
+
+
+def test_runs_on_input_defaults_to_the_hosted_runner_as_json():
+    """The input is a JSON string so one input carries a label or a list. The
+    default must parse to the old hard-coded runner (no change for callers)."""
+    spec = _workflow_inputs()["runs-on"]
+    assert spec["type"] == "string"
+    assert spec["required"] == "false"
+    raw = re.search(
+        r"(?m)^      runs-on:\n(?:        .*\n)*?        default: (.+)$",
+        WORKFLOW.read_text(encoding="utf-8"),
+    )
+    assert raw, "runs-on input has no default"
+    assert json.loads(raw.group(1).strip().strip("'")) == "ubuntu-latest"
+
+
 def test_action_version_defaults_to_the_release_that_ships_the_file():
     """action.yml sits outside .github/, so release-please keeps its default
     current (and this test fails on a release PR that missed it)."""

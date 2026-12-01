@@ -53,11 +53,18 @@ on:
         type: string
         required: false
         default: ''
+      runs-on:
+        description: >-
+          Runner for every job, as a JSON value: a single label such as
+          '"self-hosted"' or a list such as '["self-hosted", "linux"]'.
+        type: string
+        required: false
+        default: '"ubuntu-latest"'
 
 jobs:
   lint:
     name: scar lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     permissions:
       contents: read
     env:
@@ -88,7 +95,7 @@ jobs:
   review-queue:
     name: scar review queue
     if: ${{ inputs.review-queue }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     # No permissions: block on purpose. A called workflow can only narrow what
     # the caller grants, and a job that asked for issues: write here would make
     # every caller grant it, queue or not. This job uses the calling job's
