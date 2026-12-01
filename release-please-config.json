@@ -9,6 +9,14 @@
           "type": "json",
           "path": "plugin/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "generic",
+          "path": ".github/workflows/scar.yml"
+        },
+        {
+          "type": "generic",
+          "path": "action.yml"
         }
       ]
     }
