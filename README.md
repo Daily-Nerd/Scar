@@ -95,26 +95,37 @@ Both hooks assume `.scars/` already exists (`scar init`) and `language: python`
 installs this package into pre-commit's own isolated venv — no separate
 `scar` install required on the machine running the hook.
 
-SCAR also ships a composite GitHub Action (`action.yml`, repo root) for
-CI without pre-commit:
+For GitHub Actions, call the reusable workflow instead of copying YAML. It runs
+`scar lint --fail-orphans` by default, and can add `scar sweep` and the rolling
+review queue:
 
 ```yaml
-# .github/workflows/scar.yml
-- uses: Daily-Nerd/Scar@main   # or pin a tag, e.g. @v0.11.0 (release-please)
-  with:
-    fail-orphans: 'true'   # default; set 'false' to only fail on parse errors
-    fail-partial-rot: 'false'   # opt in; also fail when a scar has a dead anchor among live ones
-    version: ''             # empty = latest scar-cli from PyPI; or pin e.g. '0.11.0'
-    args: ''                # extra args appended to `scar lint`
+jobs:
+  scar:
+    uses: Daily-Nerd/Scar/.github/workflows/scar.yml@vX.Y.Z   # a release tag, or its full commit SHA
 ```
 
-`@main` always tracks the latest commit; releases are tagged `vX.Y.Z` via
-release-please, so pin a tag for reproducible CI.
+The ref is the whole pin: the workflow installs the `scar-cli` release it ships
+in, so the gate only changes when you change that line. Inputs and permissions
+are in the [CI docs](https://daily-nerd.github.io/Scar/agents#reusable-workflow).
+
+To add the lint gate to a job you already own, use the composite action
+(`action.yml`, repo root). Same pin rule, and check out with full history first:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0   # evidence-reachability checks need history
+- uses: Daily-Nerd/Scar@vX.Y.Z
+  with:
+    fail-orphans: 'true'        # default; set 'false' to only fail on parse errors
+    fail-partial-rot: 'false'   # opt in; also fail when a scar has a dead anchor among live ones
+```
 
 `scar lint --review-queue` prints a markdown checklist of scars that need a human
 (orphans, partial rot, symbol drift, unreachable evidence, passed `review_after`),
 empty when there are none. The docs have a scheduled-workflow recipe that keeps
-one rolling issue in sync with it: see [CI](https://daily-nerd.github.io/Scar/docs/agents#review-queue).
+one rolling issue in sync with it: see [CI](https://daily-nerd.github.io/Scar/agents#review-queue).
 
 ## Quality discipline
 

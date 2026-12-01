@@ -183,6 +183,47 @@ scar lint                                     # format, dead tripwires, overdue 
 
 Advisory by default everywhere; CI opts into strictness explicitly.
 
+### Reusable workflow
+
+On GitHub Actions, call Scar's reusable workflow instead of copying a recipe. Copies drift: each one picks its own pin and its own set of checks, and the old pins hide defects newer releases report.
+
+```yaml
+# .github/workflows/scar.yml in your repository
+name: Scar
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  scar:
+    uses: Daily-Nerd/Scar/.github/workflows/scar.yml@vX.Y.Z
+    with:
+      sweep: true
+```
+
+Replace `vX.Y.Z` with a release tag. Repos that pin actions by commit can use the tag's full commit SHA instead (`scar.yml@<40-char SHA>  # vX.Y.Z`). The ref is the whole pin: `scar-version` defaults to the release the workflow file ships in, so the gate changes only when you change that line. Bump the ref to upgrade, and read the changelog first, since a newer release can turn a scar that used to pass into a lint error.
+
+The workflow checks out your repository with `fetch-depth: 0` (evidence reachability needs history) and runs `scar` through `uvx`, with every input passed to the shell as an environment variable.
+
+| Input | Type | Default | What it does |
+|---|---|---|---|
+| `scar-version` | string | the release the file ships in | `scar-cli` version to install from PyPI. Override only to try a different release. |
+| `fail-orphans` | boolean | `true` | `scar lint --fail-orphans`: fail when every anchor of a scar resolves to nothing. |
+| `fail-partial-rot` | boolean | `false` | `scar lint --fail-partial-rot`: fail when a scar has a dead anchor among live ones. |
+| `sweep` | boolean | `false` | Also run `scar sweep --exit-code`: every armed `violation:` pattern over the whole tree. Runs even when lint failed. |
+| `review-queue` | boolean | `false` | Keep one rolling issue in sync with `scar lint --review-queue` (see [Review queue](#review-queue)). The calling job must grant `issues: write`. |
+| `timezone` | string | empty (UTC) | `TZ` used to compare `review_after` dates. |
+
+A called workflow can never have more token permissions than its caller grants. The lint job asks only for `contents: read`. The review queue job asks for nothing and uses the calling job's token as given, so a caller that never enables the queue never has to grant `issues: write`.
+
+For a job you already own, `action.yml` at the repository root is the lint-only building block (`uses: Daily-Nerd/Scar@vX.Y.Z`, inputs `fail-orphans`, `fail-partial-rot`, `version`, `args`). It follows the same pin rule and expects you to check out with `fetch-depth: 0` first.
+
+Checks not offered in CI, and why:
+
+- `scar lint --verify-promotion`: no repository has signing enabled yet, and a runner has no local trust setup for the verifier, so it can never report `verified` there (see [Verifying promotions](#verifying-promotions)).
+- `scar lint --fail-firing-review` and `scar stats`: both read the firing log, which lives on each developer's machine and is empty on a CI checkout.
+
 ### Signing promotions
 
 `promoted_by` is plain text, so anyone can write a name into it. When `.scars/config.json` names an org, `scar promote` asks a person to prove they are present for every scar it promotes, and refuses to write the scar without that proof. The config is a committed JSON file:
@@ -238,58 +279,24 @@ on:
     - cron: '0 7 * * 1'
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
-
 jobs:
-  queue:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # evidence-reachability checks need full history
-      - uses: astral-sh/setup-uv@v5
-      - name: Build the queue
-        # Keep lint's exit code, but let the next step run first: each run
-        # step is bash -e, so a bare failure would skip the issue sync.
-        run: |
-          set +e
-          uvx --from scar-cli scar lint --review-queue > queue.md
-          echo "status=$?" >> "$GITHUB_ENV"
-          exit 0
-      - name: Sync the rolling issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          label=scar-review-queue
-          gh label create "$label" --color BFD4F2 --description "Rolling Scar review queue" --force
-          issue=$(gh issue list --label "$label" --state all --limit 1 --json number,state)
-          number=$(jq -r '.[0].number // empty' <<<"$issue")
-          state=$(jq -r '.[0].state // empty' <<<"$issue")
-          if [ -s queue.md ]; then
-            if [ -z "$number" ]; then
-              gh issue create --title "Scar review queue" --label "$label" --body-file queue.md
-            else
-              gh issue edit "$number" --body-file queue.md
-              if [ "$state" = "CLOSED" ]; then gh issue reopen "$number"; fi
-            fi
-          elif [ -n "$number" ] && [ "$state" = "OPEN" ]; then
-            gh issue close "$number" --comment "Review queue is empty."
-          fi
-      - name: Fail the job if lint failed
-        if: env.status != '0'
-        run: exit 1
+  scar:
+    uses: Daily-Nerd/Scar/.github/workflows/scar.yml@vX.Y.Z
+    permissions:
+      contents: read
+      issues: write
+    with:
+      review-queue: true
 ```
 
-The queue step records lint's exit code instead of failing, the issue is synced, and the last step fails the job when lint did, so CI stays red and the issue stays current. The issue is rewritten from scar's output on every run, never duplicated, closed when the queue is empty and reopened when it is not. Its visibility follows the repository's: on a public repo the titles and file paths in the checklist are public too.
+The queue job records lint's exit code instead of failing, the issue is synced, and the last step fails the job when lint did, so CI stays red and the issue stays current. The issue is rewritten from scar's output on every run, never duplicated, closed when the queue is empty and reopened when it is not. Its visibility follows the repository's: on a public repo the titles and file paths in the checklist are public too. The same call also runs the lint gate with the inputs above, so a scheduled run reports orphans even on weeks with no pull requests.
 
-A `review_after` date is compared against the local date of the machine running the command, so a CI runner evaluates it in its own time zone, which is UTC on GitHub-hosted runners. Near midnight that can list a scar a few hours before `scar status` does on a developer's machine. If your team wants CI to match its calendar, set `TZ` on the step that builds the queue:
+A `review_after` date is compared against the local date of the machine running the command, so a CI runner evaluates it in its own time zone, which is UTC on GitHub-hosted runners. Near midnight that can list a scar a few hours before `scar status` does on a developer's machine. If your team wants CI to match its calendar, pass the `timezone` input:
 
 ```yaml
-      - name: Build the queue
-        env:
-          TZ: America/Mexico_City   # example value: use your team's zone
+    with:
+      review-queue: true
+      timezone: America/Mexico_City   # example value: use your team's zone
 ```
 
 ## Machine-readable docs

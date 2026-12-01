@@ -1,0 +1,135 @@
+# Scar's CI gate as a reusable workflow (#449). Call it, do not copy it:
+#
+#   jobs:
+#     scar:
+#       uses: Daily-Nerd/Scar/.github/workflows/scar.yml@vX.Y.Z
+#
+# The ref you pin is the whole definition of the gate: scar-version defaults to
+# the release this file ships in (release-please rewrites the marked line), so
+# the gate changes only when the caller changes that one line.
+#
+# Every input reaches the shell through env:. None is expanded inside a run:
+# script, where its value would be parsed as code.
+name: Scar
+
+on:
+  workflow_call:
+    inputs:
+      scar-version:
+        description: >-
+          scar-cli version to install from PyPI. Defaults to the release this
+          workflow file ships in; override only to test a different version.
+        type: string
+        required: false
+        default: '0.34.0' # x-release-please-version
+      fail-orphans:
+        description: Fail when any scar is orphan-detected (every anchor resolves to nothing).
+        type: boolean
+        required: false
+        default: true
+      fail-partial-rot:
+        description: Fail when any scar has a dead anchor among live ones.
+        type: boolean
+        required: false
+        default: false
+      sweep:
+        description: Also run `scar sweep --exit-code`, every armed violation pattern over the whole tree.
+        type: boolean
+        required: false
+        default: false
+      review-queue:
+        description: >-
+          Keep one rolling issue in sync with `scar lint --review-queue`. The
+          calling job must grant `issues: write`.
+        type: boolean
+        required: false
+        default: false
+      timezone:
+        description: >-
+          TZ used to compare review_after dates. Empty means the runner's zone,
+          which is UTC on GitHub-hosted runners.
+        type: string
+        required: false
+        default: ''
+
+jobs:
+  lint:
+    name: scar lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      SCAR_VERSION: ${{ inputs.scar-version }}
+      TZ: ${{ inputs.timezone || 'UTC' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0   # evidence-reachability checks need full history
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+
+      - name: scar lint
+        env:
+          FAIL_ORPHANS: ${{ inputs.fail-orphans }}
+          FAIL_PARTIAL_ROT: ${{ inputs.fail-partial-rot }}
+        run: |
+          set -- lint
+          if [ "$FAIL_ORPHANS" = "true" ]; then set -- "$@" --fail-orphans; fi
+          if [ "$FAIL_PARTIAL_ROT" = "true" ]; then set -- "$@" --fail-partial-rot; fi
+          uvx --from "scar-cli==$SCAR_VERSION" scar "$@"
+
+      # Runs even when lint failed, so one red run reports both.
+      - name: scar sweep
+        if: ${{ !cancelled() && inputs.sweep }}
+        run: uvx --from "scar-cli==$SCAR_VERSION" scar sweep --exit-code
+
+  review-queue:
+    name: scar review queue
+    if: ${{ inputs.review-queue }}
+    runs-on: ubuntu-latest
+    # No permissions: block on purpose. A called workflow can only narrow what
+    # the caller grants, and a job that asked for issues: write here would make
+    # every caller grant it, queue or not. This job uses the calling job's
+    # token as given, so a caller that enables the queue grants issues: write.
+    env:
+      SCAR_VERSION: ${{ inputs.scar-version }}
+      TZ: ${{ inputs.timezone || 'UTC' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0   # evidence-reachability checks need full history
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+
+      - name: Build the queue
+        # Keep lint's exit code, but let the next step run first: each run
+        # step is bash -e, so a bare failure would skip the issue sync.
+        run: |
+          set +e
+          uvx --from "scar-cli==$SCAR_VERSION" scar lint --review-queue > queue.md
+          echo "status=$?" >> "$GITHUB_ENV"
+          exit 0
+
+      - name: Sync the rolling issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          label=scar-review-queue
+          gh label create "$label" --color BFD4F2 --description "Rolling Scar review queue" --force
+          issue=$(gh issue list --label "$label" --state all --limit 1 --json number,state)
+          number=$(jq -r '.[0].number // empty' <<<"$issue")
+          state=$(jq -r '.[0].state // empty' <<<"$issue")
+          if [ -s queue.md ]; then
+            if [ -z "$number" ]; then
+              gh issue create --title "Scar review queue" --label "$label" --body-file queue.md
+            else
+              gh issue edit "$number" --body-file queue.md
+              if [ "$state" = "CLOSED" ]; then gh issue reopen "$number"; fi
+            fi
+          elif [ -n "$number" ] && [ "$state" = "OPEN" ]; then
+            gh issue close "$number" --comment "Review queue is empty."
+          fi
+
+      - name: Fail the job if lint failed
+        if: env.status != '0'
+        run: exit 1

@@ -21,6 +21,8 @@ jobs:
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # scar lint's evidence-reachability checks need history
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -82,9 +84,15 @@ jobs:
 
       # Dogfood: the repo's own scar graph must always parse and lint clean.
       # A malformed scar silently never fires (the daimon 0004 incident) —
-      # this gate makes that class of rot unmergeable.
+      # this gate makes that class of rot unmergeable. It runs the code under
+      # review (uv run), not a release, and is at least as strict as the
+      # reusable workflow's defaults (.github/workflows/scar.yml, #449): an
+      # orphaned scar fails, and every armed violation pattern is swept.
       - name: scar lint
-        run: uv run scar lint
+        run: uv run scar lint --fail-orphans
+
+      - name: scar sweep
+        run: uv run scar sweep --exit-code
 
   lint:
     name: lint (ruff)
