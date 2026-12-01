@@ -103,10 +103,12 @@ review queue:
 jobs:
   scar:
     uses: Daily-Nerd/Scar/.github/workflows/scar.yml@vX.Y.Z   # a release tag, or its full commit SHA
+    with:
+      scar-version: X.Y.Z   # required: the same release as the ref
 ```
 
-The ref is the whole pin: the workflow installs the `scar-cli` release it ships
-in, so the gate only changes when you change that line. Inputs and permissions
+The ref and `scar-version` are the pin, so the gate only changes when you
+change those two lines. Inputs and permissions
 are in the [CI docs](https://daily-nerd.github.io/Scar/agents#reusable-workflow).
 
 To add the lint gate to a job you already own, use the composite action

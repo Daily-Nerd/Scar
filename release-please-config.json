@@ -12,10 +12,6 @@
         },
         {
           "type": "generic",
-          "path": ".github/workflows/scar.yml"
-        },
-        {
-          "type": "generic",
           "path": "action.yml"
         }
       ]
