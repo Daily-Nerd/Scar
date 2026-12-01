@@ -51,9 +51,10 @@ from .reanchor import (
     propose_symbol_reanchors_for_scar,
 )
 from .render import injection_context, label_line, rule_line
-from .renames import anchor_rewrite_text, apply_anchor_rewrite, apply_rename_fix
+from .renames import (anchor_rewrites_text, apply_anchor_rewrites, apply_rename_fix,
+                      rename_rewrites)
 from .store import (ScarStore, SignedRecordWouldChange, init_scars, read_scar,
-                    read_scar_text, sanitize_signal_text, slugify, with_evidence_note)
+                    read_scar_text, sanitize_signal_text, slugify)
 from .violation_evidence import is_violation_summary
 from . import clock, config, output, signedpromote
 
@@ -1644,9 +1645,10 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
     fix there is re-anchoring, same posture as everywhere else partial-rot is
     handled).
 
-    Each rewrite is a single-line text replace (renames.apply_rename_fix) —
-    never a parse+reserialize (landmine #4: promote's roundtrip once silently
-    dropped expires/evidence on a hand-authored file).
+    Each anchor rewrite is a single-line text replace, never a rebuild of the
+    line from a parse (landmine #4), and each one appends a dated
+    `fix-renames ... (git -M)` evidence note in the same write (#311), so the
+    scar says its anchor was moved and that git, not a guess, claimed the move.
 
     A scar whose act matches its record is signed (#434): its new text is built
     in memory, shown to the person and written once with a new act. Unsigned
@@ -1662,6 +1664,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
     refused: list[tuple[int | None, str, bool]] = []
     signed_targets: dict[int, _SignTarget] = {}
     renamed_of: dict[int, dict[str, str]] = {}
+    fix_date = clock.today()
     for of in findings:
         path = id_to_path.get(of.scar_id)
         if not of.renamed or path is None:
@@ -1671,7 +1674,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
         scar = id_to_scar[of.scar_id]
         if signedpromote.is_signed(scar):
             original = read_scar_text(path, keep_newlines=True)
-            new_text = anchor_rewrite_text(original, "path", of.renamed)
+            new_text = anchor_rewrites_text(original, rename_rewrites(of.renamed, fix_date))
             if new_text == original:
                 skipped.append(of.scar_id)
             else:
@@ -1679,7 +1682,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
                 renamed_of[of.scar_id] = of.renamed
             continue
         try:
-            changed = apply_rename_fix(path, of.renamed)
+            changed = apply_rename_fix(path, of.renamed, fix_date)
         except SignedRecordWouldChange as exc:
             refused.append((of.scar_id, str(exc), False))
             continue
@@ -1949,10 +1952,9 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
 
     fixed: list[tuple[str, str, str]] = []
     skipped: list[tuple[str, str, str]] = []
-    renamed_by_kind: dict[str, dict[str, str]] = {"path": {}, "symbol": {}}
-    # One note per applied rewrite, formatted before the file is touched so
-    # the confidence tier is read off the proposal, not re-derived later.
-    notes: list[str] = []
+    # Each rewrite carries its note (#296, #311), formatted before the file is
+    # touched so the confidence tier is read off the proposal, not re-derived.
+    rewrites: list[tuple[str, str, str, str]] = []
     apply_date = clock.today()
     for kind, dead in dead_anchors:
         plist = groups.get((kind, dead), [])
@@ -1966,10 +1968,9 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
         if only.confidence != "high":
             skipped.append((kind, dead, "low confidence — needs human review"))
             continue
-        renamed_by_kind[kind][dead] = only.proposed_anchor
         fixed.append((kind, dead, only.proposed_anchor))
-        notes.append(format_reanchor_note(
-            apply_date, kind, dead, only.proposed_anchor, only.confidence))
+        rewrites.append((kind, dead, only.proposed_anchor, format_reanchor_note(
+            apply_date, kind, dead, only.proposed_anchor, only.confidence)))
 
     # A scar whose act matches its record is signed (#434): its new text, anchors
     # then notes, is built in memory, shown to the person and written once with a
@@ -1981,11 +1982,7 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
     signed = False
     if fixed and signedpromote.is_signed(scar):
         original = read_scar_text(scar_file, keep_newlines=True)
-        new_text = original
-        for kind, renamed in renamed_by_kind.items():
-            new_text = anchor_rewrite_text(new_text, kind, renamed)
-        for note in notes:
-            new_text = with_evidence_note(new_text, note)
+        new_text = anchor_rewrites_text(original, rewrites)
         signed_ids, signed_refused = _sign_in_place(
             store, [_SignTarget(scar, scar_file, original, new_text)])
         signed = bool(signed_ids)
@@ -1994,14 +1991,9 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
             fixed = []
     else:
         try:
-            for kind, renamed in renamed_by_kind.items():
-                if renamed:
-                    apply_anchor_rewrite(scar_file, kind, renamed)
-            # Evidence notes (#296): recorded AFTER the anchor rewrite lands, via a
-            # fresh parse of the (already-rewritten) file, so this never races the
-            # surgical rewrite above with a stale in-memory anchor value.
-            for note in notes:
-                store.append_evidence_note(args.id, note)
+            # Anchors and their notes in one write, the same text the signed
+            # branch builds, so no anchor change ever lands without its note.
+            apply_anchor_rewrites(scar_file, rewrites)
         except SignedRecordWouldChange as exc:
             refusal = str(exc)
             fixed = []

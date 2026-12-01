@@ -1,8 +1,9 @@
 """Git rename following (#109) — RED->GREEN per test.
 
-Detection is READ-ONLY (whole-history -M walk); the fix path is a surgical
-single-line text rewrite, never a parse+reserialize (landmine #4: promote's
-roundtrip once silently dropped expires/evidence on a full reserialize).
+Detection is READ-ONLY (whole-history -M walk). The fix path rewrites the
+anchor line in place and records one evidence note per rewritten anchor (#311);
+every other field must survive it (landmine #4: promote's roundtrip once
+silently dropped expires/evidence on a full reserialize).
 """
 
 from __future__ import annotations
@@ -215,7 +216,8 @@ def test_resolver_only_builds_map_once(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# apply_rename_fix — the surgical single-line write path
+# The write path: anchor lines rewritten in place, one evidence note per
+# rewritten anchor, built together and written once (#109, #111, #311)
 # ---------------------------------------------------------------------------
 
 _SCAR_TEXT = """\
@@ -223,68 +225,6 @@ _SCAR_TEXT = """\
 id: 42
 type: deadend
 title: test scar
-severity: medium
-confidence: 0.8
-created: 2026-01-01
-authors: [test]
-anchors:
-  - path: src/old.py
-evidence:
-  - commit: abc1234
-expires:
-  condition: "code is deleted"
-  review_after: 2027-01-01
-status: active
----
-
-Body text with weird "quotes" and trailing whitespace.
-"""
-
-
-def test_apply_rename_fix_rewrites_only_the_anchor_line(tmp_path):
-    from scar.renames import apply_rename_fix
-
-    f = tmp_path / "scar.md"
-    f.write_text(_SCAR_TEXT)
-    before = f.read_text()
-
-    changed = apply_rename_fix(f, {"src/old.py": "src/new.py"})
-    assert changed is True
-
-    after = f.read_text()
-    before_lines = before.split("\n")
-    after_lines = after.split("\n")
-    assert len(before_lines) == len(after_lines)
-
-    diffs = [(i, b, a) for i, (b, a) in enumerate(zip(before_lines, after_lines)) if b != a]
-    assert len(diffs) == 1
-    i, b, a = diffs[0]
-    assert b == "  - path: src/old.py"
-    assert a == "  - path: src/new.py"
-
-
-def test_apply_rename_fix_no_match_returns_false(tmp_path):
-    from scar.renames import apply_rename_fix
-
-    f = tmp_path / "scar.md"
-    f.write_text(_SCAR_TEXT)
-    before = f.read_text()
-    changed = apply_rename_fix(f, {"src/nonexistent.py": "src/new.py"})
-    assert changed is False
-    assert f.read_text() == before
-
-
-# ---------------------------------------------------------------------------
-# apply_anchor_rewrite (#111) — kind-aware generalization of the surgical
-# writer above. apply_rename_fix must delegate to it and stay byte-identical
-# (the tests above are that contract, unchanged).
-# ---------------------------------------------------------------------------
-
-_SCAR_TEXT_SYMBOL = """\
----
-id: 43
-type: deadend
-title: test scar with symbol anchor
 severity: medium
 confidence: 0.8
 created: 2026-01-01
@@ -304,90 +244,87 @@ Body text with weird "quotes" and trailing whitespace.
 """
 
 
-def test_apply_anchor_rewrite_path_kind_rewrites_only_the_anchor_line(tmp_path):
-    from scar.renames import apply_anchor_rewrite
+def _unchanged_but_anchors_and_evidence(before, after):
+    from scar.model import parse_scar_text
+    a, b = parse_scar_text(before), parse_scar_text(after)
+    for field in ("id", "type", "title", "severity", "confidence", "created", "authors",
+                  "status", "expires_condition", "review_after", "pattern_anchors",
+                  "command_anchors", "body"):
+        assert getattr(a, field) == getattr(b, field), field
+
+
+def test_format_rename_note_names_old_new_date_and_git_as_the_source():
+    from scar.renames import format_rename_note
+    assert (format_rename_note("2026-09-04", "src/scar/old.py", "src/scar/new.py")
+            == 'note: "fix-renames 2026-09-04: path src/scar/old.py -> src/scar/new.py (git -M)"')
+
+
+def test_apply_rename_fix_rewrites_the_anchor_and_records_a_fix_renames_note(tmp_path):
+    from scar.model import parse_scar_text
+    from scar.renames import apply_rename_fix
 
     f = tmp_path / "scar.md"
     f.write_text(_SCAR_TEXT)
-    before = f.read_text()
+    assert apply_rename_fix(f, {"src/old.py": "src/new.py"}, "2026-09-04") is True
 
-    changed = apply_anchor_rewrite(f, "path", {"src/old.py": "src/new.py"})
-    assert changed is True
-
-    after = f.read_text()
-    before_lines = before.split("\n")
-    after_lines = after.split("\n")
-    assert len(before_lines) == len(after_lines)
-
-    diffs = [(i, b, a) for i, (b, a) in enumerate(zip(before_lines, after_lines)) if b != a]
-    assert len(diffs) == 1
-    i, b, a = diffs[0]
-    assert b == "  - path: src/old.py"
-    assert a == "  - path: src/new.py"
+    after = parse_scar_text(f.read_text())
+    assert after.path_anchors == ["src/new.py"]
+    assert after.symbol_anchors == ["old_helper"]
+    assert after.evidence == [
+        "commit: abc1234",
+        'note: fix-renames 2026-09-04: path src/old.py -> src/new.py (git -M)']
+    _unchanged_but_anchors_and_evidence(_SCAR_TEXT, f.read_text())
 
 
-def test_apply_anchor_rewrite_symbol_kind_rewrites_only_the_symbol_line(tmp_path):
-    from scar.renames import apply_anchor_rewrite
-
-    f = tmp_path / "scar.md"
-    f.write_text(_SCAR_TEXT_SYMBOL)
-    before = f.read_text()
-
-    changed = apply_anchor_rewrite(f, "symbol", {"old_helper": "new_helper"})
-    assert changed is True
-
-    after = f.read_text()
-    before_lines = before.split("\n")
-    after_lines = after.split("\n")
-    assert len(before_lines) == len(after_lines)
-
-    diffs = [(i, b, a) for i, (b, a) in enumerate(zip(before_lines, after_lines)) if b != a]
-    assert len(diffs) == 1
-    i, b, a = diffs[0]
-    assert b == "  - symbol: old_helper"
-    assert a == "  - symbol: new_helper"
-    # the path anchor on the same file must be untouched
-    assert "  - path: src/old.py" in after_lines
-
-
-def test_apply_anchor_rewrite_symbol_kind_leaves_path_lines_alone(tmp_path):
-    from scar.renames import apply_anchor_rewrite
-
-    f = tmp_path / "scar.md"
-    f.write_text(_SCAR_TEXT_SYMBOL)
-    before = f.read_text()
-
-    # A rename map keyed by the PATH value must not match under "symbol" kind.
-    changed = apply_anchor_rewrite(f, "symbol", {"src/old.py": "src/new.py"})
-    assert changed is False
-    assert f.read_text() == before
-
-
-def test_apply_anchor_rewrite_unknown_kind_returns_false(tmp_path):
-    from scar.renames import apply_anchor_rewrite
+def test_apply_rename_fix_no_match_returns_false_and_writes_nothing(tmp_path):
+    from scar.renames import apply_rename_fix
 
     f = tmp_path / "scar.md"
     f.write_text(_SCAR_TEXT)
-    before = f.read_text()
-
-    changed = apply_anchor_rewrite(f, "pattern", {"src/old.py": "src/new.py"})
-    assert changed is False
-    assert f.read_text() == before
+    assert apply_rename_fix(f, {"src/nonexistent.py": "src/new.py"}, "2026-09-04") is False
+    assert f.read_text() == _SCAR_TEXT
 
 
-def test_apply_rename_fix_delegates_to_apply_anchor_rewrite(tmp_path, monkeypatch):
+def test_anchor_rewrites_text_notes_only_the_rewrites_that_changed_a_line():
+    from scar.model import parse_scar_text
+    from scar.renames import anchor_rewrites_text
+
+    out = anchor_rewrites_text(_SCAR_TEXT, [
+        ("symbol", "old_helper", "new_helper", "note: sym"),
+        ("path", "src/gone.py", "src/elsewhere.py", "note: never"),
+        ("symbol", "src/old.py", "src/new.py", "note: wrong kind"),
+    ])
+    scar = parse_scar_text(out)
+    assert scar.symbol_anchors == ["new_helper"]
+    assert scar.path_anchors == ["src/old.py"]
+    assert scar.evidence == ["commit: abc1234", "note: sym"]
+    _unchanged_but_anchors_and_evidence(_SCAR_TEXT, out)
+
+
+def test_anchor_rewrites_text_returns_the_text_itself_when_nothing_changes():
+    from scar.renames import anchor_rewrites_text
+    assert anchor_rewrites_text(_SCAR_TEXT, [("pattern", "src/old.py", "x", "note: n")]) \
+        is _SCAR_TEXT
+    assert anchor_rewrites_text(_SCAR_TEXT, []) is _SCAR_TEXT
+
+
+def test_apply_anchor_rewrites_writes_anchors_and_notes_in_one_write(tmp_path, monkeypatch):
     from scar import renames as renames_mod
 
-    calls = []
-    real = renames_mod.apply_anchor_rewrite
+    writes = []
+    real = renames_mod.write_active_scar
 
-    def _spy(path, kind, renamed):
-        calls.append(kind)
-        return real(path, kind, renamed)
+    def _spy(path, text):
+        writes.append(text)
+        return real(path, text)
 
-    monkeypatch.setattr(renames_mod, "apply_anchor_rewrite", _spy)
+    monkeypatch.setattr(renames_mod, "write_active_scar", _spy)
     f = tmp_path / "scar.md"
     f.write_text(_SCAR_TEXT)
-    changed = renames_mod.apply_rename_fix(f, {"src/old.py": "src/new.py"})
-    assert changed is True
-    assert calls == ["path"]
+    assert renames_mod.apply_anchor_rewrites(f, [
+        ("path", "src/old.py", "src/new.py", "note: p"),
+        ("symbol", "old_helper", "new_helper", "note: s")]) is True
+    assert len(writes) == 1
+    assert "note: p" in writes[0] and "note: s" in writes[0]
+    assert "- path: src/new.py" in writes[0] and "- symbol: new_helper" in writes[0]
+

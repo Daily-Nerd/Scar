@@ -143,6 +143,32 @@ class SignedRecordWouldChange(ValueError):
             "(or its promotion_act) under a signed act, so nothing was written")
 
 
+class UnrecordedRewrite(Exception):
+    """A write would change a scar's record or status and add no evidence note
+    (#311). Every tool that rewrites what a scar says leaves a dated note
+    saying so; this is raised for a code path that forgot, so it is a bug in
+    Scar, not a refusal a person acts on. Nothing is written."""
+
+    def __init__(self, scar_id: int | None):
+        self.scar_id = scar_id
+        super().__init__(
+            f"scar {scar_id}: this rewrite changes the record or status and appends "
+            "no evidence note, so nothing was written")
+
+
+def _noted_state(scar: Scar) -> tuple[str | None, str]:
+    """What a rewrite must record a note for: the signed record (id, type,
+    title, severity, anchors, body) and the status."""
+    return (record_hash(scar) if scar.id is not None else None, scar.status)
+
+
+def _appends_evidence(old: Scar, new: Scar) -> bool:
+    """True when *new* keeps every evidence entry of *old*, in order, and adds
+    at least one."""
+    kept = len(old.evidence)
+    return len(new.evidence) > kept and new.evidence[:kept] == old.evidence
+
+
 def act_matches_record(scar: Scar) -> bool | None:
     """True when the scar's act matches its record, False when it does not,
     None when there is no act to judge (none, no id, or unreadable)."""
@@ -161,10 +187,14 @@ def with_evidence_note(text: str, note: str) -> str:
     append, reserialize through Scar.to_text(), so an existing evidence: list
     keeps its entries and a scar with none gets one. append_evidence_note
     writes this text; a tool that signs the scar builds it first and writes
-    once, last. Raises ParseError for text that is not a scar."""
-    scar = parse_scar_text(text)
+    once, last. The line ending of the file is kept, as with_act keeps it: a
+    CRLF file comes back all CRLF, never a mix of the two. Raises ParseError
+    for text that is not a scar."""
+    crlf = text.startswith("---\r\n")
+    scar = parse_scar_text(text.replace("\r\n", "\n") if crlf else text)
     scar.evidence.append(note)
-    return scar.to_text()
+    out = scar.to_text()
+    return out.replace("\n", "\r\n") if crlf else out
 
 
 class UnreadableScars(Exception):
@@ -221,6 +251,12 @@ def write_active_scar(path: Path, new_text: str) -> None:
     checker stays the authority. Anything else (record changed with the old
     act kept, act dropped, act altered over an unchanged record, text that no
     longer parses) raises SignedRecordWouldChange and the file is untouched.
+
+    Second rule, signed or not (#311): a write that changes the record or the
+    status keeps every evidence entry and appends at least one, the note that
+    says what the tool did. Otherwise it raises UnrecordedRewrite and the file
+    is untouched. A file that does not parse, before or after, has no record to
+    compare and is not judged by this rule.
     The write goes through atomic_write_text, keeping the file's mode and
     following a symlink."""
     target = Path(os.path.realpath(path))
@@ -228,19 +264,22 @@ def write_active_scar(path: Path, new_text: str) -> None:
         old = read_scar(target)
     except ParseError:
         old = None
+    try:
+        new = parse_scar_text(new_text)
+    except ParseError:
+        new = None
     if old is not None and act_matches_record(old):
-        try:
-            new = parse_scar_text(new_text)
-            # A matching act that is unchanged proves the record is unchanged
-            # too. A different matching act is only legitimate over a record
-            # that changed: over the same record it is an altered act line.
-            keeps = act_matches_record(new) is True and (
-                new.promotion_act == old.promotion_act
-                or record_hash(new) != record_hash(old))
-        except ParseError:
-            keeps = False
+        # A matching act that is unchanged proves the record is unchanged
+        # too. A different matching act is only legitimate over a record
+        # that changed: over the same record it is an altered act line.
+        keeps = new is not None and act_matches_record(new) is True and (
+            new.promotion_act == old.promotion_act
+            or record_hash(new) != record_hash(old))
         if not keeps:
             raise SignedRecordWouldChange(old.id)
+    if (old is not None and new is not None
+            and _noted_state(new) != _noted_state(old) and not _appends_evidence(old, new)):
+        raise UnrecordedRewrite(old.id)
     atomic_write_text(target, new_text, copymode_from=target)
 
 

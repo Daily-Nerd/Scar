@@ -11,7 +11,8 @@ import pytest
 from scar import renames
 from scar.model import parse_scar_text
 from scar.record import record_hash
-from scar.store import ScarStore, SignedRecordWouldChange, init_scars, write_active_scar
+from scar.store import (ScarStore, SignedRecordWouldChange, UnrecordedRewrite, init_scars,
+                        with_evidence_note, write_active_scar)
 
 REAL_SCARS = Path(__file__).resolve().parent.parent / ".scars"
 
@@ -89,11 +90,14 @@ def write_scar(repo, n=1, *, act="matching", anchor="src/x.py", symbol=None):
     return p
 
 
+_REWRITE = [("path", "src/x.py", "src/y.py", 'note: "moved 2026-11-20: src/x.py -> src/y.py"')]
+
+
 def test_signed_scar_anchor_rewrite_is_refused_and_leaves_bytes_alone(repo):
     p = write_scar(repo, 7)
     before = p.read_bytes()
     with pytest.raises(SignedRecordWouldChange) as exc:
-        renames.apply_anchor_rewrite(p, "path", {"src/x.py": "src/y.py"})
+        renames.apply_anchor_rewrites(p, _REWRITE)
     assert exc.value.scar_id == 7
     assert "scar 7" in str(exc.value) and "signed" in str(exc.value)
     assert p.read_bytes() == before
@@ -101,8 +105,76 @@ def test_signed_scar_anchor_rewrite_is_refused_and_leaves_bytes_alone(repo):
 
 def test_unsigned_scar_anchor_rewrite_is_written(repo):
     p = write_scar(repo, 1, act=None)
-    assert renames.apply_anchor_rewrite(p, "path", {"src/x.py": "src/y.py"}) is True
+    assert renames.apply_anchor_rewrites(p, _REWRITE) is True
     assert "- path: src/y.py" in p.read_text()
+
+
+# ---------------------------------------------------------------------------
+# #311: a rewrite of a scar's record or status leaves an evidence note
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("act", [None, "stale"])
+def test_an_anchor_change_with_no_new_evidence_note_is_refused(repo, act):
+    p = write_scar(repo, 5, act=act)
+    before = p.read_bytes()
+    with pytest.raises(UnrecordedRewrite) as exc:
+        write_active_scar(p, _moved_anchor_text(p))
+    assert exc.value.scar_id == 5
+    assert "scar 5" in str(exc.value) and "evidence" in str(exc.value)
+    assert p.read_bytes() == before
+
+
+def test_a_status_change_with_no_new_evidence_note_is_refused(repo):
+    p = write_scar(repo, 5, act=None)
+    before = p.read_bytes()
+    with pytest.raises(UnrecordedRewrite):
+        write_active_scar(p, p.read_text().replace("status: active", "status: challenged"))
+    assert p.read_bytes() == before
+
+
+def test_an_anchor_change_that_appends_a_note_is_written(repo):
+    p = write_scar(repo, 5, act=None)
+    new_text = with_evidence_note(_moved_anchor_text(p), 'note: "moved 2026-11-20"')
+    write_active_scar(p, new_text)
+    assert p.read_text() == new_text
+
+
+def test_an_anchor_change_that_swaps_a_note_instead_of_adding_one_is_refused(repo):
+    p = write_scar(repo, 5, act=None)
+    ScarStore(repo, repo / ".scars").append_evidence_note(5, "note: first")
+    before = p.read_bytes()
+    swapped = _moved_anchor_text(p).replace("note: first", "note: second")
+    with pytest.raises(UnrecordedRewrite):
+        write_active_scar(p, swapped)
+    assert p.read_bytes() == before
+
+
+def test_an_anchor_change_that_adds_a_note_but_drops_an_old_one_is_refused(repo):
+    p = write_scar(repo, 5, act=None)
+    store = ScarStore(repo, repo / ".scars")
+    store.append_evidence_note(5, "note: first")
+    store.append_evidence_note(5, "note: second")
+    before = p.read_bytes()
+    dropped = _moved_anchor_text(p).replace("note: first", "note: third")
+    dropped = with_evidence_note(dropped.replace("  - note: second\n", ""), "note: fourth")
+    with pytest.raises(UnrecordedRewrite):
+        write_active_scar(p, dropped)
+    assert p.read_bytes() == before
+
+
+def test_with_evidence_note_keeps_a_crlf_file_all_crlf(repo):
+    p = write_scar(repo, 5, act=None)
+    crlf = p.read_text().replace("\n", "\r\n")
+    out = with_evidence_note(crlf, "note: n")
+    assert "\n" not in out.replace("\r\n", "")
+    assert parse_scar_text(out).evidence == ["note: n"]
+
+
+def test_a_rewrite_outside_record_and_status_needs_no_note(repo):
+    p = write_scar(repo, 5, act=None)
+    write_active_scar(p, p.read_text().replace("confidence: 0.5", "confidence: 0.9"))
+    assert "confidence: 0.9" in p.read_text()
 
 
 def test_signed_scar_transition_and_note_are_written_and_act_still_matches(repo):
@@ -127,7 +199,7 @@ def test_already_stale_or_malformed_act_scar_stays_archivable(repo, act):
 @pytest.mark.parametrize("act", ["stale", "not-a-jws"])
 def test_already_stale_or_malformed_act_scar_anchor_rewrite_still_writes(repo, act):
     p = write_scar(repo, 1, act=act)
-    assert renames.apply_anchor_rewrite(p, "path", {"src/x.py": "src/y.py"}) is True
+    assert renames.apply_anchor_rewrites(p, _REWRITE) is True
 
 
 def test_dropping_the_act_line_while_the_record_is_unchanged_is_refused(repo):
@@ -164,7 +236,7 @@ def _with_act_line(text, act):
 
 def test_changed_record_with_a_new_act_made_for_it_is_written(repo):
     p = write_scar(repo, 4)
-    moved = _moved_anchor_text(p)
+    moved = with_evidence_note(_moved_anchor_text(p), 'note: "moved 2026-11-20"')
     new_text = _with_act_line(moved, _act_for(moved))
     write_active_scar(p, new_text)
     assert p.read_text() == new_text

@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from scar import cli, output, presence, renames, signedpromote, store as store_module
+from scar import cli, clock, output, presence, renames, signedpromote, store as store_module
 from scar.cli import main
 from scar.model import parse_scar_text
 from scar.record import promoted_record, record_hash
@@ -306,6 +306,27 @@ def test_fix_renames_two_signed_one_unsigned(renamed, fakes, capsys):
     assert "src/new_home.py" in renamed[9].read_text()
 
 
+def test_fix_renames_note_is_written_with_the_new_act_and_shown_to_the_signer(
+        renamed, fakes, monkeypatch):
+    """#311 on a signed scar: the note goes into the one write that carries the
+    new act. The note is outside the signed record, so the act matches with it
+    in place, and the signer is shown the record as written."""
+    signer, _ = fakes
+    order = spy_order(monkeypatch)
+    before = parse_scar_text(renamed[10].read_text()).evidence
+    assert main(["orphan", "--fix-renames"]) == 0
+    note = (f'note: fix-renames {clock.today()}: path '
+            'src/old_home.py -> src/new_home.py (git -M)')
+    for sid in (9, 10, 11):
+        assert parse_scar_text(renamed[sid].read_text()).evidence[-1] == note
+    assert parse_scar_text(renamed[10].read_text()).evidence == before + [note]
+    assert act_matches(renamed[10]) and act_matches(renamed[11])
+    assert [o for o in order if isinstance(o, tuple)].count(("write", renamed[10].name)) == 1
+    shown = [base64.b64decode(c["stdin_json"]["attachments"]["decision_b64"])
+             for c in signer.calls("sign")]
+    assert promoted_record(parse_scar_text(renamed[10].read_text())) in shown
+
+
 def test_fix_renames_plain_output_says_signed(renamed, fakes, capsys):
     assert main(["orphan", "--fix-renames"]) == 0
     out = capsys.readouterr().out
@@ -458,7 +479,7 @@ def test_fix_renames_config_problem_refuses_signed_and_fixes_unsigned(renamed, f
 def test_fix_renames_a_signed_scar_whose_anchor_line_does_not_change_is_left_unfixed(
         renamed, fakes, monkeypatch, capsys):
     signer, _ = fakes
-    monkeypatch.setattr(cli, "anchor_rewrite_text", lambda text, kind, renamed: text)
+    monkeypatch.setattr(cli, "anchor_rewrites_text", lambda text, rewrites: text)
     before = {sid: renamed[sid].read_bytes() for sid in (10, 11)}
     assert main(["orphan", "--fix-renames", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)

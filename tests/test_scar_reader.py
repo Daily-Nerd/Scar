@@ -143,10 +143,10 @@ def test_write_gate_overwrites_an_undecodable_file_like_an_unparseable_one(repo)
     assert bad.read_text(encoding="utf-8") == GOOD
 
 
-def test_apply_anchor_rewrite_on_an_undecodable_file_raises_parse_error(repo):
+def test_apply_anchor_rewrites_on_an_undecodable_file_raises_parse_error(repo):
     bad = _bad(repo, "0001-bad.fence.md")
     with pytest.raises(ParseError):
-        renames.apply_anchor_rewrite(bad, "path", {"a": "b"})
+        renames.apply_anchor_rewrites(bad, [("path", "a", "b", "note: x")])
 
 
 # ---------------------------------------------------------------------------

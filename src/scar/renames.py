@@ -14,14 +14,15 @@ scans that already have a dead anchor to investigate, never the edit-time hot
 path (#109 AC: "no git invocation added to match.py/hooks.py").
 
 Detection (build_rename_map / resolve_rename / RenameResolver) is READ-ONLY.
-apply_anchor_rewrite is this module's only write, and it is surgical: a single
-anchor line is text-replaced in place, never a parse+reserialize of the whole
-scar. The text it computes goes out through store.write_active_scar, the one
-gate every in-place rewrite of an active scar file passes through (#412), which
-refuses a rewrite that would leave a signed promotion act not matching its record.
-Landmine #4: promote's parse->Scar.to_text() roundtrip once silently dropped
-the expires/evidence blocks on a hand-authored file — reserializing loses
-whatever the model doesn't round-trip. A rename fix must not repeat that.
+apply_anchor_rewrites is this module's only write. The anchor line itself is
+text-replaced in place, never rebuilt from a parse (landmine #4: promote's
+parse->Scar.to_text() roundtrip once silently dropped the expires/evidence
+blocks on a hand-authored file). Each rewrite carries its evidence note, added
+through store.with_evidence_note (#311), so a scar always says its anchors were
+rewritten and by what. The text goes out through store.write_active_scar, the
+one gate every in-place rewrite of an active scar file passes through (#412),
+which refuses a rewrite that would leave a signed promotion act not matching
+its record, and a record change that adds no evidence note.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from pathlib import Path
 
 from .evidence import _git, _is_shallow
 from .model import _strip_inline_comment, _unquote
-from .store import read_scar_text, write_active_scar
+from .store import read_scar_text, with_evidence_note, write_active_scar
 
 # Directory anchors (trailing '/') and glob-shaped anchors are out of scope —
 # renames apply to concrete tracked files only (#109 design).
@@ -159,7 +160,7 @@ class RenameResolver:
 _PATH_ANCHOR_LINE_RE = re.compile(r"^\s*-\s*path:\s*(.+?)\s*$")
 _SYMBOL_ANCHOR_LINE_RE = re.compile(r"^\s*-\s*symbol:\s*(.+?)\s*$")
 
-# Kind-aware line matchers for apply_anchor_rewrite. Only anchor kinds the
+# Kind-aware line matchers for anchor_rewrite_text. Only anchor kinds the
 # model actually parses (path/pattern/symbol — see lint.py's
 # _UNSUPPORTED_ANCHOR) are meaningful rewrite targets; "pattern" is
 # deliberately absent — pattern regeneration is a v1 cut (#111 design), so
@@ -204,25 +205,62 @@ def anchor_rewrite_text(text: str, anchor_kind: str, renamed: dict[str, str]) ->
     return "\n".join(lines)
 
 
-def apply_anchor_rewrite(path: Path, anchor_kind: str, renamed: dict[str, str]) -> bool:
-    """Rewrite the anchor lines of the scar file at *path* as
-    `anchor_rewrite_text` computes them, through the store's write gate.
-    Returns True iff at least one line changed (the file is rewritten only
-    then); False leaves the file byte-identical and unwritten."""
+RenameRewrite = tuple[str, str, str, str]
+"""(anchor_kind, old, new, note): one anchor rewrite and the evidence note
+that records it. The two travel as one value, so a caller cannot ask for a
+rewrite and forget its note (#311)."""
+
+
+def format_rename_note(date: str, old: str, new: str) -> str:
+    """The evidence note `orphan --fix-renames` records for one rewritten path
+    anchor (#311). `(git -M)` names the source: git claimed the move on its
+    similarity threshold. That is a different kind of claim from the tiered
+    guess a `reanchored` note records, and a reader can tell the two apart."""
+    return f'note: "fix-renames {date}: path {old} -> {new} (git -M)"'
+
+
+def rename_rewrites(renamed: dict[str, str], date: str) -> list[RenameRewrite]:
+    """The fix-renames rewrites for *renamed* (old path -> new path), each with
+    its note."""
+    return [("path", old, new, format_rename_note(date, old, new))
+            for old, new in renamed.items()]
+
+
+def anchor_rewrites_text(text: str, rewrites: list[RenameRewrite]) -> str:
+    """The scar file *text* with each rewrite applied, written nowhere. The
+    anchor lines change in place (anchor_rewrite_text); then the note of every
+    rewrite that changed a line is appended through store.with_evidence_note,
+    the one owner of adding a note. A rewrite that matched no line adds no
+    note. Returns *text* itself when nothing changed. Both the unsigned write
+    and signing in place build their text here, so the bytes a person is shown
+    to sign carry the notes too."""
+    new = text
+    notes = []
+    for kind, old, target, note in rewrites:
+        step = anchor_rewrite_text(new, kind, {old: target})
+        if step != new:
+            notes.append(note)
+            new = step
+    for note in notes:
+        new = with_evidence_note(new, note)
+    return new
+
+
+def apply_anchor_rewrites(path: Path, rewrites: list[RenameRewrite]) -> bool:
+    """Apply *rewrites* to the scar file at *path* in one write through the
+    store's write gate, which refuses a record change that adds no note.
+    Returns True iff an anchor line changed; False leaves the file
+    byte-identical and unwritten."""
     text = read_scar_text(path)
-    new_text = anchor_rewrite_text(text, anchor_kind, renamed)
-    if new_text == text:
+    new_text = anchor_rewrites_text(text, rewrites)
+    if new_text is text:
         return False
     write_active_scar(path, new_text)
     return True
 
 
-def apply_rename_fix(path: Path, renamed: dict[str, str]) -> bool:
-    """Surgically rewrite `- path: <old>` anchor lines in the scar file at
-    *path* to `<new>` for every old->new pair in *renamed* (#109). Thin
-    wrapper over `apply_anchor_rewrite(path, "path", renamed)` — kept as its
-    own name because it's the established call site (orphan --fix-renames)
-    and the byte-identity test contract for it predates the kind-aware
-    generalization (#111).
-    """
-    return apply_anchor_rewrite(path, "path", renamed)
+def apply_rename_fix(path: Path, renamed: dict[str, str], date: str) -> bool:
+    """`orphan --fix-renames` on one unsigned scar: rewrite each `- path: <old>`
+    anchor line to `<new>` and record a dated fix-renames note for each (#109,
+    #311)."""
+    return apply_anchor_rewrites(path, rename_rewrites(renamed, date))
