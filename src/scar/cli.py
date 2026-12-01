@@ -32,7 +32,7 @@ from .match import (
     rank_matches_for_diff,
     rank_matches_for_paths,
 )
-from .model import ParseError, Scar
+from .model import ParseError, Scar, policy
 from .evidence import _git, unreachable_evidence
 from .orphan import (
     GitError,
@@ -42,6 +42,7 @@ from .orphan import (
     detect_partial_rot,
     detect_revivals,
     detect_symbol_drift,
+    still_orphaned,
     unchecked_symbol_scars,
 )
 from .reanchor import (
@@ -448,7 +449,7 @@ def _lint_report(data: dict) -> _Report:
     # reverse hint: persisted-orphaned scars whose anchors resolve again
     for h in data["reverse_hints"]:
         lines.append(f"HINT: scar #{h['id']} is marked orphaned but its anchors live "
-                     "again \u2014 consider re-activating (scar challenge/archive note)")
+                     f"again; run scar reactivate {h['id']} --reason ... to make it fire again")
     if data["symbols_unchecked"]:
         lines.append("HINT symbols-unchecked: "
                      + _symbols_unchecked_text(data["symbols_unchecked"]))
@@ -906,8 +907,10 @@ def _cmd_lint(args) -> int:
         orphans = detect_orphans(store, ctx, repo=store.root)
         partial = detect_partial_rot(store, ctx, repo=store.root)
         revivals = detect_revivals(store, ctx)
-        reverse_hints = [s for _f, s in store.parsed()
-                         if s.status == "orphaned" and not anchors_all_dead(s, ctx)]
+        # The same test reactivate applies (#442), so the hint never names a
+        # move reactivate refuses (the scar's own file cannot vouch for it).
+        reverse_hints = [s for f, s in store.parsed()
+                         if s.status == "orphaned" and not still_orphaned(store, ctx, f, s)]
         drift = detect_symbol_drift(store, store.root)
 
     # Over-broad path anchors (#189): an anchor covering a large share of
@@ -925,7 +928,7 @@ def _cmd_lint(args) -> int:
         from .match import _path_anchor_matches
         n_tracked = len(ctx.tracked_paths)
         for rel, parsed in parsed_files:
-            if parsed.status not in ("active", "challenged"):
+            if not policy(parsed.status).fires:
                 continue
             for anchor in parsed.path_anchors:
                 covered = sum(1 for p in ctx.tracked_paths
@@ -952,7 +955,7 @@ def _cmd_lint(args) -> int:
         # at the first arming path, so only an unarmable scar pays for a full
         # sweep, and symbol anchors degrade to no signal without the extra.
         for rel, parsed in parsed_files:
-            if parsed.status not in ("active", "challenged") or not parsed.violation:
+            if not policy(parsed.status).fires or not parsed.violation:
                 continue
             if any(_anchor_signal(parsed, p, "", store.root)[0] > 0
                    for p in ctx.tracked_paths if p != rel):
@@ -1006,7 +1009,7 @@ def _cmd_lint(args) -> int:
         n_tracked = len(ctx.tracked_paths)
         if n_tracked >= 20:
             for rel, parsed in parsed_files:
-                if parsed.status not in ("active", "challenged"):
+                if not policy(parsed.status).fires:
                     continue
                 for pattern in parsed.pattern_anchors:
                     covered = sum(
@@ -1514,6 +1517,53 @@ def _archive_candidate(args) -> int:
     return 0
 
 
+def _cmd_reactivate(args) -> int:
+    """Return a challenged or orphaned scar to active (#442); the lifecycle
+    table decides which statuses may. An orphaned scar is refused while every
+    anchor is still dead, judged as orphan detection judges it, since the next
+    `scar orphan` would report it again at once. A scar whose act needs a new
+    signature is told so: `scar resign` signs it, as for any active scar."""
+    store = _require_store()
+    if store is None:
+        return 1
+    found = next(((f, s) for f, s in store.parsed() if s.id == args.id), None)
+    if found is not None and found[1].status == "orphaned":
+        ctx = _repo_context(store)
+        if ctx is None:
+            print("reactivate: git unavailable (not a repository?), so the anchors "
+                  f"of orphaned scar #{args.id} cannot be checked; nothing was changed")
+            return 1
+        if still_orphaned(store, ctx, *found):
+            print(f"every anchor of scar #{args.id} is still dead, so orphan detection "
+                  "would report it again at once; nothing was changed. Fix its anchors "
+                  f"first, or retire it: scar archive {args.id} --reason ...")
+            return 1
+    return _cmd_transition(args, "active")
+
+
+_TRANSITION_OUTCOME = {
+    "challenged": ("still fires, marked as disputed; resolve it with "
+                   "scar reactivate {id} --reason ... or scar archive {id} --reason ..."),
+    "archived": "never fires again; history kept (scar why still shows it)",
+    "active": "fires again",
+}
+
+
+def _act_followup(store: ScarStore, path: Path) -> list[str]:
+    """The act errors lint reports for the scar at `path` as it now stands,
+    each naming its remedy, so a status change says what it left to do. An
+    unreadable config is left to lint, which reports it."""
+    try:
+        cfg = config.load(store.scars_dir)
+    except config.ConfigError:
+        return []
+    from .lint import downgrade_findings
+    rel = str(path.relative_to(store.root))
+    return [finding.message for where, finding in
+            downgrade_findings([(rel, read_scar(path))], cfg, store.next_id())
+            if where == rel]
+
+
 def _cmd_transition(args, new_status: str) -> int:
     store = _require_store()
     if store is None:
@@ -1524,10 +1574,10 @@ def _cmd_transition(args, new_status: str) -> int:
     except ValueError as exc:
         print(str(exc))
         return 1
-    verb = ("still fires, marked as disputed — resolve by archiving or "
-            "re-validating" if new_status == "challenged"
-            else "never fires again; history kept (scar why still shows it)")
-    print(f"{new_status} -> {path.relative_to(store.root)} ({verb})")
+    outcome = _TRANSITION_OUTCOME[new_status].format(id=args.id)
+    print(f"{new_status} -> {path.relative_to(store.root)} ({outcome})")
+    for message in _act_followup(store, path):
+        print(f"lint will report: {message}")
     return 0
 
 
@@ -3913,6 +3963,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = _add(sub, "challenge", _cmd_challenge, help="dispute a scar (still fires, marked challenged)")
     p.add_argument("id", type=int)
     p.add_argument("--reason", required=True, help="why the scar may no longer hold")
+
+    p = _add(sub, "reactivate", _cmd_reactivate,
+             help="return a challenged or orphaned scar to active (fires again)")
+    p.add_argument("id", type=int)
+    p.add_argument("--reason", required=True,
+                   help="why the scar holds again (e.g. challenge resolved, anchors back)")
 
     p = _add(sub, "archive", _cmd_archive, help="retire a scar or a candidate (never fires; history kept)")
     p.add_argument("id", help="scar id, or a candidate file/name to archive in place")

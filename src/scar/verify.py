@@ -81,7 +81,7 @@ def verify_scar(scar: Scar, *, org: str | None, repo: Path) -> str:
 
 
 def verify_store(store: ScarStore) -> list[tuple[Path, Scar, str]]:
-    """One state per scar that still injects (active or challenged), the set
-    store.firing() owns, so verification never defines its own."""
+    """One state per scar that still injects, the set store.firing() takes
+    from the lifecycle table (#442), so verification never defines its own."""
     org = load_org(store)
     return [(f, s, verify_scar(s, org=org, repo=store.root)) for f, s in store.firing()]

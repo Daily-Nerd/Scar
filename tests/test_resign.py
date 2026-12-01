@@ -432,10 +432,13 @@ def test_lint_names_the_remedy_for_an_unreadable_act(repo, capsys):
     assert rc == 1 and "cannot be read" in out and "run scar resign --id 1" in out
 
 
-def test_lint_does_not_offer_resign_for_an_archived_scar(repo, capsys):
+def test_lint_does_not_judge_the_stale_act_of_an_archived_scar(repo, capsys):
+    """#442: archived is terminal and nothing can sign it, so an act error on
+    it could never be cleared. Lint does not judge its act."""
     put(repo, scar_text(act=STALE, status="archived"))
     rc, out = lint(capsys)
-    assert "new signature" in out and "scar resign" not in out
+    assert rc == 0, out
+    assert "new signature" not in out and "scar resign" not in out
 
 
 def test_resign_is_registered_through_add():
@@ -472,7 +475,8 @@ def test_lint_names_the_remedy_for_a_never_signed_active_scar(repo, capsys):
     assert "carries no promotion_act; run scar resign --id 1" in out
 
 
-def test_lint_does_not_offer_resign_for_an_archived_scar_without_an_act(repo, capsys):
+def test_lint_does_not_judge_an_archived_scar_without_an_act(repo, capsys):
     put(repo, scar_text(act="", status="archived"))
     rc, out = lint(capsys)
-    assert "carries no promotion_act" in out and "scar resign" not in out
+    assert rc == 0, out
+    assert "carries no promotion_act" not in out and "scar resign" not in out

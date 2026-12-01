@@ -10,7 +10,8 @@ from dataclasses import dataclass
 
 from . import clock, presence, symbols
 from .config import Config, signing_problem
-from .model import SEVERITIES, STATUSES, TYPES, ParseError, Scar, is_valid_url, parse_scar_text
+from .model import (SEVERITIES, STATUSES, TYPES, ParseError, Scar, is_valid_url, parse_scar_text,
+                    policy, signable_after_move)
 from .record import MAX_RECORD_BYTES, MAX_RECORD_LINES, RenderFit, record_hash
 
 
@@ -306,11 +307,17 @@ CONFIG_REL = ".scars/config.json"
 
 
 def _resign_hint(scar: Scar) -> str:
-    """The remedy for an act that cannot be trusted, only where it can be
-    taken: resign refuses a scar that is not active."""
-    if scar.status != "active":
-        return ""
-    return f"; run scar resign --id {scar.id}"
+    """The command that clears an act error, from the lifecycle table (#442).
+    A signable status is signed again where it stands; one that is not is
+    first moved to a signable status (`scar reactivate`, the command for the
+    move to active, the one signable status). Only judged statuses reach
+    here, and the table keeps every judged status signable or one move away."""
+    if policy(scar.status).signable:
+        return f"; run scar resign --id {scar.id}"
+    if signable_after_move(scar.status):
+        return (f"; run scar reactivate {scar.id} --reason ..., "
+                f"then scar resign --id {scar.id}")
+    return ""
 
 
 def downgrade_findings(scars: list[tuple[str, Scar]], cfg: Config,
@@ -325,6 +332,8 @@ def downgrade_findings(scars: list[tuple[str, Scar]], cfg: Config,
     - an act whose inputs_hash is not the hash of the scar's current record
       (#409): the record was changed after signing. Only a mismatch is
       reported; a match proves nothing about the signature.
+    The per-scar act checks cover only statuses the lifecycle table judges
+    (act_judged), each with the command that clears it in the message.
     It reads no signature: whether an act is genuine is the checker's job."""
     out: list[tuple[str, Finding]] = []
     if cfg.org is None:
@@ -339,7 +348,10 @@ def downgrade_findings(scars: list[tuple[str, Scar]], cfg: Config,
         out.append((CONFIG_REL, Finding("error", problem)))
     # With no org (returned above) the act is already an error for that cause,
     # so staleness is only judged once an org exists: one cause, one error.
-    for rel, scar in scars:
+    # Only a status the table judges (#442): a status no command can sign
+    # (archived, terminal) would carry an error nothing could clear.
+    judged = [(rel, scar) for rel, scar in scars if policy(scar.status).act_judged]
+    for rel, scar in judged:
         if not scar.promotion_act or scar.id is None:
             continue
         try:
@@ -356,8 +368,8 @@ def downgrade_findings(scars: list[tuple[str, Scar]], cfg: Config,
                 "was made for a different record (id, type, title, severity, promoted_from, "
                 f"anchors or body), so it needs a new signature{_resign_hint(scar)}")))
     if cfg.signed_from is not None:
-        for rel, scar in scars:
-            if (scar.status != "candidate" and scar.id is not None
+        for rel, scar in judged:
+            if (scar.id is not None
                     and scar.id >= cfg.signed_from and not scar.promotion_act):
                 out.append((rel, Finding(
                     "error", f"scar {scar.id} was promoted under the org "
@@ -502,7 +514,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
                 "warning", f"url evidence not a valid http(s) link: '{value}'"))
     # ISO dates compare correctly as strings; never an error — a human
     # decides whether to archive (ADR-4), lint only surfaces the due date
-    if (scar.status in ("active", "challenged") and scar.review_after
+    if (policy(scar.status).fires and scar.review_after
             and scar.review_after < today):
         findings.append(Finding(
             "warning", f"review_after {scar.review_after} is past — re-verify "

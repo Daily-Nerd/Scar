@@ -309,6 +309,20 @@ def test_status_table_matches_check_signable_status():
     assert [s for s, a in rows.items() if a == "yes"] == ["active"]
 
 
+def test_status_section_names_a_command_not_a_hand_edit():
+    """#442: the way back to active is `scar reactivate`, then `scar resign`."""
+    text = _section("Which scars are signed")
+    assert "by hand" not in text
+    assert "`scar reactivate N`" in text and "`scar resign --id N`" in text
+    commands = {t.split()[1] for row in _commands_rows() for t in _ticks(row[0])}
+    assert "reactivate" in commands
+
+
+def test_lifecycle_diagram_names_reactivate_and_not_re_anchor():
+    lifecycle = SPEC.split("## 5. Lifecycle", 1)[1].split("\n## ", 1)[0]
+    assert "reactivate" in lifecycle and "re-anchor──" not in lifecycle
+
+
 # --- 6. lint states ----------------------------------------------------------
 
 def _act(inputs_hash: str) -> str:
@@ -363,14 +377,19 @@ def test_each_lint_state_is_one_error_with_the_spec_phrase(kind):
 
 
 @pytest.mark.parametrize("kind", ["act-unreadable", "act-stale", "act-missing"])
-def test_resign_hint_only_for_an_active_scar(kind):
+def test_each_act_error_names_the_command_that_clears_it(kind):
     cfg, scars, next_id = LINT_FIXTURES[kind]()
-    for status, hinted in (("active", True), ("archived", False), ("challenged", False),
-                           ("orphaned", False)):
+    reactivate = "run scar reactivate 3 --reason ..., then scar resign --id 3"
+    for status, remedy in (("active", "run scar resign --id 3"),
+                           ("challenged", reactivate), ("orphaned", reactivate)):
         scars[0].status = status
         (_, finding), = downgrade_findings([("s.md", scars[0])], cfg, next_id)
-        assert ("scar resign --id 3" in finding.message) == hinted, (kind, status)
-    assert "`scar resign --id N`" in _section("Lint states")
+        assert finding.message.endswith("; " + remedy), (kind, status)
+    scars[0].status = "archived"
+    assert downgrade_findings([("s.md", scars[0])], cfg, next_id) == []
+    states = _section("Lint states")
+    assert "`scar resign --id N`" in states and "`scar reactivate N`" in states
+    assert "not judged" in states
 
 
 def test_a_matching_act_is_not_a_lint_error():

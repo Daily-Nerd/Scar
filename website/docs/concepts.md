@@ -68,16 +68,18 @@ Hard rule: **max 3 scars injected per edit, max ~120 words each**, ranked by `se
 
 ```
 candidate ──promote──▶ active ──challenge──▶ challenged
-    │                    │                        └────────▶ archived (+tombstone note)
- discard              anchors drift
-                         ▼
-                      orphaned ──re-anchor──▶ active
-                         └──expire/review──▶ archived
+                        ▲  │                     │
+                        │  └──orphan --apply──▶ orphaned   (every anchor dead)
+                        │                        │
+                        └──────reactivate────────┘   (from challenged or orphaned)
+
+any status but archived ──archive──▶ archived   (terminal)
 ```
 
 - **Promotion is a human gate.** Agents and `scar harvest` write only to `candidates/`; a human promotes.
 - **Only a `status: candidate` file in `candidates/` can be promoted.** An archived candidate stays where it is, with its history, and `scar promote` refuses it. Give several files to one `scar promote` and every file is checked first: if any is refused, nothing is promoted and the exit code is non-zero.
-- **Legal status moves live in one table** (`LIFECYCLE_TRANSITIONS` in the store). `archived` is terminal.
+- **Lifecycle policy lives in one table** (`LIFECYCLE`, read through the store): the legal moves, and for each status whether it fires, can be signed and has its act judged by lint. `archived` is terminal.
+- **`scar reactivate <id> --reason ...`** returns a challenged or orphaned scar to active. An orphaned scar is refused while every anchor is still dead. If its act needs a new signature, it says so and `scar resign` signs it.
 - **Behavior change (#377):** before this fix, `scar challenge <id>` on an archived scar quietly moved it to `challenged` and it fired again. It is now refused. To bring archived knowledge back, write a new candidate in `.scars/candidates/` that cites the archived scar, then a human promotes it. `revives_if` only reports that an archived scar looks relevant again; a human re-authors it, nothing is re-armed.
 - **Nothing expires automatically.** `review_after` forces periodic freshness checks; `challenge` disputes with evidence; `archive` retires with a tombstone. The archive keeps everything — SCAR's own history is negative knowledge.
 - `confidence` is a static, human-authored ranking weight. Automatic decay was deliberately cut rather than shipping uncalibrated constants.

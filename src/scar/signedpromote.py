@@ -22,7 +22,8 @@ from pathlib import Path
 
 from . import config, presence
 from .record import promoted_record, promotion_subject, record_hash
-from .model import _FRONTMATTER_RE, ACT_LINE_RE, ParseError, Scar, parse_scar_text
+from .model import (_FRONTMATTER_RE, ACT_LINE_RE, ParseError, Scar, parse_scar_text, policy,
+                    signable_after_move)
 from .store import (PreparedPromotion, ScarStore, UnreadableScars, act_matches_record,
                     read_scar_text, write_active_scar)
 
@@ -205,16 +206,15 @@ def with_act(text: str, act: str, receipt: str) -> str:
 
 def resign_target(store: ScarStore, scar_id: int) -> tuple[Path, Scar]:
     """The active scar `scar_id` and its file, or a refusal that touched
-    nothing: an unknown id (a candidate has none), a scar that is not active,
-    or one whose act already matches its record (nothing to sign)."""
+    nothing: an unknown id (a candidate has none), a scar whose status cannot
+    be signed (check_signable_status), or one whose act already matches its
+    record (nothing to sign)."""
     for path, scar in store.parsed():
         if scar.id == scar_id:
             break
     else:
         raise SignedPromoteError(f"no scar with id {scar_id}")
-    if scar.status != "active":
-        raise SignedPromoteError(
-            f"scar #{scar_id} is {scar.status}: only an active scar is signed")
+    check_signable_status(scar)
     if act_matches_record(scar):
         raise SignedPromoteError(
             f"scar #{scar_id} already carries an act that matches its record: "
@@ -249,11 +249,15 @@ def is_signed(scar: Scar) -> bool:
 
 
 def check_signable_status(scar: Scar) -> None:
-    """Raise unless `scar` is active, the rule `scar resign` applies: a signed
-    scar that is challenged (or orphaned) is not signed again by a rewrite."""
-    if scar.status != "active":
+    """Raise unless the lifecycle table says `scar`'s status can be signed
+    (#442), the rule `scar resign` and every rewrite that signs in place
+    apply. Only active can: a signed scar that is challenged (or orphaned) is
+    not signed again by a rewrite; `scar reactivate` brings it back first."""
+    if not policy(scar.status).signable:
+        first = (f"; run scar reactivate {scar.id} --reason ... first"
+                 if signable_after_move(scar.status) else "")
         raise SignedPromoteError(
-            f"scar #{scar.id} is {scar.status}: only an active scar is signed")
+            f"scar #{scar.id} is {scar.status}: only an active scar is signed{first}")
 
 
 def new_record_checks(store: ScarStore, org: str, path: Path, new_text: str,
