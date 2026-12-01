@@ -148,21 +148,21 @@ def test_cascade_edit_records_kinds(repo, monkeypatch, capsys):
 def test_writer_omits_the_key_without_matches(tmp_path, monkeypatch):
     """No match objects in hand means the key is OMITTED, not `{}`: an empty
     object would state that the fired scars matched on nothing."""
-    from scar.hooks import _log_firing
+    from scar.hooks import NO_CALL_SIGNALS, _log_firing
     from scar.store import ScarStore
     monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
     init_scars(tmp_path)
-    _log_firing(ScarStore.discover(tmp_path), "src/a.py", [])
+    _log_firing(ScarStore.discover(tmp_path), "src/a.py", [], signals=NO_CALL_SIGNALS)
     log = tmp_path / "state" / "firing-log.jsonl"
     assert "matched_by" not in json.loads(log.read_text().strip())
 
 
 def test_writer_serialises_given_kinds(tmp_path, monkeypatch):
-    from scar.hooks import _log_firing
+    from scar.hooks import NO_CALL_SIGNALS, _log_firing
     from scar.store import ScarStore
     monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
     init_scars(tmp_path)
-    _log_firing(ScarStore.discover(tmp_path), "src/a.py", [],
+    _log_firing(ScarStore.discover(tmp_path), "src/a.py", [], signals=NO_CALL_SIGNALS,
                 matched_by={"24": ["path", "symbol"], "1": ["content_pattern"]})
     log = tmp_path / "state" / "firing-log.jsonl"
     assert json.loads(log.read_text().strip())["matched_by"] == {

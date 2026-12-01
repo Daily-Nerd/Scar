@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import clock
@@ -110,6 +111,57 @@ def _context_bytes(payload: dict) -> int | None:
         return os.stat(path).st_size
     except Exception:
         return None
+
+
+# Which per-call keys the writer looked for and the host did not supply
+# (#310). ALWAYS written, `[]` when nothing is absent. `edit_id` and
+# `context_bytes` are omitted rather than nulled when unknown, and before this
+# key an omitted one meant three different things: the host had nothing to
+# give, the adapter never asked, or the row predates the field. Now a key
+# listed here is a host fact, and a row without this key predates it (the
+# #266 convention). Order is fixed so equal declarations compare equal.
+ABSENT_KEYS_KEY = "absent_keys"
+
+
+@dataclass(frozen=True)
+class CallSignals:
+    """What the host told us about ONE call: its correlation id and the size
+    of its transcript. Every firing-row writer requires one (#310).
+
+    The requirement is the point. These used to be optional writer kwargs
+    defaulting to "absent", so the Windsurf adapter never passed them and the
+    shared command path never passed `context_bytes`, and both wrote rows
+    indistinguishable from a host that had nothing to give. A writer that
+    cannot be called without a declaration cannot forget one.
+
+    Build it from a payload with `from_payload`, or use `NO_CALL_SIGNALS` for a
+    host whose payload carries neither; that choice is then visible at the
+    call site and on the row, instead of being the silent default.
+    """
+
+    edit_id: str | None
+    context_bytes: int | None
+
+    @classmethod
+    def from_payload(cls, payload: dict) -> "CallSignals":
+        """Claude Code and Codex: `tool_use_id` is per call, `transcript_path`
+        is the host's transcript. Never raises (hot path, #91)."""
+        edit_id = payload.get("tool_use_id")
+        return cls(edit_id=edit_id if isinstance(edit_id, str) and edit_id else None,
+                   context_bytes=_context_bytes(payload))
+
+    def absent(self, *, with_context: bool = True) -> list[str]:
+        """The keys this call could not fill, in a fixed order. A verdict row
+        records no context size at all, so it declares only `edit_id`."""
+        out = [] if self.edit_id else ["edit_id"]
+        if with_context and self.context_bytes is None:
+            out.append(CONTEXT_BYTES_KEY)
+        return out
+
+
+# A host that supplies no per-call id and no transcript path. Named, not
+# defaulted, so using it is a decision someone made and a reviewer can see.
+NO_CALL_SIGNALS = CallSignals(edit_id=None, context_bytes=None)
 
 
 def repo_key(repo: Path) -> str:
@@ -322,9 +374,9 @@ def _log_firing(store: ScarStore, target: str, hits: list,
                 demoted_ids: list | None = None,
                 runtime: str = "claude-code",
                 demotion_reasons: dict | None = None,
-                edit_id: str | None = None,
+                *,
+                signals: CallSignals,
                 block_capable: bool = False,
-                context_bytes: int | None = None,
                 matched: MatchCensus | None = None,
                 anchor_kind: str | None = None,
                 matched_by: dict[str, list[str]] | None = None) -> None:
@@ -386,11 +438,14 @@ def _log_firing(store: ScarStore, target: str, hits: list,
         # Correlation key (#217), omitted rather than nulled when the harness
         # does not supply one — ts is second-resolution and cannot order a
         # same-second precheck/posttool pair on its own.
-        if edit_id:
-            record["edit_id"] = edit_id
+        if signals.edit_id:
+            record["edit_id"] = signals.edit_id
         # Omitted, never zeroed. See CONTEXT_BYTES_KEY.
-        if context_bytes is not None:
-            record[CONTEXT_BYTES_KEY] = context_bytes
+        if signals.context_bytes is not None:
+            record[CONTEXT_BYTES_KEY] = signals.context_bytes
+        # Which of the two omissions above are host facts (#310). See
+        # ABSENT_KEYS_KEY.
+        record[ABSENT_KEYS_KEY] = signals.absent()
         # #286: what matched BEFORE top_k, split by signal. `count` above is
         # the injected list and has been capped at DEFAULT_TOP_K for as long
         # as the cap existed, so co-fires per edit were unrecordable from
@@ -433,7 +488,8 @@ def _log_firing(store: ScarStore, target: str, hits: list,
 
 def _log_violation_firing(store: ScarStore, target: str, violations: list,
                           runtime: str = "claude-code",
-                          edit_id: str | None = None,
+                          *,
+                          signals: CallSignals,
                           armed_ids: list | None = None) -> None:
     """Append one line to the firing log when posttool RUNS on a path where a
     violation was possible — whether or not one was found (#277).
@@ -473,8 +529,11 @@ def _log_violation_firing(store: ScarStore, target: str, violations: list,
         # never looked states a fact the row's own existence contradicts.
         if armed_ids is not None:
             record["verdict_armed_ids"] = list(armed_ids)
-        if edit_id:
-            record["edit_id"] = edit_id
+        if signals.edit_id:
+            record["edit_id"] = signals.edit_id
+        # #310. A verdict row records no context size, so only the join key
+        # is declared: an unjoinable verdict is a host fact, not a lost row.
+        record[ABSENT_KEYS_KEY] = signals.absent(with_context=False)
         with open(log_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record) + "\n")
     except Exception as exc:
@@ -515,9 +574,8 @@ def posttool() -> int:
         # Logged on the CLEAN path too (#277). Silence from this hook must be
         # distinguishable from a clean verdict, and it only can be if a clean
         # run leaves a row behind.
-        vid = payload.get("tool_use_id")
         _log_violation_firing(store, target, violations, armed_ids=armed,
-                              edit_id=vid if isinstance(vid, str) else None)
+                              signals=CallSignals.from_payload(payload))
     except Exception as exc:
         # Contract (module docstring): a hook must NEVER fail or delay the
         # user's action. Fail OPEN on any unexpected error — emit nothing
@@ -558,15 +616,13 @@ def precheck() -> int:
         hits = [m.scar for m in matches]
         if context:
             _emit("PreToolUse", context)
-        edit_id = payload.get("tool_use_id")
         if hits or _zero_hit_logging():
             _log_firing(store, target, hits,
                         demoted_ids=[s.id for s, _ in demoted],
                         demotion_reasons=_demotion_reasons(demoted),
                         matched=census,
                         matched_by=_matched_by_of(matches),
-                        edit_id=edit_id if isinstance(edit_id, str) else None,
-                        context_bytes=_context_bytes(payload),
+                        signals=CallSignals.from_payload(payload),
                         # Including the zero-hit row (#217): that row IS the
                         # retrieval denominator, so it has to carry the kind
                         # or the denominator lands in kind-unknown with it.
@@ -608,13 +664,15 @@ def _precheck_command_payload(payload: dict,
                                     matched_total=census.total)
         if context:
             _emit("PreToolUse", context)
-        edit_id = payload.get("tool_use_id")
         _log_firing(store, command, [m.scar for m in matches],
                     demoted_ids=[s.id for s, _ in demoted], runtime=runtime,
                     demotion_reasons=_demotion_reasons(demoted),
                     matched=census,
                     matched_by=_matched_by_of(matches),
-                    edit_id=edit_id if isinstance(edit_id, str) else None,
+                    # Both keys, as on the edit path. This call used to pass
+                    # only edit_id, so command rows on hosts that DO hand
+                    # over a transcript recorded context as unknown (#310).
+                    signals=CallSignals.from_payload(payload),
                     anchor_kind="command")
     except Exception as exc:
         # Contract (module docstring): a hook must NEVER fail or delay the

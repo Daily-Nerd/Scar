@@ -359,6 +359,21 @@ advance, and a field that silently never populates is a blind column rather
 than a measurement. Check the population rate before drawing any conclusion
 from the values.
 
+Omission alone cannot say *why* a key is missing, so every firing row also
+carries `absent_keys`: the per-call keys the writer looked for and the host did
+not supply on this call (`edit_id`, `context_bytes`; a verdict row declares only
+`edit_id`). It is always written, `[]` when nothing is absent. A key listed
+there is a fact about the host. A key missing from a row that has no
+`absent_keys` at all means the row predates the field, the same rule as `armed_ids`.
+Windsurf's payload carries no per-call id and no transcript path (its
+`execution_id` is one agent turn, which can make several edits), so its rows
+list both. Those rows count as `verdicts_unplaceable` and
+`firings_context_unknown`, never as joined.
+
+Every row writer requires this declaration. An adapter for a new host cannot
+write a row without stating what its host supplies, so a forgotten key can no
+longer look like a host that had nothing to give.
+
 Nothing reads `context_bytes` to make a decision, and no claim is derived from
 it here. The analysis that will read it is pre-registered separately and is
 gated on a real distribution existing first: buckets chosen after seeing a
