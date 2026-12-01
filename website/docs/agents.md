@@ -199,16 +199,17 @@ jobs:
   scar:
     uses: Daily-Nerd/Scar/.github/workflows/scar.yml@vX.Y.Z
     with:
+      scar-version: X.Y.Z
       sweep: true
 ```
 
-Replace `vX.Y.Z` with a release tag. Repos that pin actions by commit can use the tag's full commit SHA instead (`scar.yml@<40-char SHA>  # vX.Y.Z`). The ref is the whole pin: `scar-version` defaults to the release the workflow file ships in, so the gate changes only when you change that line. Bump the ref to upgrade, and read the changelog first, since a newer release can turn a scar that used to pass into a lint error.
+Replace `vX.Y.Z` with a release tag and `X.Y.Z` with the same release. Repos that pin actions by commit can use the tag's full commit SHA instead (`scar.yml@<40-char SHA>  # vX.Y.Z`). `scar-version` is required and has no default, because the release token cannot write workflow files. The ref and `scar-version` together are the pin, so the gate changes only when you change those two lines. Bump both to upgrade, and read the changelog first, since a newer release can turn a scar that used to pass into a lint error.
 
 The workflow checks out your repository with `fetch-depth: 0` (evidence reachability needs history) and runs `scar` through `uvx`, with every input passed to the shell as an environment variable.
 
 | Input | Type | Default | What it does |
 |---|---|---|---|
-| `scar-version` | string | the release the file ships in | `scar-cli` version to install from PyPI. Override only to try a different release. |
+| `scar-version` | string | none, required | `scar-cli` version to install from PyPI. Use the release the `@vX.Y.Z` ref points at. |
 | `fail-orphans` | boolean | `true` | `scar lint --fail-orphans`: fail when every anchor of a scar resolves to nothing. |
 | `fail-partial-rot` | boolean | `false` | `scar lint --fail-partial-rot`: fail when a scar has a dead anchor among live ones. |
 | `sweep` | boolean | `false` | Also run `scar sweep --exit-code`: every armed `violation:` pattern over the whole tree. Runs even when lint failed. |
@@ -286,6 +287,7 @@ jobs:
       contents: read
       issues: write
     with:
+      scar-version: X.Y.Z
       review-queue: true
 ```
 

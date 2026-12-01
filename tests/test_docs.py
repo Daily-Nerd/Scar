@@ -210,29 +210,65 @@ def test_docs_say_which_checks_are_not_offered_in_ci():
     assert "\u2014" not in ci
 
 
-def test_installed_version_defaults_to_the_release_that_ships_the_file():
-    """Bumping the `@vX.Y.Z` ref is the one line a consumer changes. The
-    installed scar-cli follows it because each file carries its own release
-    version, kept current by release-please (and this test fails on a release
-    PR that missed one)."""
-    version = _release_version()
-    assert _workflow_inputs()["scar-version"]["default"] == version
-    assert _inputs(ACTION, "inputs")["version"]["default"] == version
+def _extra_files() -> dict[str, str | None]:
     config = json.loads((ROOT / "release-please-config.json").read_text(encoding="utf-8"))
-    extra = {
+    return {
         entry["path"]: entry.get("type")
         for entry in config["packages"]["."]["extra-files"]
         if isinstance(entry, dict)
     }
-    assert extra.get(".github/workflows/scar.yml") == "generic"
-    assert extra.get("action.yml") == "generic"
-    for path in (WORKFLOW, ACTION):
-        marked = [
-            line
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if "x-release-please-version" in line
-        ]
-        assert len(marked) == 1 and version in marked[0], path.name
+
+
+def test_release_please_never_rewrites_files_under_dot_github():
+    """GitHub never lets GITHUB_TOKEN write under .github/workflows/, and
+    release-please runs with that token. One such path in extra-files makes
+    every release run fail with `Error adding to tree` (#449, PR #450). Keep
+    version pins for those files out of release-please's hands."""
+    for path in _extra_files():
+        assert not path.startswith(".github/"), (
+            f"{path} is in release-please extra-files, but GITHUB_TOKEN cannot "
+            "write workflow files, so every release run would fail"
+        )
+
+
+def test_reusable_workflow_requires_an_explicit_scar_version():
+    """The workflow cannot carry a release-managed default (the token cannot
+    write it), so the caller must pin the version itself."""
+    spec = _workflow_inputs()["scar-version"]
+    assert spec["required"] == "true"
+    assert "default" not in spec
+    assert "x-release-please-version" not in WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_action_version_defaults_to_the_release_that_ships_the_file():
+    """action.yml sits outside .github/, so release-please keeps its default
+    current (and this test fails on a release PR that missed it)."""
+    version = _release_version()
+    assert _inputs(ACTION, "inputs")["version"]["default"] == version
+    assert _extra_files().get("action.yml") == "generic"
+    marked = [
+        line
+        for line in ACTION.read_text(encoding="utf-8").splitlines()
+        if "x-release-please-version" in line
+    ]
+    assert len(marked) == 1 and version in marked[0]
+
+
+def test_docs_examples_pin_scar_version_to_their_own_ref():
+    """Every docs example of the reusable workflow passes scar-version, and it
+    is the same release as the @vX.Y.Z ref in that example."""
+    seen = 0
+    for path in [ROOT / "README.md", AGENTS_DOC]:
+        text = path.read_text(encoding="utf-8")
+        for block in re.findall(r"```yaml\n(.*?)```", text, re.S):
+            ref = re.search(r"scar\.yml@(v[0-9A-Za-z.]+)", block)
+            if not ref:
+                continue
+            seen += 1
+            version = re.search(r"scar-version:\s*['\"]?([0-9A-Za-z.]+)", block)
+            assert version, f"{path.name}: example at {ref.group(0)} omits scar-version"
+            assert f"v{version.group(1)}" == ref.group(1), path.name
+    assert seen >= 3
 
 
 def test_run_scripts_never_expand_expressions():
@@ -265,6 +301,7 @@ def test_scar_dogfoods_its_own_gate():
     queue = (ROOT / ".github" / "workflows" / "scar-review-queue.yml").read_text(encoding="utf-8")
     assert "uses: ./.github/workflows/scar.yml" in queue
     assert "review-queue: true" in queue
+    assert re.search(r"scar-version: '[0-9]+\.[0-9]+\.[0-9]+'", queue)
     assert "uvx" not in queue
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "uv run scar lint --fail-orphans" in ci

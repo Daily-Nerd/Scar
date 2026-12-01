@@ -3,10 +3,13 @@
 #   jobs:
 #     scar:
 #       uses: Daily-Nerd/Scar/.github/workflows/scar.yml@vX.Y.Z
+#       with:
+#         scar-version: X.Y.Z
 #
-# The ref you pin is the whole definition of the gate: scar-version defaults to
-# the release this file ships in (release-please rewrites the marked line), so
-# the gate changes only when the caller changes that one line.
+# scar-version is required and has no default on purpose: release-please runs
+# with GITHUB_TOKEN, which can never write under .github/workflows/, so a
+# release-managed default here would fail every release. Pin the same release
+# as the ref, and bump both lines together to upgrade.
 #
 # Every input reaches the shell through env:. None is expanded inside a run:
 # script, where its value would be parsed as code.
@@ -17,11 +20,10 @@ on:
     inputs:
       scar-version:
         description: >-
-          scar-cli version to install from PyPI. Defaults to the release this
-          workflow file ships in; override only to test a different version.
+          scar-cli version to install from PyPI, for example 0.34.0. Use the
+          release the @vX.Y.Z ref points at.
         type: string
-        required: false
-        default: '0.34.0' # x-release-please-version
+        required: true
       fail-orphans:
         description: Fail when any scar is orphan-detected (every anchor resolves to nothing).
         type: boolean
