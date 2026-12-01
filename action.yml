@@ -1,6 +1,14 @@
 name: "SCAR lint"
-description: "Run `scar lint` as a CI gate — fails on unparseable scars, optionally on orphan-detected scars (#106)."
+description: "Run `scar lint` as a CI gate: fails on unparseable scars, and by default on orphan-detected scars (#106)."
 author: "Daily-Nerd"
+
+# The lint-only building block for a job you already own. For the full gate
+# (lint, sweep, review queue) call .github/workflows/scar.yml instead (#449).
+#
+# Check out with fetch-depth: 0 before this step: evidence-reachability checks
+# need full history, and actions/checkout defaults to depth 1.
+#
+# Inputs reach the shell through env:. None is expanded inside a run: script.
 
 inputs:
   fail-orphans:
@@ -12,45 +20,34 @@ inputs:
     required: false
     default: 'false'
   version:
-    description: "scar-cli version to install (PyPI version specifier, e.g. '0.11.0'). Empty = latest."
+    description: "scar-cli version to install. Defaults to the release this action ships in, so the ref you pin decides the version."
     required: false
-    default: ''
+    default: '0.34.0' # x-release-please-version
   args:
-    description: "Extra arguments appended verbatim to the `scar lint` invocation."
+    description: "Extra `scar lint` flags, split on whitespace with no quoting and no glob expansion. The CI flags have their own inputs, so most callers leave this empty."
     required: false
     default: ''
 
 runs:
   using: composite
   steps:
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.x'
-
-    - name: Install scar-cli
-      shell: bash
-      run: |
-        if [ -n "${{ inputs.version }}" ]; then
-          pip install "scar-cli==${{ inputs.version }}"
-        else
-          pip install scar-cli
-        fi
+    - name: Install uv
+      uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
 
     - name: scar lint
       shell: bash
+      env:
+        SCAR_VERSION: ${{ inputs.version }}
+        FAIL_ORPHANS: ${{ inputs.fail-orphans }}
+        FAIL_PARTIAL_ROT: ${{ inputs.fail-partial-rot }}
+        SCAR_ARGS: ${{ inputs.args }}
       run: |
         set -- lint
-        if [ "${{ inputs.fail-orphans }}" = "true" ]; then
-          set -- "$@" --fail-orphans
-        fi
-        if [ "${{ inputs.fail-partial-rot }}" = "true" ]; then
-          set -- "$@" --fail-partial-rot
-        fi
-        if [ -n "${{ inputs.args }}" ]; then
-          set -- "$@" ${{ inputs.args }}
-        fi
-        scar "$@"
+        if [ "$FAIL_ORPHANS" = "true" ]; then set -- "$@" --fail-orphans; fi
+        if [ "$FAIL_PARTIAL_ROT" = "true" ]; then set -- "$@" --fail-partial-rot; fi
+        read -r -a extra <<< "$SCAR_ARGS"
+        set -- "$@" "${extra[@]}"
+        uvx --from "scar-cli==$SCAR_VERSION" scar "$@"
 
 branding:
   icon: "shield"

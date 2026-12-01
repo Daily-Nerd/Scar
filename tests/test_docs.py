@@ -1,3 +1,5 @@
+import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
@@ -38,39 +40,232 @@ def test_agents_doc_documents_native_codex_hooks_and_trust():
     assert "silently" in text
 
 
-def test_agents_doc_documents_review_queue_recipe():
-    """#354: the rolling review issue is a documented recipe over
-    `scar lint --review-queue`, not a subcommand."""
-    text = (ROOT / "website" / "docs" / "agents.md").read_text(encoding="utf-8")
-    assert "### Review queue" in text
-    assert "scar lint --review-queue" in text
-    assert "scar-review-queue" in text
-    assert "issues: write" in text
+# --- #449: one versioned CI entry point -------------------------------------
+#
+# Consumers used to copy a workflow out of the docs, and each copy drifted on
+# its own (different pins, missing --fail-orphans). The invariant these tests
+# hold: the reusable workflow is the only definition of Scar's CI gate, the docs
+# point at it by name and describe its inputs, and nothing pastes an install
+# recipe again. Parsing is a small indentation walker, not PyYAML, to keep the
+# test suite stdlib-only.
+
+WORKFLOW = ROOT / ".github" / "workflows" / "scar.yml"
+ACTION = ROOT / "action.yml"
+AGENTS_DOC = ROOT / "website" / "docs" / "agents.md"
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _significant(line: str) -> bool:
+    body = line.strip()
+    return bool(body) and not body.startswith("#")
+
+
+def _yaml_block(lines: list[str], key: str, start: int, end: int, parent: int):
+    """(first, stop, indent) of the block under ``key``, a direct child of the
+    mapping that spans lines[start:end] at an indent deeper than ``parent``."""
+    child = None
+    for i in range(start, end):
+        line = lines[i]
+        if not _significant(line):
+            continue
+        indent = _indent(line)
+        if indent <= parent:
+            break
+        if child is None:
+            child = indent
+        if indent == child and line.strip().split(":", 1)[0].strip("'\"") == key:
+            stop = i + 1
+            while stop < end and not (
+                _significant(lines[stop]) and _indent(lines[stop]) <= indent
+            ):
+                stop += 1
+            return i + 1, stop, indent
+    raise AssertionError(f"key {key!r} not found")
+
+
+def _yaml_path(text: str, *keys: str):
+    lines = text.splitlines()
+    start, end, indent = 0, len(lines), -1
+    for key in keys:
+        start, end, indent = _yaml_block(lines, key, start, end, indent)
+    return lines, start, end, indent
+
+
+def _scalar(raw: str) -> str:
+    return raw.split(" #", 1)[0].strip().strip("'\"")
+
+
+def _inputs(path: Path, *keys: str) -> dict[str, dict[str, str]]:
+    """Direct children of the ``inputs`` mapping, each with its scalar fields."""
+    lines, start, end, _ = _yaml_path(path.read_text(encoding="utf-8"), *keys)
+    found: dict[str, dict[str, str]] = {}
+    child = field = None
+    current = None
+    for line in lines[start:end]:
+        if not _significant(line):
+            continue
+        depth = _indent(line)
+        if child is None:
+            child = depth
+        name, _, rest = line.strip().partition(":")
+        if depth == child:
+            current = found.setdefault(name, {})
+            field = None
+            continue
+        if field is None:
+            field = depth
+        # Deeper lines are the body of a folded scalar (description: >-).
+        if current is not None and depth == field:
+            current[name] = _scalar(rest)
+    return found
+
+
+def _run_blocks(path: Path) -> list[str]:
+    """Every ``run:`` script in a workflow or action file, inline or block."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    blocks = []
+    for i, line in enumerate(lines):
+        body = line.strip()
+        if body.startswith("- "):
+            body = body[2:]
+        if not body.startswith("run:"):
+            continue
+        value = body[len("run:"):].strip()
+        if value and value[0] not in "|>":
+            blocks.append(value)
+            continue
+        column = line.index("run:")
+        script = []
+        for nxt in lines[i + 1:]:
+            if nxt.strip() and _indent(nxt) <= column:
+                break
+            script.append(nxt)
+        blocks.append("\n".join(script))
+    return blocks
+
+
+def _workflow_inputs() -> dict[str, dict[str, str]]:
+    return _inputs(WORKFLOW, "on", "workflow_call", "inputs")
+
+
+def _release_version() -> str:
+    manifest = json.loads((ROOT / ".release-please-manifest.json").read_text(encoding="utf-8"))
+    return manifest["."]
+
+
+def _docs_section(start: str, stop: str) -> str:
+    text = AGENTS_DOC.read_text(encoding="utf-8")
+    assert start in text, f"agents.md lost its {start!r} section"
+    return text.split(start, 1)[1].split(stop, 1)[0]
+
+
+def test_reusable_workflow_offers_the_issue_inputs():
+    inputs = _workflow_inputs()
+    assert set(inputs) >= {
+        "scar-version",
+        "fail-orphans",
+        "fail-partial-rot",
+        "sweep",
+        "review-queue",
+    }
+    assert inputs["fail-orphans"]["default"] == "true"
+    for name in ("fail-partial-rot", "sweep", "review-queue"):
+        assert inputs[name]["default"] == "false", name
+
+
+def test_docs_inputs_table_matches_the_reusable_workflow():
+    """The docs table and the workflow must name the same inputs, both ways:
+    an input missing from the table is undocumented, a row missing from the
+    workflow is a promise the workflow rejects at call time."""
+    section = _docs_section("### Reusable workflow", "\n### ")
+    documented = set(re.findall(r"(?m)^\|\s*`([a-z][a-z0-9-]*)`\s*\|", section))
+    assert documented == set(_workflow_inputs()), (
+        "website/docs/agents.md inputs table and .github/workflows/scar.yml "
+        "disagree: update whichever is stale"
+    )
+
+
+def test_docs_point_at_the_versioned_workflow_not_a_pasted_recipe():
+    """#449: the docs reference the reusable workflow by tag. A pasted install
+    recipe is the drift this replaced, so it must not come back."""
+    ci = _docs_section("## CI", "## Machine-readable")
+    assert "uses: Daily-Nerd/Scar/.github/workflows/scar.yml@v" in ci
+    assert "issues: write" in ci
+    assert "SHA" in ci
+    for path in [ROOT / "README.md", *sorted((ROOT / "website" / "docs").rglob("*.md"))]:
+        text = path.read_text(encoding="utf-8")
+        for recipe in ("uvx --from scar-cli", "pip install scar-cli", "Daily-Nerd/Scar@main"):
+            assert recipe not in text, f"{path.relative_to(ROOT)} pastes {recipe!r}"
+
+
+def test_docs_say_which_checks_are_not_offered_in_ci():
+    ci = _docs_section("## CI", "## Machine-readable")
+    not_offered = ci.split("not offered in CI", 1)
+    assert len(not_offered) == 2, "the CI docs must list what is not offered and why"
+    assert "--verify-promotion" in not_offered[1]
+    assert "--fail-firing-review" in not_offered[1]
+    assert "\u2014" not in ci
+
+
+def test_installed_version_defaults_to_the_release_that_ships_the_file():
+    """Bumping the `@vX.Y.Z` ref is the one line a consumer changes. The
+    installed scar-cli follows it because each file carries its own release
+    version, kept current by release-please (and this test fails on a release
+    PR that missed one)."""
+    version = _release_version()
+    assert _workflow_inputs()["scar-version"]["default"] == version
+    assert _inputs(ACTION, "inputs")["version"]["default"] == version
+    config = json.loads((ROOT / "release-please-config.json").read_text(encoding="utf-8"))
+    extra = {
+        entry["path"]: entry.get("type")
+        for entry in config["packages"]["."]["extra-files"]
+        if isinstance(entry, dict)
+    }
+    assert extra.get(".github/workflows/scar.yml") == "generic"
+    assert extra.get("action.yml") == "generic"
+    for path in (WORKFLOW, ACTION):
+        marked = [
+            line
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if "x-release-please-version" in line
+        ]
+        assert len(marked) == 1 and version in marked[0], path.name
+
+
+def test_run_scripts_never_expand_expressions():
+    """Inputs reach shell through env:, never as ${{ }} text spliced into a
+    script, where a value is parsed as code."""
+    for path in (WORKFLOW, ACTION):
+        blocks = _run_blocks(path)
+        assert blocks, f"no run: steps found in {path.name}"
+        for block in blocks:
+            assert "${{" not in block, f"{path.name} expands an expression in shell:\n{block}"
+
+
+def test_reusable_workflow_keeps_the_review_queue_contract():
+    """#359/#367 carried over from the pasted recipe: the issue sync is not
+    skipped by lint's exit code, gh failures are not swallowed, and the job
+    still fails when lint did."""
+    text = WORKFLOW.read_text(encoding="utf-8")
     assert "fetch-depth: 0" in text
-    # #359: the sync must not be skipped by lint's exit code, and failures of
-    # the gh calls must not be swallowed.
-    recipe = text.split("### Review queue")[1].split("## Machine-readable")[0]
-    assert "set +e" in recipe and "status=$?" in recipe
-    assert "2>/dev/null" not in recipe and "|| true" not in recipe
-    assert "lint errors" in recipe
-    assert "\u2014" not in text.split("### Review queue")[1].split("## Machine-readable")[0]
+    assert "issues: write" in text
+    assert "lint --review-queue" in text
+    assert "set +e" in text and "status=$?" in text
+    assert "2>/dev/null" not in text and "|| true" not in text
+    assert "Review queue is empty." in text
+    assert "\u2014" not in text
 
 
-def test_review_queue_workflow_matches_documented_recipe():
-    """#367: this repo runs the same review queue workflow it documents. The
-    recipe adopters copy and the workflow we run must not drift apart."""
-    import re
-
-    docs = ROOT / "website" / "docs" / "agents.md"
-    workflow = ROOT / ".github" / "workflows" / "scar-review-queue.yml"
-    blocks = re.findall(
-        r"```yaml\n(# \.github/workflows/scar-review-queue\.yml\n.*?)```",
-        docs.read_text(encoding="utf-8"),
-        flags=re.DOTALL,
-    )
-    assert len(blocks) == 1, "expected exactly one review queue yaml block in the docs"
-    assert workflow.is_file(), f"missing {workflow.relative_to(ROOT)}"
-    assert workflow.read_text(encoding="utf-8").rstrip("\n") == blocks[0].rstrip("\n"), (
-        "website/docs/agents.md recipe and .github/workflows/scar-review-queue.yml "
-        "differ: update whichever file is stale, both must change together"
-    )
+def test_scar_dogfoods_its_own_gate():
+    """Scar's CI is at least as strict as what it tells consumers to run, and
+    its review queue runs through the reusable workflow it publishes."""
+    queue = (ROOT / ".github" / "workflows" / "scar-review-queue.yml").read_text(encoding="utf-8")
+    assert "uses: ./.github/workflows/scar.yml" in queue
+    assert "review-queue: true" in queue
+    assert "uvx" not in queue
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "uv run scar lint --fail-orphans" in ci
+    assert "uv run scar sweep --exit-code" in ci

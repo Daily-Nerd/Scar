@@ -7,11 +7,17 @@ this stdlib-only.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 ACTION_YML = ROOT / "action.yml"
+
+
+def _release_version() -> str:
+    manifest = json.loads((ROOT / ".release-please-manifest.json").read_text(encoding="utf-8"))
+    return manifest["."]
 
 
 def _text() -> str:
@@ -35,7 +41,9 @@ def test_action_declares_expected_inputs_with_defaults():
     expected_defaults = {
         "fail-orphans": "'true'",
         "fail-partial-rot": "'false'",
-        "version": "''",
+        # version defaults to the release the action ships in (#449), checked
+        # against the release manifest in test_docs.py.
+        "version": f"'{_release_version()}' # x-release-please-version",
         "args": "''",
     }
     for name, default in expected_defaults.items():
@@ -49,9 +57,12 @@ def test_action_declares_expected_inputs_with_defaults():
 
 
 def test_action_installs_scar_cli_from_pypi():
+    """#449: uv, not pip into the runner's system Python, and the pinned
+    version comes from env, never spliced into the script."""
     text = _text()
-    assert "pip install" in text
-    assert "scar-cli" in text
+    assert "pip install" not in text
+    assert "astral-sh/setup-uv@" in text
+    assert 'uvx --from "scar-cli==$SCAR_VERSION"' in text
 
 
 def test_action_runs_scar_lint():
