@@ -241,6 +241,23 @@ def record_hook_failure(hook: str, exc: BaseException,
         pass
 
 
+def run_fail_open(hook: str, entry) -> int:
+    """THE one place a hook entrypoint fails open (#428, #445).
+
+    Every hook the CLI exposes (`scar hook <kind>`, `scar cascade-hook`) runs
+    through here, so the guarantee is not a thing each new entrypoint has to
+    remember to copy. Handlers that catch internally only protect the part
+    they wrap: payload parsing, event lookup, store discovery and state
+    writes sit outside those catches. Only exceptions are converted: the
+    entrypoint's own return value, including a real block exit code, passes
+    through, and KeyboardInterrupt/SystemExit are not Exception subclasses."""
+    try:
+        return entry()
+    except Exception as exc:
+        record_hook_failure(hook, exc)
+        return 0
+
+
 def _read_hook_failures() -> list[dict]:
     """Recorded failures, oldest first. Blanket per line (scar 12): a reader
     that escapes on one bad row would hide every failure after it."""
