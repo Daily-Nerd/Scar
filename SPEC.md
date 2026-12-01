@@ -89,6 +89,7 @@ scar check <path|diff>    # scars relevant to a path or staged diff; exit code f
 scar sweep                # run every armed violation over the whole tree; read-only, exit 0 unless --exit-code
 scar why <path>           # human-readable history of pain for a file/dir
 scar challenge <id>       # open a challenge: contest staleness with evidence
+scar reactivate <id>      # return a challenged or orphaned scar to active (refused while every anchor is dead)
 scar harvest              # mine git history, emit candidate scars to .scars/candidates/
 scar status               # active/orphaned/challenged/expiring counts; repo health
 scar inject --path <p>    # machine mode: top-k scars for one edit as hook JSON
@@ -127,12 +128,26 @@ Hard rule: **max 3 scars injected per edit, max ~120 words each.** A scar system
 
 ```
 candidate ──promote──▶ active ──challenge──▶ challenged
-    │                    │                        └────────▶ archived (+tombstone note)
- discard              anchors drift
-                         ▼
-                      orphaned ──re-anchor──▶ active
-                         └──expire/review──▶ archived
+                        ▲  │                     │
+                        │  └──orphan --apply──▶ orphaned   (every anchor dead)
+                        │                        │
+                        └──────reactivate────────┘   (from challenged or orphaned)
+
+any status but archived ──archive──▶ archived   (terminal)
 ```
+
+| From | To | Command |
+|---|---|---|
+| candidate | active | `scar promote` |
+| active, orphaned | challenged | `scar challenge` |
+| active, challenged | orphaned | `scar orphan --apply` (every anchor dead) |
+| challenged, orphaned | active | `scar reactivate` (an orphaned scar needs a live anchor) |
+| candidate, active, challenged, orphaned | archived | `scar archive` |
+
+Each move writes a dated evidence note. `archived` is terminal. The legal
+moves, and for each status whether it fires, can be signed and has its act
+judged by lint, are one table (`LIFECYCLE` in `model.py`, read through the
+store). `reanchor --apply` rewrites anchors and never changes a status.
 
 - Confidence is a static, human-authored ranking weight (0..1); the tool does not currently mutate it. Dynamic confidence — decay toward a floor without confirmations, an uphold bump on a survived challenge, and an explicit `scar confirm <id>` — is deferred until scar volume and confirmation data can calibrate a decay policy without unvalidated constants (issue #95).
 - `review_after` forces periodic human contact with old scars; CI can warn on overdue reviews.
@@ -869,11 +884,12 @@ Only an active scar is ever signed (`check_signable_status`, `resign_target`).
 | `archived` | no | Refused, and archived is terminal |
 | `template` | no | Not a scar |
 
-A scar outside `active` that lint reports for a stale or missing act has no
-command that signs it. For a challenged or orphaned scar, edit `status:` back to
-`active` by hand (status is not in the record, so the act is unaffected), then
-run the command. For an archived scar there is no way back: archived is
-terminal, and the knowledge returns as a new candidate.
+A challenged or orphaned scar that lint reports for a stale or missing act is
+signed in two steps: `scar reactivate N` returns it to `active` (status is not
+in the record, so an act that matched still matches), then `scar resign --id N`
+signs it. Reactivate prints the lint error it leaves, with that remedy. An
+archived scar is never signed and lint does not judge its act (10.13): archived
+is terminal, and the knowledge returns as a new candidate.
 
 ### 10.12 What each command does
 
@@ -883,7 +899,7 @@ terminal, and the knowledge returns as a new candidate.
 | `scar resign --id N` | Signs the record as it stands and swaps only the act and receipt lines. Refused when the act already matches | `resign_target`, `resign_one`, `_cmd_resign` | `tests/test_resign.py` |
 | `scar reanchor --apply` | One touch. Anchors, notes and act in one write. Refuses otherwise | `_reanchor_apply`, `_sign_in_place` | `tests/test_sign_in_place.py` |
 | `scar orphan --fix-renames` | Unsigned scars first with no touch, then signed scars in id order, one touch each. Each moved anchor gets a `fix-renames <date>: path <old> -> <new> (git -M)` note in the same write. A cancel stops the asking | `_orphan_fix_renames`, `_sign_in_place` | `tests/test_sign_in_place.py` |
-| `scar orphan --apply`, `scar challenge`, `scar archive`, evidence notes | Status and notes only. The record is unchanged, so the act still matches | `transition`, `append_evidence_note`, `write_active_scar` | `tests/test_write_gate.py` |
+| `scar orphan --apply`, `scar challenge`, `scar reactivate`, `scar archive`, evidence notes | Status and notes only. The record is unchanged, so the act still matches | `transition`, `append_evidence_note`, `write_active_scar` | `tests/test_write_gate.py` |
 | hand edit of the record | The act goes stale and lint errors. `scar resign` is the remedy for an active scar | `downgrade_findings` | `tests/test_resign.py` |
 | `scar lint` | Never signs. Reports the states of 10.13, and with `--verify-promotion` those of 10.14 | `downgrade_findings`, `verify_store` | `tests/test_signing_contract.py` |
 
@@ -901,9 +917,13 @@ state is an error:
 | `config-no-signed-from` | The config names an org without `signed_from` | `names an org but not signed_from` |
 | `config-past-next-id` | `signed_from` is past the next free id | `is beyond the next id` |
 
-For `act-unreadable`, `act-stale` and `act-missing` the message ends with
-`scar resign --id N` only when the scar is active (`_resign_hint`), because
-resign refuses every other status.
+`act-unreadable`, `act-stale` and `act-missing` are judged only for a status
+whose act lint judges in the lifecycle table (`act_judged`): active, challenged
+and orphaned. An archived scar is not judged: it never fires, is terminal and
+no command can sign it, so an error on it could never be cleared. The message
+ends with the command that clears it (`_resign_hint`): `scar resign --id N` for
+an active scar, and for a challenged or orphaned one `scar reactivate N`, then
+`scar resign --id N`.
 
 ### 10.14 Verify states
 

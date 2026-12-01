@@ -15,7 +15,8 @@ from pathlib import Path
 from . import presence
 from .atomic import atomic_write_text
 from .lint import lint_text
-from .model import TYPES, ParseError, Scar, parse_scar_text
+from .model import (LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError, Scar,
+                    parse_scar_text, policy)
 from .record import record_hash
 
 SLUG_MAX = 60
@@ -99,22 +100,8 @@ def active_slug(stem: str, scar_type: str) -> str:
 
 SKIP_NAMES = {"readme.md", "template.md"}
 
-# #377: the ONE table of legal lifecycle moves. promote() and transition()
-# both consult it, so no caller can make a status change the table does not
-# name. archived is terminal on purpose: retired knowledge is brought back by
-# writing a new scar, never by flipping a flag (revives_if only reports it).
-LIFECYCLE_TRANSITIONS: dict[str, tuple[str, ...]] = {
-    "candidate": ("active", "archived"),
-    "active": ("challenged", "archived", "orphaned"),
-    "challenged": ("active", "archived", "orphaned"),
-    "orphaned": ("active", "challenged", "archived"),
-    "archived": (),
-    "template": (),
-}
-# candidate -> active is promote()'s move alone: it needs a fresh id and a
-# reviewer, which transition() has no way to supply.
-PROMOTE_ONLY = {("candidate", "active")}
-
+# The lifecycle table (#377, #442) is LIFECYCLE in model.py: lint reads it
+# too, and lint cannot import the store, which imports lint.
 
 class UnparseableCandidate(ValueError):
     """A candidate whose frontmatter cannot be parsed. Still a ValueError so
@@ -472,11 +459,11 @@ class ScarStore:
         return [(f, s) for f, s in self.parsed() if s.status == "active"]
 
     def firing(self) -> list[tuple[Path, Scar]]:
-        """Scars that still inject: active, plus challenged (disputed but
-        not yet resolved by a human — suppressing them would let a mere
-        objection silently delete knowledge)."""
-        return [(f, s) for f, s in self.parsed()
-                if s.status in ("active", "challenged")]
+        """Scars that still inject: each status whose policy fires (#442).
+        Today that is active, plus challenged (disputed but not yet resolved
+        by a human: suppressing them would let a mere objection silently
+        delete knowledge)."""
+        return [(f, s) for f, s in self.parsed() if policy(s.status).fires]
 
     def scan(self) -> tuple[list[tuple[Path, Scar]], list[Path]]:
         """One directory pass returning (firing, broken) together (#186).
@@ -494,7 +481,7 @@ class ScarStore:
                 continue
             except OSError:
                 continue
-            if scar.status in ("active", "challenged"):
+            if policy(scar.status).fires:
                 firing.append((f, scar))
         return firing, broken
 

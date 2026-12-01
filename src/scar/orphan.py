@@ -264,6 +264,14 @@ def unchecked_symbol_scars(store: ScarStore) -> list[int | None]:
     return [scar.id for _source, scar in store.firing() if scar.symbol_anchors]
 
 
+def still_orphaned(store: ScarStore, ctx: RepoContext, source: Path, scar: Scar) -> bool:
+    """True when every anchor of the scar in file *source* is dead, judged the
+    way detect_orphans judges it: the scar's own file cannot hold it alive.
+    The one test lint's anchors-live-again hint and `scar reactivate` share
+    (#442), so the hint never suggests a move reactivate would refuse."""
+    return anchors_all_dead(scar, ctx, self_path=_self_rel(store, source))
+
+
 def _self_rel(store: ScarStore, source: Path) -> str | None:
     """Repo-relative path of a scar file, for self-reference exclusion (#35)."""
     try:

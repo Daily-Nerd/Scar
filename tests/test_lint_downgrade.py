@@ -101,12 +101,22 @@ def test_a_scar_promoted_under_the_org_without_an_act_is_an_error(repo, capsys):
     assert "0002-s2.fence.md" in out and "promotion_act" in out
 
 
-@pytest.mark.parametrize("status", ["archived", "orphaned", "challenged"])
-def test_the_guard_covers_every_status_a_promoted_scar_can_have(repo, capsys, status):
+@pytest.mark.parametrize("status", ["orphaned", "challenged"])
+def test_the_guard_covers_every_status_a_command_can_sign_again(repo, capsys, status):
     scar(repo, 1, act=False, status=status)
     cfg(repo, org=ORG, signed_from=1)
     rc, out = lint(capsys)
     assert rc == 1 and "promotion_act" in out
+
+
+def test_the_guard_skips_an_archived_scar(repo, capsys):
+    """#442: archived is terminal and nothing can sign it, so a missing act
+    there is an error no command could clear. It never fires, so the act
+    protects nothing; its receipt still reaches the first-acceptance check."""
+    scar(repo, 1, act=False, status="archived")
+    cfg(repo, org=ORG, signed_from=1)
+    rc, out = lint(capsys)
+    assert rc == 0 and "promotion_act" not in out
 
 
 def test_scars_before_signed_from_need_no_act(repo, capsys):

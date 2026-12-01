@@ -247,8 +247,8 @@ def test_lint_plain_is_unchanged(capsys):
         f"/old_name\\(/ matches the tree again {EM} review for re-promotion",
         f"HINT symbol-drift: scar #4 {EM} f ~52% similar since abcdef1 "
         f"{EM} re-verify the scar still describes this symbol",
-        "HINT: scar #6 is marked orphaned but its anchors live again "
-        f"{EM} consider re-activating (scar challenge/archive note)",
+        "HINT: scar #6 is marked orphaned but its anchors live again; "
+        "run scar reactivate 6 --reason ... to make it fire again",
         "HINT symbols-unchecked: orphan detection could not check the symbol "
         "anchors of scar(s) #7, #8 without the [symbols] extra, so it counted "
         "them as live",

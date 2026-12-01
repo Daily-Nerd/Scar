@@ -13,7 +13,65 @@ from dataclasses import dataclass, field
 
 TYPES = ("deadend", "fence", "landmine")
 SEVERITIES = ("low", "medium", "high", "critical")
-STATUSES = ("candidate", "active", "challenged", "archived", "orphaned", "template")
+
+
+@dataclass(frozen=True)
+class StatusPolicy:
+    """What one lifecycle status allows (#442).
+
+    moves: the statuses it can become (#377).
+    fires: it is injected into agents and scanned for orphans.
+    signable: a tool may sign its record (`scar resign`, signing in place).
+    act_judged: lint judges its act (unreadable, stale, or missing at or after
+      signed_from). Only a status a command can sign, or reach a signable
+      status from, is judged, so every act error lint raises has a remedy."""
+    moves: tuple[str, ...] = ()
+    fires: bool = False
+    signable: bool = False
+    act_judged: bool = False
+
+
+# #377, #442: the ONE table of lifecycle policy, defined here beside the parser
+# so lint can read it without importing the store (the store imports lint);
+# the store re-exports it. promote(), transition(),
+# firing(), signing and lint all read it, so no caller keeps its own list of
+# statuses. archived is terminal on purpose: retired knowledge is brought
+# back by writing a new scar, never by flipping a flag (revives_if only
+# reports it). Because nothing can sign an archived scar, lint does not judge
+# its act: an error there could never be cleared.
+LIFECYCLE: dict[str, StatusPolicy] = {
+    "candidate": StatusPolicy(moves=("active", "archived")),
+    "active": StatusPolicy(moves=("challenged", "archived", "orphaned"),
+                           fires=True, signable=True, act_judged=True),
+    "challenged": StatusPolicy(moves=("active", "archived", "orphaned"),
+                               fires=True, act_judged=True),
+    "archived": StatusPolicy(),
+    "orphaned": StatusPolicy(moves=("active", "challenged", "archived"),
+                             act_judged=True),
+    "template": StatusPolicy(),
+}
+LIFECYCLE_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    status: p.moves for status, p in LIFECYCLE.items()}
+# candidate -> active is promote()'s move alone: it needs a fresh id and a
+# reviewer, which transition() has no way to supply.
+PROMOTE_ONLY = {("candidate", "active")}
+
+
+def policy(status: str) -> StatusPolicy:
+    """The policy of `status`. A status the table does not name (lint reports
+    it as invalid) allows nothing: it does not fire, is not signed, is not
+    judged and cannot move."""
+    return LIFECYCLE.get(status, StatusPolicy())
+
+
+def signable_after_move(status: str) -> str | None:
+    """A signable status a command can move `status` to, or None. The way an
+    act error on a scar that cannot be signed where it stands is cleared."""
+    return next((new for new in policy(status).moves
+                 if policy(new).signable and (status, new) not in PROMOTE_ONLY), None)
+
+
+STATUSES = tuple(LIFECYCLE)
 
 _FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?(.*)$", re.DOTALL)
 
