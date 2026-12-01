@@ -82,6 +82,26 @@ def test_plugin_hooks_invoke_resolver_wrapper():
         assert command in commands, f"{event} must invoke the wrapper: '{command}'"
 
 
+def test_run_sh_case_arms_are_kinds_the_manifest_passes():
+    """run.sh serves the Claude Code plugin manifest only. Codex hooks are
+    wired by `scar hook install --runtime codex` to a direct CLI call, so a
+    case arm for a kind plugin.json never passes is unreachable and teaches
+    the wrong model (one wrapper, two hosts, #309)."""
+    manifest = json.loads((ROOT / "plugin" / "plugin.json").read_text())
+    passed = {
+        h["command"].split("run.sh", 1)[1].split()[0]
+        for groups in manifest["hooks"].values()
+        for group in groups
+        for h in group["hooks"]
+    }
+    script = (ROOT / "plugin" / "hooks" / "run.sh").read_text()
+    arms = set()
+    for labels in re.findall(r"^\s+([A-Za-z0-9_|-]+)\)\s*$", script, re.MULTILINE):
+        arms.update(labels.split("|"))
+    assert arms, "no case arms found; the parse is blind"
+    assert arms <= passed, f"run.sh handles kinds plugin.json never passes: {sorted(arms - passed)}"
+
+
 def test_plugin_wrapper_script_is_shipped_and_executable():
     run_sh = ROOT / "plugin" / "hooks" / "run.sh"
     assert run_sh.is_file(), "plugin/hooks/run.sh missing — plugin.json points at it"

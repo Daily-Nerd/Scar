@@ -614,15 +614,6 @@ def test_run_sh_unresolvable_session_notice_warns(tmp_path):
     assert "uv tool install scar-cli" in ctx["additionalContext"]
 
 
-def test_run_sh_unresolvable_codex_session_notice_warns(tmp_path):
-    proc = _run_wrapper("codex-session-notice", tmp_path)
-    assert proc.returncode == 0
-    out = json.loads(proc.stdout)
-    ctx = out["hookSpecificOutput"]
-    assert ctx["hookEventName"] == "SessionStart"
-    assert "plugin hooks are inactive" in ctx["additionalContext"]
-
-
 def test_run_sh_unresolvable_precheck_is_silent(tmp_path):
     proc = _run_wrapper("precheck", tmp_path)
     assert proc.returncode == 0
@@ -637,16 +628,6 @@ def test_run_sh_resolves_from_candidate_dir_and_execs(tmp_path):
     proc = _run_wrapper("precheck", tmp_path)
     assert proc.returncode == 0
     assert proc.stdout.strip() == "invoked hook precheck"
-
-
-def test_run_sh_dispatches_codex_handler_from_candidate_dir(tmp_path):
-    fake = tmp_path / ".local" / "bin" / "scar"
-    fake.parent.mkdir(parents=True)
-    fake.write_text("#!/bin/sh\necho \"invoked hook $2\"\n")
-    fake.chmod(0o755)
-    proc = _run_wrapper("codex-pretool", tmp_path)
-    assert proc.returncode == 0
-    assert proc.stdout.strip() == "invoked hook codex-pretool"
 
 
 def test_why_on_parent_dir_surfaces_descendant_anchors(repo, capsys):
