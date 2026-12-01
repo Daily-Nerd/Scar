@@ -32,10 +32,13 @@ if [ -n "$scar_bin" ]; then
 fi
 
 # Unresolvable. Edit hooks fail open silently (hot path — never break or delay
-# an edit). The Claude and Codex session notices are the visibility point: tell
-# the user once per session instead of no-oping in the dark.
+# an edit). The session notice is the visibility point: tell the user once per
+# session instead of no-oping in the dark.
+# This script serves the Claude Code plugin manifest (plugin.json) only. Codex
+# hooks are wired by `scar hook install --runtime codex` to a direct CLI call
+# and never reach here, so no Codex kind belongs in this case.
 case "$kind" in
-    session-notice|codex-session-notice)
+    session-notice)
         printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"SCAR: plugin is installed but the scar-cli binary was not found on PATH or in known install locations — plugin hooks are inactive. Install with: uv tool install scar-cli"}}'
         ;;
 esac
