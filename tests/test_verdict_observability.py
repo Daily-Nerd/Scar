@@ -166,7 +166,8 @@ def test_an_unmeasured_armed_set_is_omitted_not_emptied(repo, state):
     which contradicts the row's own existence. A caller that did not measure
     must leave the key off, the way armed_ids and context_bytes already do."""
     from scar import hooks
-    hooks._log_violation_firing(repo, str(repo.root / "src" / "a.py"), [])
+    hooks._log_violation_firing(repo, str(repo.root / "src" / "a.py"), [],
+                                signals=hooks.NO_CALL_SIGNALS)
     rows = _rows(state)
     assert rows and "verdict_armed_ids" not in rows[0]
 

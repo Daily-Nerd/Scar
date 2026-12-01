@@ -15,7 +15,7 @@ from pathlib import Path
 from .hooks import (
     DEMOTED_COOLDOWN,
     DEMOTED_PATH_ONLY,
-    _context_bytes,
+    CallSignals,
     _demoted_for_render,
     _demotion_reasons,
     _matched_by_of,
@@ -156,11 +156,6 @@ def _targets(payload: dict) -> tuple[ScarStore | None, list[tuple[Path, str]]]:
     ]
 
 
-def _edit_id(payload: dict) -> str | None:
-    value = payload.get("tool_use_id")
-    return value if isinstance(value, str) else None
-
-
 def pretool() -> int:
     payload = _read_payload()
     if payload is None:
@@ -206,10 +201,9 @@ def pretool() -> int:
         for match in matches:
             by_path.setdefault(match.path, []).append(match.scar)
             matches_by_path.setdefault(match.path, []).append(match)
-        edit_id = _edit_id(payload)
-        # #279: omitted when this host supplies no transcript path, which is
-        # the honest state rather than a zero.
-        ctx = _context_bytes(payload)
+        # #279/#310: read once per apply_patch; every per-path row below is
+        # the same call, so they share one id and one context size.
+        signals = CallSignals.from_payload(payload)
         for rel_path, scars in by_path.items():
             target = str((store.root / rel_path).resolve())
             row_ids = [s.id for s in scars if s.id in demoted_ids]
@@ -221,7 +215,7 @@ def pretool() -> int:
                         # rows are, so a row never carries another file's count.
                         matched=census.get(rel_path),
                         matched_by=_matched_by_of(matches_by_path[rel_path]),
-                        runtime=RUNTIME, edit_id=edit_id, context_bytes=ctx,
+                        runtime=RUNTIME, signals=signals,
                         anchor_kind="edit")
         if not matches and _zero_hit_logging():
             for target, _ in targets:
@@ -229,7 +223,7 @@ def pretool() -> int:
                 # outside the store, so this key always exists in the census.
                 _log_firing(store, str(target), [], runtime=RUNTIME,
                             matched=census.get(str(target.relative_to(store.root))),
-                            edit_id=edit_id, context_bytes=ctx,
+                            signals=signals,
                             anchor_kind="edit")
     except Exception as exc:
         record_hook_failure("codex-pretool", exc)
@@ -282,7 +276,7 @@ def posttool() -> int:
                 for v in violations
             ]
             _emit("PostToolUse", "\n".join(lines))
-        edit_id = _edit_id(payload)
+        signals = CallSignals.from_payload(payload)
         # Logged on the CLEAN path too (#293, the #277 mechanism reaching this
         # runtime). One row per PATH, not per apply_patch: a merged row would
         # let one file's verdict stand in for every file the patch touched.
@@ -293,7 +287,7 @@ def posttool() -> int:
             scoped = [v for v in violations if v.path == path]
             _log_violation_firing(
                 store, str((store.root / path).resolve()), scoped,
-                runtime=RUNTIME, edit_id=edit_id,
+                runtime=RUNTIME, signals=signals,
                 armed_ids=armed.get(path, []))
     except Exception as exc:
         record_hook_failure("codex-posttool", exc)

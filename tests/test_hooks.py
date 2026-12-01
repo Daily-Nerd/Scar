@@ -576,14 +576,14 @@ def test_log_firing_records_empty_demotion_reasons_rather_than_omitting_them(
     'this row predates the field', and a reader must count those demotions as
     UNKNOWN reason — never as path-only, which is the flattering reading for a
     precision metric (#266 convention)."""
-    from scar.hooks import _log_firing
+    from scar.hooks import NO_CALL_SIGNALS, _log_firing
     from scar.store import ScarStore, init_scars
 
     monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
     init_scars(tmp_path)
     store = ScarStore.discover(tmp_path)
 
-    _log_firing(store, "src/a.py", [_scar_obj(1)])
+    _log_firing(store, "src/a.py", [_scar_obj(1)], signals=NO_CALL_SIGNALS)
 
     rec = json.loads((tmp_path / "state" / "firing-log.jsonl").read_text().strip())
     assert rec["demoted_ids"] == []
@@ -943,7 +943,7 @@ def test_log_firing_records_the_match_census_when_given(tmp_path, monkeypatch):
     """#286: `count` is min(matched, top_k). `matched` is what actually
     matched, split by signal, taken before the cut. Both live on the row so
     a reader can see the cap without guessing at it."""
-    from scar.hooks import _log_firing
+    from scar.hooks import NO_CALL_SIGNALS, _log_firing
     from scar.match import MatchCensus
     from scar.store import ScarStore, init_scars
 
@@ -951,7 +951,7 @@ def test_log_firing_records_the_match_census_when_given(tmp_path, monkeypatch):
     init_scars(tmp_path)
     store = ScarStore.discover(tmp_path)
 
-    _log_firing(store, "src/a.py", [_scar_obj(1)],
+    _log_firing(store, "src/a.py", [_scar_obj(1)], signals=NO_CALL_SIGNALS,
                 matched=MatchCensus(total=5, content=1, path_only=4))
 
     rec = json.loads((tmp_path / "state" / "firing-log.jsonl").read_text().strip())
@@ -964,14 +964,14 @@ def test_log_firing_omits_the_census_rather_than_zeroing_it(tmp_path, monkeypatc
     was observed and matched nothing. Absent means the writer did not say,
     the same convention as context_bytes. Every writer that exists today
     passes it; this guards the adapter that forgets."""
-    from scar.hooks import _log_firing
+    from scar.hooks import NO_CALL_SIGNALS, _log_firing
     from scar.store import ScarStore, init_scars
 
     monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
     init_scars(tmp_path)
     store = ScarStore.discover(tmp_path)
 
-    _log_firing(store, "src/a.py", [_scar_obj(1)])
+    _log_firing(store, "src/a.py", [_scar_obj(1)], signals=NO_CALL_SIGNALS)
 
     rec = json.loads((tmp_path / "state" / "firing-log.jsonl").read_text().strip())
     assert "matched" not in rec
@@ -986,7 +986,7 @@ def test_log_firing_records_which_scars_were_armed(tmp_path, monkeypatch):
     it. Recording it removes the manual `git log -S'violation:'` reconstruction
     the published figure currently depends on.
     """
-    from scar.hooks import _log_firing
+    from scar.hooks import NO_CALL_SIGNALS, _log_firing
     from scar.store import ScarStore, init_scars
 
     monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
@@ -994,7 +994,7 @@ def test_log_firing_records_which_scars_were_armed(tmp_path, monkeypatch):
     store = ScarStore.discover(tmp_path)
     hits = [_scar_obj(1, violation="sleep\\(7\\)"), _scar_obj(2)]
 
-    _log_firing(store, "src/a.py", hits)
+    _log_firing(store, "src/a.py", hits, signals=NO_CALL_SIGNALS)
 
     rec = json.loads((tmp_path / "state" / "firing-log.jsonl").read_text().strip())
     assert rec["scar_ids"] == [1, 2]
@@ -1009,14 +1009,14 @@ def test_log_firing_records_empty_armed_ids_rather_than_omitting_them(
     last month, so back-filling would rewrite history in the flattering
     direction.
     """
-    from scar.hooks import _log_firing
+    from scar.hooks import NO_CALL_SIGNALS, _log_firing
     from scar.store import ScarStore, init_scars
 
     monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
     init_scars(tmp_path)
     store = ScarStore.discover(tmp_path)
 
-    _log_firing(store, "src/a.py", [_scar_obj(1)])
+    _log_firing(store, "src/a.py", [_scar_obj(1)], signals=NO_CALL_SIGNALS)
 
     rec = json.loads((tmp_path / "state" / "firing-log.jsonl").read_text().strip())
     assert rec["armed_ids"] == []

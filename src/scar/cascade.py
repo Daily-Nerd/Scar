@@ -35,6 +35,7 @@ from pathlib import Path
 
 from .atomic import atomic_write_text
 from .hooks import (
+    NO_CALL_SIGNALS,
     _extract_edit_content,
     _log_firing,
     _log_violation_firing,
@@ -56,6 +57,17 @@ from .store import ScarStore
 BLOCK_EXIT = 20
 
 RUNTIME = "windsurf"
+
+# What a Cascade payload tells us about ONE call: nothing (#310). It carries
+# `trajectory_id` (one conversation) and `execution_id` (one agent turn), and
+# neither identifies a single write or command: a turn can make several. Using
+# either as `edit_id` would be worse than leaving it out, because the firing
+# log reader collapses rows that share an `edit_id` (cli._dedup_key, #250), so
+# two real edits in one turn would be merged into one. There is no transcript
+# path either. Every windsurf row therefore declares both keys absent, which is
+# a host fact and is recorded as one rather than left to look like a row that
+# simply forgot.
+CALL_SIGNALS = NO_CALL_SIGNALS
 
 # Hours-scale, deliberately longer than a working session: the key is already
 # scoped by trajectory_id, so expiry only bounds the file's growth. A
@@ -180,6 +192,7 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     # refuse the action. Surface-only matches never reach the log at all
     # (see the comment above), so every windsurf row is block-capable.
     _log_firing(store, target, scars, runtime=RUNTIME, block_capable=True,
+                signals=CALL_SIGNALS,
                 matched=census, anchor_kind=anchor_kind,
                 matched_by=_matched_by_of(to_block))
     return BLOCK_EXIT
@@ -245,7 +258,7 @@ def post_write_code(payload: dict) -> int:
     # runtime). Silence from this hook must be distinguishable from a clean
     # verdict, and it only can be if a clean run leaves a row behind.
     _log_violation_firing(store, target, violations, runtime=RUNTIME,
-                          armed_ids=armed)
+                          signals=CALL_SIGNALS, armed_ids=armed)
     return 0
 
 

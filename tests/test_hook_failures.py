@@ -120,7 +120,8 @@ def test_handler_fails_open_and_records_one_line(name, drive, repo, monkeypatch,
 def test_firing_log_writer_records_its_own_failure(repo, monkeypatch):
     from scar.store import ScarStore
     monkeypatch.setattr(hooks, "firing_log_path", boom)
-    hooks._log_firing(ScarStore(repo, repo / ".scars"), "x.py", [])
+    hooks._log_firing(ScarStore(repo, repo / ".scars"), "x.py", [],
+                      signals=hooks.NO_CALL_SIGNALS)
     rows = _failures()
     assert [(r["hook"], r["exc_type"]) for r in rows] == [("firing-log", "RuntimeError")]
 
@@ -128,7 +129,8 @@ def test_firing_log_writer_records_its_own_failure(repo, monkeypatch):
 def test_violation_log_writer_records_its_own_failure(repo, monkeypatch):
     from scar.store import ScarStore
     monkeypatch.setattr(hooks, "firing_log_path", boom)
-    hooks._log_violation_firing(ScarStore(repo, repo / ".scars"), "x.py", [])
+    hooks._log_violation_firing(ScarStore(repo, repo / ".scars"), "x.py", [],
+                                signals=hooks.NO_CALL_SIGNALS)
     rows = _failures()
     assert [(r["hook"], r["exc_type"]) for r in rows] == [("violation-log", "RuntimeError")]
 

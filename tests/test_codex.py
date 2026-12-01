@@ -157,6 +157,9 @@ def test_codex_pretool_injects_once_across_multiple_files(
         # runtime string at read time.
         "block_capable": False,
         "edit_id": "exec-test-1",
+        # #310: this payload has no transcript_path, and the row says so
+        # rather than leaving the missing context_bytes ambiguous.
+        "absent_keys": ["context_bytes"],
         # #286: what matched before top_k, split by signal. `count` is the
         # injected list; this is the census. Omitted only by a writer that
         # did not count, which no shipped writer is.

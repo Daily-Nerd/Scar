@@ -157,11 +157,11 @@ def test_cascade_command_stamps_command(repo, monkeypatch, capsys):
 def test_writer_omits_the_key_when_no_kind_is_given(tmp_path, monkeypatch):
     """Omitted, never defaulted to "edit". A writer that does not know which
     it was must say so, and "edit" is the flattering guess."""
-    from scar.hooks import _log_firing
+    from scar.hooks import NO_CALL_SIGNALS, _log_firing
     from scar.store import ScarStore, init_scars
     monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
     init_scars(tmp_path)
-    _log_firing(ScarStore.discover(tmp_path), "src/a.py", [])
+    _log_firing(ScarStore.discover(tmp_path), "src/a.py", [], signals=NO_CALL_SIGNALS)
     log = tmp_path / "state" / "firing-log.jsonl"
     assert "anchor_kind" not in json.loads(log.read_text().strip())
 
