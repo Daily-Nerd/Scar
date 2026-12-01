@@ -804,6 +804,15 @@ So a tool that rewrites a signed scar has two outcomes: it signs the new
 record, or it refuses. An act that matches its record is never left stale by a
 tool.
 
+A second rule holds for every numbered scar, signed or not: a write that
+changes the record or the status keeps every evidence entry, in order, and
+appends at least one. That entry is the dated note saying what the tool did
+(`reanchored ... (tier: high)`, `fix-renames ... (git -M)`, `challenged ...`).
+A write that does not raises `UnrecordedRewrite` and leaves the file untouched.
+It is raised only for a code path that forgot its note, so it is a bug in Scar,
+not a refusal. A file that does not parse, before or after, has no record to
+compare and is not judged by this rule.
+
 The limit: a tool signs only a scar whose act matches its record. A scar with a
 stale act, or with no act at or after `signed_from`, is written with no touch by
 `scar reanchor --apply` and `scar orphan --fix-renames`, and lint reports it.
@@ -873,7 +882,7 @@ terminal, and the knowledge returns as a new candidate.
 | `scar promote` (org set) | One touch per candidate, written only after acceptance. A batch is a queue: a failure at k leaves 1 to k-1 promoted | `promote_one`, `_promote_one`, `preflight` | `tests/test_promote_signed.py` |
 | `scar resign --id N` | Signs the record as it stands and swaps only the act and receipt lines. Refused when the act already matches | `resign_target`, `resign_one`, `_cmd_resign` | `tests/test_resign.py` |
 | `scar reanchor --apply` | One touch. Anchors, notes and act in one write. Refuses otherwise | `_reanchor_apply`, `_sign_in_place` | `tests/test_sign_in_place.py` |
-| `scar orphan --fix-renames` | Unsigned scars first with no touch, then signed scars in id order, one touch each. A cancel stops the asking | `_orphan_fix_renames`, `_sign_in_place` | `tests/test_sign_in_place.py` |
+| `scar orphan --fix-renames` | Unsigned scars first with no touch, then signed scars in id order, one touch each. Each moved anchor gets a `fix-renames <date>: path <old> -> <new> (git -M)` note in the same write. A cancel stops the asking | `_orphan_fix_renames`, `_sign_in_place` | `tests/test_sign_in_place.py` |
 | `scar orphan --apply`, `scar challenge`, `scar archive`, evidence notes | Status and notes only. The record is unchanged, so the act still matches | `transition`, `append_evidence_note`, `write_active_scar` | `tests/test_write_gate.py` |
 | hand edit of the record | The act goes stale and lint errors. `scar resign` is the remedy for an active scar | `downgrade_findings` | `tests/test_resign.py` |
 | `scar lint` | Never signs. Reports the states of 10.13, and with `--verify-promotion` those of 10.14 | `downgrade_findings`, `verify_store` | `tests/test_signing_contract.py` |

@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from scar import hosts, installer, symbols
+from scar import clock, hosts, installer, symbols
 from scar.cli import main
+from scar.model import parse_scar_text
 from scar.store import init_scars
 
 symbols_extra = pytest.mark.skipif(
@@ -1087,11 +1088,14 @@ def test_orphan_fix_renames_rewrites_anchor_line_and_unorphans(tmp_path, monkeyp
 
     after = f.read_text()
     assert after != before
-    before_lines = before.split("\n")
-    after_lines = after.split("\n")
-    assert len(before_lines) == len(after_lines)
-    diffs = [(b, a) for b, a in zip(before_lines, after_lines) if b != a]
-    assert diffs == [("  - path: src/old_home.py", "  - path: src/new_home.py")]
+    old, new = parse_scar_text(before), parse_scar_text(after)
+    assert new.path_anchors == ["src/new_home.py"]
+    # The rewrite leaves its own record (#311): one dated note naming the
+    # move and that git, not a heuristic, claimed it.
+    today = clock.today()
+    assert new.evidence == old.evidence + [
+        f'note: fix-renames {today}: path src/old_home.py -> src/new_home.py (git -M)']
+    assert (new.title, new.status, new.body) == (old.title, old.status, old.body)
 
     # Re-run: the scar is no longer orphan-detected now that its anchor
     # resolves to the (renamed, still-tracked) file.
