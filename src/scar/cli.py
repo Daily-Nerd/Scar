@@ -3606,18 +3606,8 @@ def _cmd_hook(args) -> int:
         from .codex import HANDLERS
     else:
         from .hooks import HANDLERS  # hot path: imports nothing beyond library
-    from .hooks import record_hook_failure
-    # Fail open here, once, for every kind (#428). A hook must never take the
-    # user's edit or commit down with it, and handlers that catch internally
-    # only protect the part they wrap: payload parsing, store discovery and
-    # state writes sit outside those catches. Only exceptions are converted:
-    # a handler's own return value, including a real block exit code, passes
-    # through, and KeyboardInterrupt/SystemExit are not Exception subclasses.
-    try:
-        return HANDLERS[args.kind]()
-    except Exception as exc:
-        record_hook_failure(args.kind, exc)
-        return 0
+    from .hooks import run_fail_open
+    return run_fail_open(args.kind, HANDLERS[args.kind])
 
 
 def _cmd_cascade_hook(args) -> int:
@@ -3625,7 +3615,8 @@ def _cmd_cascade_hook(args) -> int:
     out. Returns cascade.BLOCK_EXIT to bounce the action once — never 2
     directly; see cascade.py for why the installed command does that mapping."""
     from .cascade import cascade_hook  # hot path: imports nothing beyond library
-    return cascade_hook()
+    from .hooks import run_fail_open
+    return run_fail_open("cascade-hook", cascade_hook)
 
 
 def _detect(kind: str):

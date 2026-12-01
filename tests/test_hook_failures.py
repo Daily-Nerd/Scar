@@ -467,3 +467,39 @@ def test_the_guard_passes_a_recording_handler():
         "        return 0\n"
     )
     assert _unclassified("hooks.py", good) == []
+
+
+# ---------------------------------------------------------------------------
+# Every entrypoint, hostile payloads (#445)
+# ---------------------------------------------------------------------------
+
+ENTRYPOINTS = [
+    ["hook", "precheck"], ["hook", "precheck-command"], ["hook", "posttool"],
+    ["hook", "session-notice"], ["hook", "stop-drafter"],
+    ["hook", "codex-pretool"], ["hook", "codex-posttool"],
+    ["hook", "codex-session-notice"], ["cascade-hook"],
+]
+
+HOSTILE = [
+    [], None, 5, "text",
+    {"agent_action_name": []}, {"agent_action_name": {}},
+    {"tool_input": []}, {"tool_input": 5, "tool_name": []},
+    {"tool_name": {}, "tool_input": {"file_path": [], "command": 7},
+     "tool_response": [], "tool_result": 5, "agent_action_name": 5,
+     "tool_info": [], "session_id": [], "cwd": 3, "transcript_path": {}},
+]
+
+
+def test_entrypoint_list_covers_every_registered_handler():
+    from scar.hooks import HANDLERS
+    kinds = {a[1] for a in ENTRYPOINTS if a[0] == "hook"}
+    assert kinds == set(HANDLERS) | set(codex.HANDLERS)
+
+
+@pytest.mark.parametrize("payload", HOSTILE, ids=lambda p: repr(p)[:40])
+@pytest.mark.parametrize("argv", ENTRYPOINTS, ids=lambda a: "-".join(a))
+def test_entrypoint_fails_open_on_hostile_payload(argv, payload, repo, monkeypatch):
+    _stdin(monkeypatch, payload)
+    assert main(argv) == 0  # no exception escapes, no block on garbage
+    for row in _failures():  # anything swallowed was recorded under a real name
+        assert row["hook"] in {a[-1] for a in ENTRYPOINTS}
