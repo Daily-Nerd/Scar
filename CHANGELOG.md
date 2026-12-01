@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.35.0](https://github.com/Daily-Nerd/Scar/compare/v0.34.0...v0.35.0) (2026-12-01)
+
+
+### Features
+
+* **ci:** ship a versioned reusable workflow so consumers stop copying CI YAML ([#450](https://github.com/Daily-Nerd/Scar/issues/450)) ([9de573a](https://github.com/Daily-Nerd/Scar/commit/9de573a5657fae912d26c4dfac582ff2dc2e1d19)), closes [#449](https://github.com/Daily-Nerd/Scar/issues/449)
+* **lifecycle:** one table owns status policy, and scar reactivate reaches active ([#451](https://github.com/Daily-Nerd/Scar/issues/451)) ([67644a5](https://github.com/Daily-Nerd/Scar/commit/67644a5a23966161406187f6bb31feb38a277dc8))
+* **orphan:** fix-renames records an evidence note, and the write gate requires one ([#446](https://github.com/Daily-Nerd/Scar/issues/446)) ([f10b882](https://github.com/Daily-Nerd/Scar/commit/f10b882f44283c58b8d14285cd846b8d7c29cacf))
+
+
+### Bug Fixes
+
+* **hooks:** make every firing row declare its per-call keys ([#444](https://github.com/Daily-Nerd/Scar/issues/444)) ([a5ffdac](https://github.com/Daily-Nerd/Scar/commit/a5ffdac060d69d6a7e5796015dbd23d1b8071306))
+* **hooks:** route every hook entrypoint through one fail-open wrapper ([#447](https://github.com/Daily-Nerd/Scar/issues/447)) ([4d05f93](https://github.com/Daily-Nerd/Scar/commit/4d05f93be1b959564be8e176fa473b363641ac37))
+* **release:** stop release-please rewriting a workflow file ([#452](https://github.com/Daily-Nerd/Scar/issues/452)) ([effc2b1](https://github.com/Daily-Nerd/Scar/commit/effc2b168408a563e175152d7cae84b058170200))
+
 ## [0.34.0](https://github.com/Daily-Nerd/Scar/compare/v0.33.0...v0.34.0) (2026-11-21)
 
 
