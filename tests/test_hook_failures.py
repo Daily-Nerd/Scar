@@ -43,7 +43,8 @@ def repo(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Each in-scope handler: exit 0, exactly one record with its own name
+# Each in-scope hook, driven through the CLI entrypoint users run: exit 0,
+# exactly one record with its own name
 # ---------------------------------------------------------------------------
 
 EDIT = {"tool_input": {"file_path": "/tmp/x.py", "content": "x"}}
@@ -53,44 +54,44 @@ COMMAND = {"tool_input": {"command": "ls"}}
 def _precheck(monkeypatch):
     monkeypatch.setattr(hooks.ScarStore, "discover", boom)
     _stdin(monkeypatch, EDIT)
-    return hooks.precheck()
+    return main(["hook", "precheck"])
 
 
 def _posttool(monkeypatch):
     monkeypatch.setattr(hooks.ScarStore, "discover", boom)
     _stdin(monkeypatch, EDIT)
-    return hooks.posttool()
+    return main(["hook", "posttool"])
 
 
 def _precheck_command(monkeypatch):
     monkeypatch.setattr(hooks.ScarStore, "discover", boom)
     _stdin(monkeypatch, COMMAND)
-    return hooks.precheck_command()
+    return main(["hook", "precheck-command"])
 
 
 def _codex_pretool(monkeypatch):
     monkeypatch.setattr(codex, "_targets", boom)
     _stdin(monkeypatch, {"tool_name": "apply_patch", "tool_input": {}})
-    return codex.pretool()
+    return main(["hook", "codex-pretool"])
 
 
 def _codex_posttool(monkeypatch):
     monkeypatch.setattr(codex, "_targets", boom)
     _stdin(monkeypatch, {"tool_name": "apply_patch",
                          "tool_response": {"exit_code": 0}})
-    return codex.posttool()
+    return main(["hook", "codex-posttool"])
 
 
 def _codex_session_notice(monkeypatch):
     monkeypatch.setattr(codex, "_session_notice_payload", boom)
     _stdin(monkeypatch, {})
-    return codex.session_notice()
+    return main(["hook", "codex-session-notice"])
 
 
 def _cascade(monkeypatch):
     monkeypatch.setitem(cascade.EVENTS, "pre_write_code", boom)
     _stdin(monkeypatch, {"agent_action_name": "pre_write_code"})
-    return cascade.cascade_hook()
+    return main(["cascade-hook"])
 
 
 HANDLERS = [
@@ -115,6 +116,22 @@ def test_handler_fails_open_and_records_one_line(name, drive, repo, monkeypatch,
     assert rows[0]["ts"]
     assert rows[0]["repo"]
     assert capsys.readouterr().out == ""
+
+
+OWNERS = [
+    (hooks, "precheck"), (hooks, "posttool"), (hooks, "precheck_command"),
+    (hooks, "_precheck_command_payload"),
+    (codex, "pretool"), (codex, "posttool"), (codex, "session_notice"),
+    (cascade, "cascade_hook"),
+]
+
+
+@pytest.mark.parametrize("mod,fn", OWNERS, ids=[f"{m.__name__}.{f}" for m, f in OWNERS])
+def test_entrypoint_handlers_do_not_record_failures_themselves(mod, fn):
+    # run_fail_open is the one owner of the fail-open rule. A handler that
+    # records its own failure is a second copy of it (#473).
+    import inspect
+    assert "record_hook_failure" not in inspect.getsource(getattr(mod, fn))
 
 
 def test_firing_log_writer_records_its_own_failure(repo, monkeypatch):

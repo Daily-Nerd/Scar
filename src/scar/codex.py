@@ -26,7 +26,6 @@ from .hooks import (
     _read_payload,
     _recently_fired,
     _session_notice_payload,
-    record_hook_failure,
     _zero_hit_logging,
 )
 from .match import (
@@ -160,74 +159,70 @@ def pretool() -> int:
     payload = _read_payload()
     if payload is None:
         return 0
-    try:
-        tool_name = payload.get("tool_name")
-        if tool_name == "Bash":
-            return _precheck_command_payload(payload, runtime=RUNTIME)
-        if tool_name != "apply_patch":
-            return 0
-
-        store, targets = _targets(payload)
-        if store is None or not targets:
-            return 0
-        firing, broken = store.scan()
-        matches, census, distinct_total = rank_census_and_total_for_targets(
-            store, targets, firing=firing)
-
-        full, demoted = [], []
-        for match in matches:
-            target = str((store.root / match.path).resolve())
-            recent = _recently_fired(str(store.root), target)
-            if not has_content_signal(match):
-                demoted.append((match.scar, DEMOTED_PATH_ONLY))
-            elif match.scar.id is not None and match.scar.id in recent:
-                demoted.append((match.scar, DEMOTED_COOLDOWN))
-            else:
-                full.append(match.scar)
-
-        context = injection_context(full, broken, store.scars_dir,
-                                    demoted=_demoted_for_render(demoted),
-                                    matched_total=distinct_total)
-        if context:
-            _emit("PreToolUse", context)
-
-        demoted_ids = {scar.id for scar, _ in demoted}
-        # #284: one row per path, so the reasons are sliced per row exactly
-        # the way demoted_ids is, and the two can never disagree about which
-        # ids a row carries.
-        reasons = _demotion_reasons(demoted)
-        by_path: dict[str, list] = {}
-        matches_by_path: dict[str, list] = {}
-        for match in matches:
-            by_path.setdefault(match.path, []).append(match.scar)
-            matches_by_path.setdefault(match.path, []).append(match)
-        # #279/#310: read once per apply_patch; every per-path row below is
-        # the same call, so they share one id and one context size.
-        signals = CallSignals.from_payload(payload)
-        for rel_path, scars in by_path.items():
-            target = str((store.root / rel_path).resolve())
-            row_ids = [s.id for s in scars if s.id in demoted_ids]
-            _log_firing(store, target, scars,
-                        demoted_ids=row_ids,
-                        demotion_reasons={str(i): reasons[str(i)] for i in row_ids
-                                          if str(i) in reasons},
-                        # #286: THIS file's census, keyed the same way the
-                        # rows are, so a row never carries another file's count.
-                        matched=census.get(rel_path),
-                        matched_by=_matched_by_of(matches_by_path[rel_path]),
-                        runtime=RUNTIME, signals=signals,
-                        anchor_kind="edit")
-        if not matches and _zero_hit_logging():
-            for target, _ in targets:
-                # _targets already resolved every path and dropped anything
-                # outside the store, so this key always exists in the census.
-                _log_firing(store, str(target), [], runtime=RUNTIME,
-                            matched=census.get(str(target.relative_to(store.root))),
-                            signals=signals,
-                            anchor_kind="edit")
-    except Exception as exc:
-        record_hook_failure("codex-pretool", exc)
+    tool_name = payload.get("tool_name")
+    if tool_name == "Bash":
+        return _precheck_command_payload(payload, runtime=RUNTIME)
+    if tool_name != "apply_patch":
         return 0
+
+    store, targets = _targets(payload)
+    if store is None or not targets:
+        return 0
+    firing, broken = store.scan()
+    matches, census, distinct_total = rank_census_and_total_for_targets(
+        store, targets, firing=firing)
+
+    full, demoted = [], []
+    for match in matches:
+        target = str((store.root / match.path).resolve())
+        recent = _recently_fired(str(store.root), target)
+        if not has_content_signal(match):
+            demoted.append((match.scar, DEMOTED_PATH_ONLY))
+        elif match.scar.id is not None and match.scar.id in recent:
+            demoted.append((match.scar, DEMOTED_COOLDOWN))
+        else:
+            full.append(match.scar)
+
+    context = injection_context(full, broken, store.scars_dir,
+                                demoted=_demoted_for_render(demoted),
+                                matched_total=distinct_total)
+    if context:
+        _emit("PreToolUse", context)
+
+    demoted_ids = {scar.id for scar, _ in demoted}
+    # #284: one row per path, so the reasons are sliced per row exactly
+    # the way demoted_ids is, and the two can never disagree about which
+    # ids a row carries.
+    reasons = _demotion_reasons(demoted)
+    by_path: dict[str, list] = {}
+    matches_by_path: dict[str, list] = {}
+    for match in matches:
+        by_path.setdefault(match.path, []).append(match.scar)
+        matches_by_path.setdefault(match.path, []).append(match)
+    # #279/#310: read once per apply_patch; every per-path row below is
+    # the same call, so they share one id and one context size.
+    signals = CallSignals.from_payload(payload)
+    for rel_path, scars in by_path.items():
+        target = str((store.root / rel_path).resolve())
+        row_ids = [s.id for s in scars if s.id in demoted_ids]
+        _log_firing(store, target, scars,
+                    demoted_ids=row_ids,
+                    demotion_reasons={str(i): reasons[str(i)] for i in row_ids
+                                      if str(i) in reasons},
+                    # #286: THIS file's census, keyed the same way the
+                    # rows are, so a row never carries another file's count.
+                    matched=census.get(rel_path),
+                    matched_by=_matched_by_of(matches_by_path[rel_path]),
+                    runtime=RUNTIME, signals=signals,
+                    anchor_kind="edit")
+    if not matches and _zero_hit_logging():
+        for target, _ in targets:
+            # _targets already resolved every path and dropped anything
+            # outside the store, so this key always exists in the census.
+            _log_firing(store, str(target), [], runtime=RUNTIME,
+                        matched=census.get(str(target.relative_to(store.root))),
+                        signals=signals,
+                        anchor_kind="edit")
     return 0
 
 
@@ -254,44 +249,40 @@ def posttool() -> int:
     payload = _read_payload()
     if payload is None:
         return 0
-    try:
-        if payload.get("tool_name") != "apply_patch":
-            return 0
-        if not _tool_succeeded(payload.get("tool_response")):
-            return 0
-        store, targets = _targets(payload)
-        if store is None or not targets:
-            return 0
-        armed = armed_scar_ids_for_targets(store, targets)
-        violations = find_violations_for_targets(store, targets)
-        # Nothing here was capable of producing a violation, so no verdict is
-        # owed and the log must not grow on every unrelated edit in the repo.
-        if not any(armed.values()) and not violations:
-            return 0
-        if violations:
-            lines = [
-                f"[{v.scar.id}] {v.scar.title}: {v.path} now contains code "
-                "matching this scar's violation pattern, reconsider before "
-                f"proceeding; run `scar why {v.path}` for the full record"
-                for v in violations
-            ]
-            _emit("PostToolUse", "\n".join(lines))
-        signals = CallSignals.from_payload(payload)
-        # Logged on the CLEAN path too (#293, the #277 mechanism reaching this
-        # runtime). One row per PATH, not per apply_patch: a merged row would
-        # let one file's verdict stand in for every file the patch touched.
-        # A path with nothing armed owes nothing and is skipped, so the row
-        # count still tracks edits where a violation was possible.
-        owed = [p for p in armed if armed[p]] + [v.path for v in violations]
-        for path in dict.fromkeys(owed):
-            scoped = [v for v in violations if v.path == path]
-            _log_violation_firing(
-                store, str((store.root / path).resolve()), scoped,
-                runtime=RUNTIME, signals=signals,
-                armed_ids=armed.get(path, []))
-    except Exception as exc:
-        record_hook_failure("codex-posttool", exc)
+    if payload.get("tool_name") != "apply_patch":
         return 0
+    if not _tool_succeeded(payload.get("tool_response")):
+        return 0
+    store, targets = _targets(payload)
+    if store is None or not targets:
+        return 0
+    armed = armed_scar_ids_for_targets(store, targets)
+    violations = find_violations_for_targets(store, targets)
+    # Nothing here was capable of producing a violation, so no verdict is
+    # owed and the log must not grow on every unrelated edit in the repo.
+    if not any(armed.values()) and not violations:
+        return 0
+    if violations:
+        lines = [
+            f"[{v.scar.id}] {v.scar.title}: {v.path} now contains code "
+            "matching this scar's violation pattern, reconsider before "
+            f"proceeding; run `scar why {v.path}` for the full record"
+            for v in violations
+        ]
+        _emit("PostToolUse", "\n".join(lines))
+    signals = CallSignals.from_payload(payload)
+    # Logged on the CLEAN path too (#293, the #277 mechanism reaching this
+    # runtime). One row per PATH, not per apply_patch: a merged row would
+    # let one file's verdict stand in for every file the patch touched.
+    # A path with nothing armed owes nothing and is skipped, so the row
+    # count still tracks edits where a violation was possible.
+    owed = [p for p in armed if armed[p]] + [v.path for v in violations]
+    for path in dict.fromkeys(owed):
+        scoped = [v for v in violations if v.path == path]
+        _log_violation_firing(
+            store, str((store.root / path).resolve()), scoped,
+            runtime=RUNTIME, signals=signals,
+            armed_ids=armed.get(path, []))
     return 0
 
 
@@ -299,11 +290,7 @@ def session_notice() -> int:
     payload = _read_payload()
     if payload is None:
         return 0
-    try:
-        return _session_notice_payload(payload, verify_claude_hook=False)
-    except Exception as exc:
-        record_hook_failure("codex-session-notice", exc)
-        return 0
+    return _session_notice_payload(payload, verify_claude_hook=False)
 
 
 HANDLERS = {

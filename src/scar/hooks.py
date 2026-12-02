@@ -246,9 +246,9 @@ def run_fail_open(hook: str, entry) -> int:
 
     Every hook the CLI exposes (`scar hook <kind>`, `scar cascade-hook`) runs
     through here, so the guarantee is not a thing each new entrypoint has to
-    remember to copy. Handlers that catch internally only protect the part
-    they wrap: payload parsing, event lookup, store discovery and state
-    writes sit outside those catches. Only exceptions are converted: the
+    remember to copy. Handlers do not catch for themselves (a test pins
+    that), so payload parsing, event lookup, store discovery and state
+    writes are covered too. Only exceptions are converted: the
     entrypoint's own return value, including a real block exit code, passes
     through, and KeyboardInterrupt/SystemExit are not Exception subclasses."""
     try:
@@ -565,40 +565,33 @@ def posttool() -> int:
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not target:
         return 0
-    try:
-        store = ScarStore.discover(Path(target))
-        if store is None:
-            return 0
-        new_content = _extract_edit_content(tool_input)
-        try:
-            rel_path = str(Path(target).resolve().relative_to(store.root))
-        except ValueError:
-            return 0
-        armed = armed_scar_ids(store, rel_path)
-        violations = find_violations(store, rel_path, new_content)
-        # Nothing here was capable of producing a violation, so no verdict is
-        # owed and the log must not grow on every unrelated edit in the repo.
-        if not armed and not violations:
-            return 0
-        if violations:
-            lines = [
-                f"[{v.scar.id}] {v.scar.title}: this file now contains code "
-                "matching this scar's violation pattern, reconsider before "
-                f"proceeding; run `scar why {v.path}` for the full record"
-                for v in violations
-            ]
-            _emit("PostToolUse", "\n".join(lines))
-        # Logged on the CLEAN path too (#277). Silence from this hook must be
-        # distinguishable from a clean verdict, and it only can be if a clean
-        # run leaves a row behind.
-        _log_violation_firing(store, target, violations, armed_ids=armed,
-                              signals=CallSignals.from_payload(payload))
-    except Exception as exc:
-        # Contract (module docstring): a hook must NEVER fail or delay the
-        # user's action. Fail OPEN on any unexpected error, emit nothing
-        # rather than raise. Recorded, never discarded (#420).
-        record_hook_failure("posttool", exc)
+    store = ScarStore.discover(Path(target))
+    if store is None:
         return 0
+    new_content = _extract_edit_content(tool_input)
+    try:
+        rel_path = str(Path(target).resolve().relative_to(store.root))
+    except ValueError:
+        return 0
+    armed = armed_scar_ids(store, rel_path)
+    violations = find_violations(store, rel_path, new_content)
+    # Nothing here was capable of producing a violation, so no verdict is
+    # owed and the log must not grow on every unrelated edit in the repo.
+    if not armed and not violations:
+        return 0
+    if violations:
+        lines = [
+            f"[{v.scar.id}] {v.scar.title}: this file now contains code "
+            "matching this scar's violation pattern, reconsider before "
+            f"proceeding; run `scar why {v.path}` for the full record"
+            for v in violations
+        ]
+        _emit("PostToolUse", "\n".join(lines))
+    # Logged on the CLEAN path too (#277). Silence from this hook must be
+    # distinguishable from a clean verdict, and it only can be if a clean
+    # run leaves a row behind.
+    _log_violation_firing(store, target, violations, armed_ids=armed,
+                          signals=CallSignals.from_payload(payload))
     return 0
 
 
@@ -610,47 +603,39 @@ def precheck() -> int:
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not target:
         return 0
-    try:
-        store = ScarStore.discover(Path(target))
-        if store is None:
-            return 0
-        new_content = _extract_edit_content(tool_input)
-        firing, broken = store.scan()  # one directory pass, not two (#186)
-        matches, census = rank_and_census_for_edit(store, Path(target),
-                                                   new_content, firing=firing)
-        recent = _recently_fired(str(store.root), target)
-        full, demoted = [], []
-        for m in matches:
-            if not has_content_signal(m):
-                demoted.append((m.scar, DEMOTED_PATH_ONLY))
-            elif m.scar.id is not None and m.scar.id in recent:
-                demoted.append((m.scar, DEMOTED_COOLDOWN))
-            else:
-                full.append(m.scar)
-        context = injection_context(full, broken, store.scars_dir,
-                                    demoted=_demoted_for_render(demoted),
-                                    matched_total=census.total if census else None)
-        hits = [m.scar for m in matches]
-        if context:
-            _emit("PreToolUse", context)
-        if hits or _zero_hit_logging():
-            _log_firing(store, target, hits,
-                        demoted_ids=[s.id for s, _ in demoted],
-                        demotion_reasons=_demotion_reasons(demoted),
-                        matched=census,
-                        matched_by=_matched_by_of(matches),
-                        signals=CallSignals.from_payload(payload),
-                        # Including the zero-hit row (#217): that row IS the
-                        # retrieval denominator, so it has to carry the kind
-                        # or the denominator lands in kind-unknown with it.
-                        anchor_kind="edit")
-    except Exception as exc:
-        # Contract (module docstring): a hook must NEVER fail or delay the user's
-        # edit. Fail OPEN on any unexpected error, inject nothing rather than
-        # raise (#91). Scoped to the ranking/render path, not the whole handler.
-        # Recorded, never discarded (#420).
-        record_hook_failure("precheck", exc)
+    store = ScarStore.discover(Path(target))
+    if store is None:
         return 0
+    new_content = _extract_edit_content(tool_input)
+    firing, broken = store.scan()  # one directory pass, not two (#186)
+    matches, census = rank_and_census_for_edit(store, Path(target),
+                                               new_content, firing=firing)
+    recent = _recently_fired(str(store.root), target)
+    full, demoted = [], []
+    for m in matches:
+        if not has_content_signal(m):
+            demoted.append((m.scar, DEMOTED_PATH_ONLY))
+        elif m.scar.id is not None and m.scar.id in recent:
+            demoted.append((m.scar, DEMOTED_COOLDOWN))
+        else:
+            full.append(m.scar)
+    context = injection_context(full, broken, store.scars_dir,
+                                demoted=_demoted_for_render(demoted),
+                                matched_total=census.total if census else None)
+    hits = [m.scar for m in matches]
+    if context:
+        _emit("PreToolUse", context)
+    if hits or _zero_hit_logging():
+        _log_firing(store, target, hits,
+                    demoted_ids=[s.id for s, _ in demoted],
+                    demotion_reasons=_demotion_reasons(demoted),
+                    matched=census,
+                    matched_by=_matched_by_of(matches),
+                    signals=CallSignals.from_payload(payload),
+                    # Including the zero-hit row (#217): that row IS the
+                    # retrieval denominator, so it has to carry the kind
+                    # or the denominator lands in kind-unknown with it.
+                    anchor_kind="edit")
     return 0
 
 
@@ -660,43 +645,36 @@ def _precheck_command_payload(payload: dict,
     command = str(payload.get("tool_input", {}).get("command", ""))
     if not command:
         return 0
-    try:
-        store = ScarStore.discover(Path(payload.get("cwd") or os.getcwd()))
-        if store is None:
-            return 0
-        from .match import rank_and_census_for_command
-        firing, broken = store.scan()  # one directory pass, not two (#186)
-        matches, census = rank_and_census_for_command(store, command, firing=firing)
-        if not matches:
-            return 0
-        recent = _recently_fired(str(store.root), command)
-        full, demoted = [], []
-        for m in matches:
-            if m.scar.id is not None and m.scar.id in recent:
-                demoted.append((m.scar, DEMOTED_COOLDOWN))
-            else:
-                full.append(m.scar)
-        context = injection_context(full, broken, store.scars_dir,
-                                    demoted=_demoted_for_render(demoted),
-                                    matched_total=census.total)
-        if context:
-            _emit("PreToolUse", context)
-        _log_firing(store, command, [m.scar for m in matches],
-                    demoted_ids=[s.id for s, _ in demoted], runtime=runtime,
-                    demotion_reasons=_demotion_reasons(demoted),
-                    matched=census,
-                    matched_by=_matched_by_of(matches),
-                    # Both keys, as on the edit path. This call used to pass
-                    # only edit_id, so command rows on hosts that DO hand
-                    # over a transcript recorded context as unknown (#310).
-                    signals=CallSignals.from_payload(payload),
-                    anchor_kind="command")
-    except Exception as exc:
-        # Contract (module docstring): a hook must NEVER fail or delay the
-        # user's command. Fail OPEN on any unexpected error. Recorded, never
-        # discarded (#420).
-        record_hook_failure("precheck-command", exc)
+    store = ScarStore.discover(Path(payload.get("cwd") or os.getcwd()))
+    if store is None:
         return 0
+    from .match import rank_and_census_for_command
+    firing, broken = store.scan()  # one directory pass, not two (#186)
+    matches, census = rank_and_census_for_command(store, command, firing=firing)
+    if not matches:
+        return 0
+    recent = _recently_fired(str(store.root), command)
+    full, demoted = [], []
+    for m in matches:
+        if m.scar.id is not None and m.scar.id in recent:
+            demoted.append((m.scar, DEMOTED_COOLDOWN))
+        else:
+            full.append(m.scar)
+    context = injection_context(full, broken, store.scars_dir,
+                                demoted=_demoted_for_render(demoted),
+                                matched_total=census.total)
+    if context:
+        _emit("PreToolUse", context)
+    _log_firing(store, command, [m.scar for m in matches],
+                demoted_ids=[s.id for s, _ in demoted], runtime=runtime,
+                demotion_reasons=_demotion_reasons(demoted),
+                matched=census,
+                matched_by=_matched_by_of(matches),
+                # Both keys, as on the edit path. This call used to pass
+                # only edit_id, so command rows on hosts that DO hand
+                # over a transcript recorded context as unknown (#310).
+                signals=CallSignals.from_payload(payload),
+                anchor_kind="command")
     return 0
 
 
