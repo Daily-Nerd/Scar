@@ -3879,7 +3879,7 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     parser = argparse.ArgumentParser(prog="scar",
-                                     description="version control for negative knowledge",
+                                     description="pin what went wrong to the code it went wrong in",
                                      formatter_class=RichHelpFormatter)
     # argparse's version action prints and exits during optional parsing, before
     # the required-subcommand check below, so `scar --version` needs no command.

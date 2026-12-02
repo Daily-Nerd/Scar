@@ -4,7 +4,7 @@
 # plugin.json cannot know where scar-cli was installed; a bare `scar` in a
 # hook command silently no-ops forever when the plugin runtime's PATH misses
 # it (hooks fail open by design, so nobody is ever told). Resolution order
-# mirrors scar.agent._PLUGIN_CANDIDATE_DIRS — keep the two lists in sync.
+# mirrors scar.agent._PLUGIN_CANDIDATE_DIRS; keep the two lists in sync.
 kind="$1"
 
 scar_bin=$(command -v scar 2>/dev/null)
@@ -23,7 +23,7 @@ fi
 if [ -n "$scar_bin" ]; then
     # 2>/dev/null: a stale binary (old install, plugin.json passing a hook
     # kind its argparse predates, e.g. "posttool") must not spray "invalid
-    # choice" on every single edit — hook handlers are contractually always
+    # choice" on every single edit, and hook handlers are contractually always
     # exit 0 regardless of outcome, so this is pure noise, not signal. Not
     # `exec`: a plain call lets us force the exit code below rather than
     # trust the (possibly stale, possibly non-zero-on-argparse-error) binary.
@@ -31,7 +31,7 @@ if [ -n "$scar_bin" ]; then
     exit 0
 fi
 
-# Unresolvable. Edit hooks fail open silently (hot path — never break or delay
+# Unresolvable. Edit hooks fail open silently (hot path: never break or delay
 # an edit). The session notice is the visibility point: tell the user once per
 # session instead of no-oping in the dark.
 # This script serves the Claude Code plugin manifest (plugin.json) only. Codex
