@@ -246,13 +246,18 @@ def test_reusable_workflow_needs_exactly_one_scar_source():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "x-release-please-version" not in text
     assert 'uvx --from "scar-cli==' not in text, "install spec must live in the guard step only"
+    assert text.count("Choose the scar source") == 1, "one guard, owned by one job"
     jobs = text.split("\njobs:\n", 1)[1]
     sections = re.split(r"(?m)^  (?=[a-z][a-z-]*:\n)", jobs)[1:]
-    assert len(sections) >= 2, "expected the lint and review-queue jobs"
-    for section in sections:
-        guard = section.find("Choose the scar source")
-        install = section.find("$SCAR_FROM")
-        assert 0 <= guard < install, section.split("\n", 1)[0]
+    by_name = {s.split(":", 1)[0]: s for s in sections}
+    assert "source" in by_name, "the source job owns the guard"
+    assert "Choose the scar source" in by_name["source"]
+    users = [n for n, s in by_name.items() if "$SCAR_FROM" in s and n != "source"]
+    assert len(users) >= 2, "expected the lint and review-queue jobs"
+    for name in users:
+        section = by_name[name]
+        assert "needs: source" in section, name
+        assert "SCAR_FROM: ${{ needs.source.outputs.from }}" in section, name
 
 
 def test_reusable_workflow_guard_rejects_both_and_neither():

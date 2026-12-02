@@ -73,17 +73,20 @@ on:
         default: '"ubuntu-latest"'
 
 jobs:
-  lint:
-    name: scar lint
+  # One owner for the install spec. Every other job reads it from here, so
+  # the exactly-one rule and the spec cannot drift between jobs.
+  source:
+    name: scar source
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    permissions:
-      contents: read
+    permissions: {}
     env:
       SCAR_VERSION: ${{ inputs.scar-version }}
       FROM_CHECKOUT: ${{ inputs.from-checkout }}
-      TZ: ${{ inputs.timezone || 'UTC' }}
+    outputs:
+      from: ${{ steps.pick.outputs.from }}
     steps:
       - name: Choose the scar source
+        id: pick
         run: |
           if [ -n "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" = "true" ]; then
             echo "::error::give exactly one of scar-version or from-checkout, not both"
@@ -94,11 +97,21 @@ jobs:
             exit 1
           fi
           if [ "$FROM_CHECKOUT" = "true" ]; then
-            echo "SCAR_FROM=." >> "$GITHUB_ENV"
+            echo "from=." >> "$GITHUB_OUTPUT"
           else
-            echo "SCAR_FROM=scar-cli==$SCAR_VERSION" >> "$GITHUB_ENV"
+            echo "from=scar-cli==$SCAR_VERSION" >> "$GITHUB_OUTPUT"
           fi
 
+  lint:
+    name: scar lint
+    needs: source
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    permissions:
+      contents: read
+    env:
+      SCAR_FROM: ${{ needs.source.outputs.from }}
+      TZ: ${{ inputs.timezone || 'UTC' }}
+    steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0   # evidence-reachability checks need full history
@@ -122,6 +135,7 @@ jobs:
 
   review-queue:
     name: scar review queue
+    needs: source
     if: ${{ inputs.review-queue }}
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     # No permissions: block on purpose. A called workflow can only narrow what
@@ -129,26 +143,9 @@ jobs:
     # every caller grant it, queue or not. This job uses the calling job's
     # token as given, so a caller that enables the queue grants issues: write.
     env:
-      SCAR_VERSION: ${{ inputs.scar-version }}
-      FROM_CHECKOUT: ${{ inputs.from-checkout }}
+      SCAR_FROM: ${{ needs.source.outputs.from }}
       TZ: ${{ inputs.timezone || 'UTC' }}
     steps:
-      - name: Choose the scar source
-        run: |
-          if [ -n "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" = "true" ]; then
-            echo "::error::give exactly one of scar-version or from-checkout, not both"
-            exit 1
-          fi
-          if [ -z "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" != "true" ]; then
-            echo "::error::give exactly one of scar-version or from-checkout, got neither"
-            exit 1
-          fi
-          if [ "$FROM_CHECKOUT" = "true" ]; then
-            echo "SCAR_FROM=." >> "$GITHUB_ENV"
-          else
-            echo "SCAR_FROM=scar-cli==$SCAR_VERSION" >> "$GITHUB_ENV"
-          fi
-
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0   # evidence-reachability checks need full history
