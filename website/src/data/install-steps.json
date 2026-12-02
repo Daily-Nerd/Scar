@@ -1,0 +1,17 @@
+{
+  "_comment": "The one install sequence. The front page renders it; tests/test_docs.py holds README.md and docs/quickstart.md to the same commands in the same order.",
+  "groups": [
+    [
+      {"run": ["uv tool install scar-cli"]},
+      {"run": ["cd your-repo", "scar init"], "note": "creates .scars/ with a template, a README and an example candidate"}
+    ],
+    [
+      {"run": ["cp .scars/template.md .scars/candidates/redis-sessions.md"]},
+      {"run": ["scar lint", "scar promote redis-sessions.md"]}
+    ],
+    [
+      {"run": ["scar hook install"], "note": "explicit, and undone by: scar hook uninstall"},
+      {"run": ["scar skill install"], "note": "gives your agent the scar-authoring skill, so its candidates arrive well formed"}
+    ]
+  ]
+}

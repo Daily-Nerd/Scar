@@ -1,14 +1,27 @@
-# SCAR — Version Control for Negative Knowledge
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Daily-Nerd/Scar/main/website/static/img/scar-wordmark-scar.svg">
+    <img alt="scar" src="https://raw.githubusercontent.com/Daily-Nerd/Scar/main/website/static/img/scar-wordmark-ink.svg" height="56">
+  </picture>
+</p>
+
+<p align="center">
+  <strong>Version control for negative knowledge.</strong><br>
+  <a href="https://daily-nerd.github.io/Scar/">Docs</a> ·
+  <a href="https://daily-nerd.github.io/Scar/docs/quickstart">Quickstart</a> ·
+  <a href="https://daily-nerd.github.io/Scar/docs/changelog">Changelog</a> ·
+  <a href="https://pypi.org/project/scar-cli/">PyPI</a>
+</p>
 
 > Git records what your codebase **is**. Nothing records what it **refused to be**.
 
-SCAR is a git-native system for capturing, anchoring, and enforcing the *negative knowledge* of a codebase — the dead ends, the load-bearing weirdness, the invisible tripwires — and surfacing it at the exact moment someone (human or AI agent) is about to step on it.
+SCAR is a git-native system for capturing, anchoring, and enforcing the *negative knowledge* of a codebase (the dead ends, the load-bearing weirdness, the invisible tripwires) and surfacing it at the exact moment someone, human or AI agent, is about to step on it. Every codebase is a battlefield where the bodies have been removed. SCAR puts the markers back.
 
-## The one-liner
+## How it works
 
-**Every codebase is a battlefield where the bodies have been removed.** SCAR puts the markers back.
+Scars are small YAML+Markdown files in `.scars/`, tracked in git and reviewed in PRs. Each one is **anchored** to code through paths, tree-sitter symbols, diff-scoped patterns or commands, never line numbers. A pre-edit hook injects the relevant scars into an agent's context at the moment of action, and an optional `violation:` regex is a post-edit tripwire that makes compliance measurable. It is advisory by default. Agents and `scar harvest` only write candidates; a human promotes them.
 
-## The three primitives
+There are three kinds:
 
 | Type | Meaning | Example |
 |------|---------|---------|
@@ -16,23 +29,11 @@ SCAR is a git-native system for capturing, anchoring, and enforcing the *negativ
 | `fence` | This code looks wrong. It is intentional. Here's why. | "Yes, this retry loop sleeps 7 seconds, not 5. The upstream vendor's rate limiter has a 6-second window they don't document." |
 | `landmine` | Changing A breaks B in a way nothing in the code tells you. | "The CSV export in `reports/` depends on the column order of this SELECT. Reorder it and Finance's reconciliation pipeline silently corrupts." |
 
-## Why now
+## Why agents need it
 
-AI agents write an increasing share of all code. Agents have **zero hallway memory**. They see a weird retry loop and "clean it up." They see a missing cache layer and re-add the library that was removed after a data-corruption incident. They retry, across thousands of sessions, the exact approaches that already failed — because the repository only records positive space.
+AI agents write a growing share of all code, and they have **zero hallway memory**. They see a weird retry loop and "clean it up." They re-add the library that was removed after a data-corruption incident. Across thousands of sessions they retry approaches that already failed, because the repository only records positive space. As agents write more of the code, that knowledge stops reaching human memory too.
 
-Humans at least had tribal knowledge. Agents have none. And as agents author more of the code, the negative knowledge stops even entering human memory — it evaporates entirely.
-
-The flip side: agents also solve the historically fatal flaw of every knowledge-capture system — **authorship cost**. Nobody writes documentation after a failure. But an agent that just tried an approach and abandoned it can write a `deadend` scar in milliseconds, for free, at the moment of maximum context.
-
-**Agents created the urgency. Agents remove the adoption barrier. That's the wedge.**
-
-## Documentation
-
-**Docs site: <https://daily-nerd.github.io/Scar/>** — [quickstart](https://daily-nerd.github.io/Scar/quickstart), [concepts](https://daily-nerd.github.io/Scar/concepts), [measurement methodology](https://daily-nerd.github.io/Scar/methodology), [agent integration](https://daily-nerd.github.io/Scar/agents), [changelog](https://daily-nerd.github.io/Scar/changelog).
-
-AI agents: a machine-readable index lives at [llms.txt](https://daily-nerd.github.io/Scar/llms.txt).
-
-In one paragraph: scars are small YAML+Markdown files in `.scars/`, tracked in git and reviewed in PRs, **anchored** to code via paths, tree-sitter symbols, and diff-scoped patterns — not line numbers. A pre-edit hook injects relevant scars into an agent's context at the moment of action; an optional `violation:` regex is a post-edit tripwire that makes compliance measurable. Advisory, never blocking, by default; agents and `scar harvest` write only candidates, a human promotes.
+Agents also remove the old blocker of every knowledge-capture system, **authorship cost**. Nobody writes documentation after a failure, but an agent that just abandoned an approach can write a `deadend` candidate in milliseconds, at the moment it has the most context.
 
 ## Install
 
@@ -40,16 +41,13 @@ In one paragraph: scars are small YAML+Markdown files in `.scars/`, tracked in g
 uv tool install scar-cli   # or: pipx install scar-cli
 ```
 
-Symbol anchors (function/class names that survive file moves) need the
-tree-sitter extra; without it they silently don't resolve and only `scar lint`
-warns:
+Symbol anchors (function and class names that survive file moves) need the tree-sitter extra. Without it they silently don't resolve, and only `scar lint` warns:
 
 ```bash
 uv tool install "scar-cli[symbols]"
 ```
 
-The parser and agent hook hot-path are stdlib-only; the human-facing CLI adds
-`rich` + `rich-argparse` for formatted output. Python ≥3.10.
+Python 3.10 or newer. The parser and the agent hook hot path are stdlib-only; the human-facing CLI adds `rich` and `rich-argparse` for formatted output.
 
 ## Quickstart
 
@@ -61,25 +59,24 @@ $EDITOR .scars/candidates/redis-sessions.md
 scar lint                        # validate format
 scar promote redis-sessions.md   # human review gate: candidate -> active
 scar hook install                # detects installed hosts, asks which to wire (--all, --runtime X)
-scar skill install               # same detection for the scar-authoring skill
+scar skill install               # same detection, for the scar-authoring skill
 scar hook status                 # every host with the channel that serves it (settings, plugin, none)
 ```
 
-`scar skill install` writes the scar-authoring skill to a native path for Claude Code, Codex, Cursor, opencode, or Windsurf. Claude Code is the one confirmed to load it, and the rest are written per vendor documentation but unverified: see the [per-host table](https://daily-nerd.github.io/Scar/agents#where-scar-skill-install-writes) for which is which.
+`scar skill install` writes the scar-authoring skill, which teaches an agent to draft good candidates, to a native path for Claude Code, Codex, Cursor, opencode, or Windsurf. Claude Code is the one confirmed to load it; the others follow vendor documentation and are unverified. The [per-host table](https://daily-nerd.github.io/Scar/docs/agents#where-scar-skill-install-writes) says which is which.
 
-Claude Code users: the marketplace **plugin** ships the hooks and the scar-authoring skill together. `scar hook install` and `scar skill install` see the plugin and skip Claude unless you pass `--runtime claude --force`. Re-run `scar skill install` after upgrading a manual install; the installed skill is a static copy.
+**Claude Code users:** the marketplace plugin ships the hooks and the scar-authoring skill together. `scar hook install` and `scar skill install` see the plugin and skip Claude unless you pass `--runtime claude --force`.
 
-Codex users: run `scar hook install --runtime codex`, then open `/hooks` in Codex to review and trust the entries. The hooks push matching scars before `Bash` and `apply_patch` calls and report post-patch `violation:` tripwires without blocking. The plugin no longer carries Codex hook definitions; the installer is the one path.
+**Codex users:** run `scar hook install --runtime codex`, then open `/hooks` in Codex to review and trust the entries. The hooks push matching scars before `Bash` and `apply_patch` calls and report post-patch `violation:` tripwires without blocking. The plugin no longer carries Codex hook definitions; the installer is the one path.
 
-Full walkthrough, lifecycle commands, and agent wiring (Claude Code plugin,
-Codex native hooks, Windsurf/Cascade hooks, MCP server, `scar draft-check`):
-[quickstart](https://daily-nerd.github.io/Scar/quickstart) ·
-[agent integration](https://daily-nerd.github.io/Scar/agents).
+> [!NOTE]
+> The installed skill is a static copy. Re-run `scar skill install` after upgrading a manual install.
 
-## CI / pre-commit
+The [quickstart](https://daily-nerd.github.io/Scar/docs/quickstart) has the full walkthrough and lifecycle commands, and [agent integration](https://daily-nerd.github.io/Scar/docs/agents) covers Windsurf/Cascade hooks, the MCP server and `scar draft-check`.
 
-SCAR ships a `.pre-commit-hooks.yaml` (repo root) for one-line adoption via
-[pre-commit](https://pre-commit.com/):
+## CI and pre-commit
+
+SCAR ships a `.pre-commit-hooks.yaml` (repo root) for one-line adoption via [pre-commit](https://pre-commit.com/):
 
 ```yaml
 # .pre-commit-config.yaml
@@ -91,13 +88,9 @@ repos:
       - id: scar-check   # blocks a commit that touches anchored code (#106 gate)
 ```
 
-Both hooks assume `.scars/` already exists (`scar init`) and `language: python`
-installs this package into pre-commit's own isolated venv — no separate
-`scar` install required on the machine running the hook.
+Both hooks assume `.scars/` already exists (`scar init`). `language: python` installs this package into pre-commit's own isolated venv, so the machine running the hook needs no separate `scar` install.
 
-For GitHub Actions, call the reusable workflow instead of copying YAML. It runs
-`scar lint --fail-orphans` by default, and can add `scar sweep` and the rolling
-review queue:
+For GitHub Actions, call the reusable workflow instead of copying YAML. It runs `scar lint --fail-orphans` by default, and can add `scar sweep` and the rolling review queue:
 
 ```yaml
 jobs:
@@ -107,12 +100,9 @@ jobs:
       scar-version: X.Y.Z   # required: the same release as the ref
 ```
 
-The ref and `scar-version` are the pin, so the gate only changes when you
-change those two lines. Inputs and permissions
-are in the [CI docs](https://daily-nerd.github.io/Scar/agents#reusable-workflow).
+The ref and `scar-version` are the pin, so the gate only changes when you change those two lines. Inputs and permissions are in the [CI docs](https://daily-nerd.github.io/Scar/docs/agents#reusable-workflow).
 
-To add the lint gate to a job you already own, use the composite action
-(`action.yml`, repo root). Same pin rule, and check out with full history first:
+To add the lint gate to a job you already own, use the composite action (`action.yml`, repo root). Same pin rule, and check out with full history first:
 
 ```yaml
 - uses: actions/checkout@v4
@@ -124,31 +114,25 @@ To add the lint gate to a job you already own, use the composite action
     fail-partial-rot: 'false'   # opt in; also fail when a scar has a dead anchor among live ones
 ```
 
-`scar lint --review-queue` prints a markdown checklist of scars that need a human
-(orphans, partial rot, symbol drift, unreachable evidence, passed `review_after`),
-empty when there are none. The docs have a scheduled-workflow recipe that keeps
-one rolling issue in sync with it: see [CI](https://daily-nerd.github.io/Scar/agents#review-queue).
+`scar lint --review-queue` prints a markdown checklist of scars that need a human (orphans, partial rot, symbol drift, unreachable evidence, passed `review_after`), empty when there are none. The docs have a scheduled-workflow recipe that keeps one rolling issue in sync with it: see [review queue](https://daily-nerd.github.io/Scar/docs/agents#review-queue).
 
 ## Quality discipline
 
-- **Candidates vs active:** agents and `scar harvest` only ever write to `.scars/candidates/`. A human promotes (`scar promote`) — nothing enters active enforcement without review.
-- **Expiry conditions:** every scar can declare when it stops being true ("valid until sessions are re-derivable"). Stale knowledge is a bug, not a feature.
-- **Validated in use, honestly:** a 14-day agent auto-authorship trial ([protocol + findings](experiments/auto-authorship/)) kept 3 of the drafter's candidates after human review — including one that caught a real parser bug in this repo and fired on the exact edit that fixed it. The trigger heuristic also fired falsely on 2 of its 4 firings, which is why it was retuned to revert-language-only. Candidates that reached review were kept at a high rate; the trigger needed work. Both numbers are in the findings file.
+- **Candidates vs active:** agents and `scar harvest` only ever write to `.scars/candidates/`. A human promotes with `scar promote`, and nothing enters active enforcement without that review.
+- **Expiry conditions:** every scar can declare when it stops being true ("valid until sessions are re-derivable"). Stale knowledge is a bug.
+- **Validated in use, honestly:** a 14-day agent auto-authorship trial ([protocol and findings](experiments/auto-authorship/)) kept 3 of the drafter's candidates after human review, including one that caught a real parser bug in this repo and fired on the exact edit that fixed it. The trigger heuristic also fired falsely on 2 of its 4 firings, which is why it was retuned to revert-language only. Candidates that reached review were kept at a high rate; the trigger needed work. Both numbers are in the findings file.
 
 ## Read more
 
-- [Docs site](https://daily-nerd.github.io/Scar/) — quickstart, concepts, measurement methodology, agent integration
-- [IDEA.md](IDEA.md) — the full pitch: problem, solution, why this, why now, why me
-- [SPEC.md](SPEC.md) — scar format, anchoring model, CLI surface, agent integration
-- [STRESS-TEST.md](STRESS-TEST.md) — adversarial analysis: failure modes, loopholes, objections, premortem
-- [ROADMAP.md](ROADMAP.md) — phased plan from prototype to product
+- [Docs site](https://daily-nerd.github.io/Scar/): [concepts](https://daily-nerd.github.io/Scar/docs/concepts), [measurement methodology](https://daily-nerd.github.io/Scar/docs/methodology), [agent integration](https://daily-nerd.github.io/Scar/docs/agents). AI agents can start from [llms.txt](https://daily-nerd.github.io/Scar/llms.txt).
+- [IDEA.md](IDEA.md): the full pitch (problem, solution, why this, why now)
+- [SPEC.md](SPEC.md): scar format, anchoring model, CLI surface, agent integration
+- [STRESS-TEST.md](STRESS-TEST.md): adversarial analysis (failure modes, loopholes, objections, premortem)
+- [ROADMAP.md](ROADMAP.md): phased plan from prototype to product
 
-## Status & expectations
+## Status
 
-**Working software, shared as-is.** CLI v0 is shipped: 19 subcommands, 528 tests, stdlib-only parser/hot-path, CI-enforced. It runs daily across the author's repos (where it has already caught real bugs — see `.scars/` in this very repo for live examples).
+> [!IMPORTANT]
+> Working software, shared as-is. This is personal infrastructure published as a gift to the OSS community, not a product. Issues and PRs are welcome and read with interest, but there is no support SLA and no roadmap promise.
 
-This is personal infrastructure published as a gift to the OSS community, not a product. Issues and PRs are welcome and read with interest, but there is no support SLA and no roadmap promise. If it's useful to you, that's the whole point.
-
-## License
-
-MIT
+The CLI runs daily across the author's repos, where it has already caught real bugs. `.scars/` in this repo holds live examples. MIT licensed.

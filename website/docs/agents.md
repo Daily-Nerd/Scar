@@ -37,7 +37,7 @@ did not detect on the machine, rather than create a skill directory nothing read
 
 ## Claude Code (reference integration)
 
-**Recommended: install the plugin** from the marketplace — hooks and the scar-authoring skill arrive together.
+**Recommended: install the plugin** from the marketplace: hooks and the scar-authoring skill arrive together.
 
 Manual fallback:
 
@@ -51,12 +51,12 @@ With no `--runtime`, install detects the hosts on this machine: on a terminal it
 
 How the hook behaves:
 
-- `PreToolUse` on `Edit|Write|MultiEdit|NotebookEdit`: resolves the target path, runs `scar inject --path <target> --top-k 3`, and emits ranked scars as `additionalContext`. Advisory — never blocks the tool call.
-- `PreToolUse` on `Bash`: fires command-anchored scars against the shell command about to execute (`scar inject --command "<cmd>"` is the same surface for other runtimes) — the injection path for run-a-command mistakes that edit anchors cannot cover.
+- `PreToolUse` on `Edit|Write|MultiEdit|NotebookEdit`: resolves the target path, runs `scar inject --path <target> --top-k 3`, and emits ranked scars as `additionalContext`. Advisory, never blocks the tool call.
+- `PreToolUse` on `Bash`: fires command-anchored scars against the shell command about to execute (`scar inject --command "<cmd>"` is the same surface for other runtimes): the injection path for run-a-command mistakes that edit anchors cannot cover.
 - `PostToolUse`: runs any armed `violation:` regex against the edit just made and logs fired→violated events.
 - Everything is installed only by explicit command; `scar hook uninstall` removes it cleanly.
 
-After upgrading scar-cli, re-run `scar skill install` — the installed skill is a static copy and does not update itself.
+After upgrading scar-cli, re-run `scar skill install`. The installed skill is a static copy and does not update itself.
 
 ## Codex (native hooks)
 
@@ -64,14 +64,14 @@ After upgrading scar-cli, re-run `scar skill install` — the installed skill is
 scar hook install --runtime codex
 ```
 
-Writes `~/.codex/hooks.json` (honours `$CODEX_HOME`) — Codex's user-level hooks
+Writes `~/.codex/hooks.json` (honours `$CODEX_HOME`), Codex's user-level hooks
 file and the direct analogue of Claude Code's `settings.json`. Other tools
 register there too, so Scar **merges** into it and never rewrites it wholesale;
 a file that no longer parses is refused rather than clobbered.
 
 Then open `/hooks` in Codex, review the three Scar entries, and trust them.
-**This step is not optional.** Codex skips an untrusted hook *silently* — no
-error, no stderr — so an untrusted install is indistinguishable from a working
+**This step is not optional.** Codex skips an untrusted hook *silently*: no
+error, no stderr, so an untrusted install is indistinguishable from a working
 one until you notice nothing ever fires. An upgrade that changes a hook
 definition requires review again.
 
@@ -96,7 +96,7 @@ scar hook status --runtime codex
 ```
 
 reports what is in the file. It cannot see Codex's trust record, so an entry
-shown as `installed` may still be untrusted — trust state belongs to the host,
+shown as `installed` may still be untrusted: trust state belongs to the host,
 and Scar does not pretend it can infer it. `scar agent doctor` verifies the
 binary path the hooks route through.
 
@@ -114,22 +114,22 @@ scar hook install --runtime windsurf     # run inside the repo
 scar hook status --runtime windsurf
 ```
 
-This wires `pre_write_code` and `pre_run_command` (injection) plus `post_write_code` (the `violation:` tripwire) to `scar cascade-hook`. An existing `hooks.json` is **merged**, never overwritten — your team's own hooks keep their place and run first.
+This wires `pre_write_code` and `pre_run_command` (injection) plus `post_write_code` (the `violation:` tripwire) to `scar cascade-hook`. An existing `hooks.json` is **merged**, never overwritten, so your team's own hooks keep their place and run first.
 
 **Why blocking.** Cascade has no `additionalContext` equivalent: on exit 0 stdout reaches the Cascade UI only, never the model. The one channel into the agent's context is a blocking exit, which surfaces stderr and cancels the pending action. So a firing scar bounces the action **once**:
 
-1. The agent is about to write code (or run a command) that an armed scar anchors. The action is cancelled and the scar arrives on stderr, compact — label line plus the one rule that matters.
+1. The agent is about to write code (or run a command) that an armed scar anchors. The action is cancelled and the scar arrives on stderr, compact: label line plus the one rule that matters.
 2. The agent retries the identical action. This time it goes straight through, informed.
 
 Exactly one bounced action per firing, scoped to the Cascade conversation. Retries are never blocked twice; the state expires on its own, since Cascade gives no session-end signal to clean up on.
 
-**Precision bar is deliberately higher here** than in Claude Code. A false firing there spends tokens; here it cancels something the user can see. So only content-signal matches block — the pattern hit the pending edit, the symbol resolved, or the command *is* the recorded mistake. Path-proximity matches print a one-liner to the UI for the human and never block anything.
+**Precision bar is deliberately higher here** than in Claude Code. A false firing there spends tokens; here it cancels something the user can see. So only content-signal matches block: the pattern hit the pending edit, the symbol resolved, or the command *is* the recorded mistake. Path-proximity matches print a one-liner to the UI for the human and never block anything.
 
 Firings and violations land in the same log `scar stats` reads, tagged with the runtime that produced them.
 
 **Known no-op:** Cascade does not load hooks while a workspace is open in Restricted Mode. Install still succeeds; the hooks simply never run there.
 
-For pull access as well, Windsurf speaks MCP — see below.
+For pull access as well, Windsurf speaks MCP, see below.
 
 ## MCP server (any MCP-capable agent)
 
@@ -143,7 +143,7 @@ A dependency-free stdio server speaking newline-delimited JSON per the MCP spec.
 |---|---|
 | `scar_query` | Ranked scars for paths, content, or a unified diff |
 | `scar_why` | Full scar history anchored to a path |
-| `scar_draft` | Write a candidate scar — only ever to `.scars/candidates/` |
+| `scar_draft` | Write a candidate scar, only ever to `.scars/candidates/` |
 
 Config snippets for supported hosts:
 
@@ -154,7 +154,7 @@ scar agent config codex      # or: cursor, windsurf, opencode
 
 ## Every other runtime: git-native
 
-No hook API? `scar draft-check` runs from a plain git hook and nudges *any* agent (or human) toward authoring, driven entirely by git evidence — revert language in commit messages, actual `git revert`/`reset --hard` history, churn:
+No hook API? `scar draft-check` runs from a plain git hook and nudges *any* agent (or human) toward authoring, driven entirely by git evidence: revert language in commit messages, actual `git revert`/`reset --hard` history, churn:
 
 ```bash
 scar hook install --git      # writes .git/hooks/post-commit
@@ -164,13 +164,13 @@ Throttled to one nudge per hour per repo, advisory only, always exits 0. And `sc
 
 ## Orchestrators and sub-agents
 
-Sub-agents launch in fresh contexts: edit-anchored scars reach them (the hook fires inside their session), but process-level knowledge — command traps, workflow rules — only arrives if the launch prompt carries it. `scar brief --compact` makes that mechanical:
+Sub-agents launch in fresh contexts: edit-anchored scars reach them (the hook fires inside their session), but process-level knowledge (command traps, workflow rules) only arrives if the launch prompt carries it. `scar brief --compact` makes that mechanical:
 
 ```bash
 scar brief --compact --paths src/payments/ --max-chars 1500
 ```
 
-One tight line per scar, severity-ordered, byte-capped, plain text with omissions reported (never silent). Command-anchored scars are always included — they are precisely the ones the edit hook cannot deliver. Orchestrator pattern: run it with the files the sub-agent will touch, prepend the block to the launch prompt.
+One tight line per scar, severity-ordered, byte-capped, plain text with omissions reported (never silent). Command-anchored scars are always included: they are precisely the ones the edit hook cannot deliver. Orchestrator pattern: run it with the files the sub-agent will touch, prepend the block to the launch prompt.
 
 ## CI
 

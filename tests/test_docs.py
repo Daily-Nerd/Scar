@@ -408,3 +408,332 @@ def test_scar_dogfoods_its_own_gate():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "uv run scar lint --fail-orphans" in ci
     assert "uv run scar sweep --exit-code" in ci
+
+
+SITE_CONFIG = ROOT / "website" / "docusaurus.config.ts"
+STATIC = ROOT / "website" / "static"
+
+
+def _config_text() -> str:
+    return SITE_CONFIG.read_text(encoding="utf-8")
+
+
+def _base_url() -> str:
+    m = re.search(r"^const baseUrl = '([^']*)';", _config_text(), re.M)
+    assert m, "docusaurus.config.ts must declare the base path once, as const baseUrl"
+    return m.group(1)
+
+
+def test_site_base_path_is_written_once():
+    """Head links and the manifest derive from baseUrl, so moving the site
+    cannot leave one asset path pointing at the old location."""
+    base = _base_url()
+    assert _config_text().count(f"'{base}") == 1
+    manifest = (STATIC / "site.webmanifest").read_text(encoding="utf-8")
+    assert base not in manifest
+
+
+def _licence_from_pyproject() -> str:
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    m = re.search(r'^license\s*=\s*\{\s*text\s*=\s*"([^"]+)"', text, re.M)
+    assert m, "pyproject.toml declares no license text"
+    return m.group(1)
+
+
+def test_licence_source_files_agree():
+    first = (ROOT / "LICENSE").read_text(encoding="utf-8").splitlines()[0]
+    assert first.strip() == f"{_licence_from_pyproject()} License"
+
+
+def test_site_footer_names_the_licence_the_repo_ships():
+    licence = _licence_from_pyproject()
+    m = re.search(r"copyright:\s*'([^']*)'", _config_text())
+    assert m, "footer copyright line not found in docusaurus.config.ts"
+    footer = m.group(1)
+    assert licence in footer, f"footer {footer!r} does not name {licence}"
+    others = {"MIT", "Apache-2.0", "BSD-3-Clause", "GPL-3.0", "AGPL-3.0", "MPL-2.0"} - {licence}
+    assert not [o for o in others if o in footer], f"footer names a different licence: {footer!r}"
+
+
+def _site_asset_refs() -> list[str]:
+    text = _config_text()
+    refs = re.findall(r"\b(?:favicon|src|srcDark|image):\s*'([^']+)'", text)
+    refs += re.findall(r"href:\s*`\$\{baseUrl\}([^`]+)`", text)
+    return refs
+
+
+def test_site_config_asset_paths_exist_under_static():
+    refs = [r for r in _site_asset_refs() if not r.startswith("http")]
+    assert len(refs) >= 6, f"expected favicon, logo pair, social card and head links, got {refs}"
+    missing = [r for r in refs if not (STATIC / r.lstrip("/")).is_file()]
+    assert not missing, f"config points at files missing from website/static: {missing}"
+
+
+def test_site_uses_the_wordmark_logo_and_large_social_card():
+    text = _config_text()
+    assert "srcDark" in text
+    assert "scar-wordmark-ink.svg" in text and "scar-wordmark-scar.svg" in text
+    assert "summary_large_image" in text
+
+
+def test_web_manifest_icons_exist_under_static():
+    manifest = json.loads((STATIC / "site.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["icons"]
+    for icon in manifest["icons"]:
+        # Relative to the manifest, so the icons follow the site's base path.
+        assert not icon["src"].startswith(("/", "http")), icon["src"]
+        assert (STATIC / icon["src"]).is_file(), icon["src"]
+
+
+def test_site_css_has_no_legacy_red_and_uses_the_accent_tokens():
+    css = (ROOT / "website" / "src" / "css" / "custom.css").read_text(encoding="utf-8").lower()
+    assert "#a83240" not in css and "#e07683" not in css
+    assert "#7a3040" in css and "#de8f86" in css
+
+
+# --- #469: public copy carries no em-dash ------------------------------------
+
+EM_DASH = "—"
+SITE = ROOT / "website"
+
+
+# Written at build time from other files (gitignored). Their sources are
+# checked instead: CHANGELOG.md history is release-please's and stays verbatim,
+# and the front page's scars are checked in test_front_page_scars_show_no_em_dash.
+GENERATED = [SITE / "docs" / "changelog.md", SITE / "src" / "generated"]
+
+
+def _public_copy() -> list[Path]:
+    """README and every source file of the docs site that a reader sees."""
+    files = [ROOT / "README.md", STATIC / "llms.txt"]
+    for folder in (SITE / "docs", SITE / "src"):
+        files += sorted(
+            p for p in folder.rglob("*")
+            if p.is_file()
+            and p.suffix in {".md", ".mdx", ".tsx", ".ts", ".css", ".json"}
+            and not any(p == g or g in p.parents for g in GENERATED)
+        )
+    return files
+
+
+def test_public_copy_has_no_em_dash():
+    offenders = [
+        f"{path.relative_to(ROOT)}:{number}"
+        for path in _public_copy()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if EM_DASH in line
+    ]
+    assert not offenders, "em-dash in public copy:\n" + "\n".join(offenders)
+
+
+# --- #469: one install sequence ----------------------------------------------
+#
+# The install steps were typed by hand in three places and drifted: the
+# quickstart never mentioned `scar skill install`. The front page renders
+# website/src/data/install-steps.json; the two Markdown copies are held to it.
+
+INSTALL_STEPS = SITE / "src" / "data" / "install-steps.json"
+FRONT_PAGE_SOURCES = [SITE / "src" / "pages" / "index.tsx", *sorted((SITE / "src" / "components").rglob("*.tsx"))]
+
+
+def _install_commands() -> list[str]:
+    data = json.loads(INSTALL_STEPS.read_text(encoding="utf-8"))
+    return [command for group in data["groups"] for step in group for command in step["run"]]
+
+
+def _missing_in_order(text: str, commands: list[str]) -> list[str]:
+    """Commands that do not appear in ``text`` in the given order."""
+    missing, cursor = [], 0
+    for command in commands:
+        found = text.find(command, cursor)
+        if found == -1:
+            missing.append(command)
+        else:
+            cursor = found + len(command)
+    return missing
+
+
+def test_install_sequence_wires_hooks_and_the_authoring_skill():
+    commands = _install_commands()
+    assert "scar hook install" in commands
+    assert "scar skill install" in commands
+
+
+def test_readme_and_quickstart_follow_the_install_sequence():
+    commands = _install_commands()
+    for path in (ROOT / "README.md", SITE / "docs" / "quickstart.md"):
+        missing = _missing_in_order(path.read_text(encoding="utf-8"), commands)
+        assert not missing, (
+            f"{path.relative_to(ROOT)} lacks, or reorders, install steps {missing}; "
+            "website/src/data/install-steps.json is the sequence"
+        )
+
+
+def test_front_page_renders_the_install_sequence_from_the_data_file():
+    sources = "\n".join(p.read_text(encoding="utf-8") for p in FRONT_PAGE_SOURCES if p.is_file())
+    assert "@site/src/data/install-steps.json" in sources
+    for command in _install_commands():
+        assert command not in sources, f"front page hard-codes {command!r}; render it from the data file"
+
+
+# --- #469: the front page shows real scars -----------------------------------
+
+FRONT_PAGE_DATA = SITE / "src" / "data" / "front-page.json"
+SCARS = ROOT / ".scars"
+
+
+def _front_page() -> dict:
+    return json.loads(FRONT_PAGE_DATA.read_text(encoding="utf-8"))
+
+
+def _scar_file(scar_id: int) -> Path:
+    found = sorted(SCARS.glob(f"{scar_id:04d}-*.md"))
+    assert len(found) == 1, f"expected one active file for scar {scar_id}, found {found}"
+    return found[0]
+
+
+def _anchor_lines(path: Path) -> list[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = lines.index("anchors:") + 1
+    anchors = []
+    for line in lines[start:]:
+        if not line.startswith("  - "):
+            break
+        anchors.append(line)
+    return anchors
+
+
+def test_front_page_scars_are_real_and_active():
+    from scar.store import read_scar
+
+    data = _front_page()
+    for entry in [data["featured"], *data["types"]]:
+        scar = read_scar(_scar_file(entry["id"]))
+        assert scar.status == "active", f"scar {entry['id']} is {scar.status}; pick an active one"
+        if "type" in entry:
+            assert scar.type == entry["type"], f"scar {entry['id']} is a {scar.type}"
+            assert entry["highlight"] < len(_anchor_lines(_scar_file(entry["id"])))
+    assert [t["type"] for t in data["types"]] == ["deadend", "fence", "landmine"]
+
+
+def test_front_page_scars_show_no_em_dash():
+    """The page shows the featured scar's whole file (minus authors:) and the
+    other scars' titles, so those are public copy too."""
+    data = _front_page()
+    shown = [_scar_file(data["featured"]["id"]).read_text(encoding="utf-8")]
+    shown += [read_title(_scar_file(t["id"])) for t in data["types"]]
+    assert not [s for s in shown if EM_DASH in s]
+
+
+def read_title(path: Path) -> str:
+    from scar.store import read_scar
+
+    return read_scar(path).title
+
+
+def test_front_page_demo_edit_is_the_one_its_scar_forbids():
+    """The hero shows an illustrative edit the featured scar warns against.
+    It has to apply to the real source and trip the scar's real tripwire, or
+    the page demonstrates something Scar would not do."""
+    from scar.store import read_scar
+
+    featured = _front_page()["featured"]
+    scar = read_scar(_scar_file(featured["id"]))
+    assert scar.symbol_anchors, "the featured scar needs a symbol anchor to point the editor at"
+    source_path, symbol = scar.symbol_anchors[0].split("::", 1)
+    source = (ROOT / source_path).read_text(encoding="utf-8")
+    assert re.search(rf"(?m)^(def|class) {re.escape(symbol)}\b", source), symbol
+    edit = featured["edit"]
+    lines = [line for line in source.splitlines() if edit["from"] in line]
+    assert len(lines) == 1, f"{edit['from']!r} must name exactly one line of {source_path}"
+    violation = re.compile(scar.violation)
+    assert not violation.search(lines[0])
+    assert violation.search(lines[0].replace(edit["from"], edit["to"]))
+
+
+def test_front_page_is_generated_from_the_scar_files():
+    package = json.loads((SITE / "package.json").read_text(encoding="utf-8"))
+    assert "sync-front-page.mjs" in package["scripts"]["sync"]
+    sources = "\n".join(p.read_text(encoding="utf-8") for p in FRONT_PAGE_SOURCES if p.is_file())
+    assert "@site/src/generated/front-page.json" in sources
+    ignored = (SITE / ".gitignore").read_text(encoding="utf-8")
+    assert "src/generated/" in ignored
+
+
+def test_docs_deploy_runs_when_the_shown_files_change():
+    """The front page reads .scars/ and the featured scar's source file, so a
+    change to either has to redeploy the site."""
+    from fnmatch import fnmatch
+
+    from scar.store import read_scar
+
+    workflow = (ROOT / ".github" / "workflows" / "docs.yml").read_text(encoding="utf-8")
+    m = re.search(r"push:\n(?:.*\n)*?\s+paths: \[([^\]]*)\]", workflow)
+    assert m, "docs.yml push trigger has no paths filter"
+    paths = [p.strip().strip("'\"") for p in m.group(1).split(",")]
+    featured = read_scar(_scar_file(_front_page()["featured"]["id"]))
+    shown = [_scar_file(_front_page()["featured"]["id"]), ROOT / featured.symbol_anchors[0].split("::")[0]]
+    for path in shown:
+        rel = path.relative_to(ROOT).as_posix()
+        assert any(fnmatch(rel, p) for p in paths), f"docs.yml does not redeploy on {rel}"
+    assert workflow.count(m.group(1)) == 2, "push and pull_request must watch the same paths"
+
+
+# --- #469: docs live under /docs ---------------------------------------------
+
+
+def _doc_slugs() -> set[str]:
+    return {p.stem for p in (SITE / "docs").glob("*.md") if p.stem != "index"} | {"changelog"}
+
+
+def test_docs_move_off_the_site_root():
+    text = _config_text()
+    assert "routeBasePath: 'docs'" in text
+    assert (SITE / "src" / "pages" / "index.tsx").is_file()
+
+
+def test_old_doc_urls_redirect():
+    package = json.loads((SITE / "package.json").read_text(encoding="utf-8"))
+    assert "@docusaurus/plugin-client-redirects" in package["dependencies"]
+    assert "@docusaurus/plugin-client-redirects" in _config_text()
+
+
+def test_links_into_the_docs_use_the_docs_path():
+    pattern = re.compile(r"daily-nerd\.github\.io/Scar/([a-z-]+)")
+    for path in (ROOT / "README.md", STATIC / "llms.txt", SITE_CONFIG):
+        for slug in pattern.findall(path.read_text(encoding="utf-8")):
+            assert slug not in _doc_slugs(), f"{path.name} links /Scar/{slug}; it moved to /Scar/docs/{slug}"
+
+
+# --- #469: self-hosted type ---------------------------------------------------
+
+
+def test_site_fonts_are_self_hosted_with_their_licences():
+    css = (SITE / "src" / "css" / "custom.css").read_text(encoding="utf-8")
+    faces = re.findall(r"@font-face\s*\{([^}]*)\}", css)
+    families = {re.search(r"font-family:\s*'([^']+)'", f).group(1) for f in faces}
+    assert {"Hanken Grotesk", "JetBrains Mono"} <= families
+    for face in faces:
+        for url in re.findall(r"url\('?([^)']+)'?\)", face):
+            assert not url.startswith("http"), f"font loaded from a third party: {url}"
+            font = STATIC / url.lstrip("/")
+            assert font.is_file(), url
+            assert (font.parent / "OFL.txt").is_file(), f"{url} ships without its licence"
+
+
+# --- #469: README wordmark ----------------------------------------------------
+
+
+def test_readme_opens_with_the_wordmark_for_both_themes():
+    """PyPI renders the README too and needs absolute image URLs; it drops
+    <source>, so the <img> fallback is the light-theme (ink) mark."""
+    head = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## ", 1)[0]
+    assert "<picture>" in head
+    dark = re.search(r'<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)"', head)
+    light = re.search(r'<img [^>]*src="([^"]+)"', head)
+    assert dark and light, "README header needs a dark <source> and an <img> fallback"
+    raw = "https://raw.githubusercontent.com/Daily-Nerd/Scar/main/"
+    for url, mark in ((dark.group(1), "scar-wordmark-scar.svg"), (light.group(1), "scar-wordmark-ink.svg")):
+        assert url.startswith(raw), url
+        assert url.endswith(mark), url
+        assert (ROOT / url[len(raw):]).is_file(), url
