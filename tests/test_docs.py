@@ -489,3 +489,31 @@ def test_site_css_has_no_legacy_red_and_uses_the_accent_tokens():
     css = (ROOT / "website" / "src" / "css" / "custom.css").read_text(encoding="utf-8").lower()
     assert "#a83240" not in css and "#e07683" not in css
     assert "#7a3040" in css and "#de8f86" in css
+
+
+# --- #469: public copy carries no em-dash ------------------------------------
+
+EM_DASH = "—"
+SITE = ROOT / "website"
+
+
+def _public_copy() -> list[Path]:
+    """README and every source file of the docs site that a reader sees."""
+    files = [ROOT / "README.md", STATIC / "llms.txt"]
+    for folder in (SITE / "docs", SITE / "src"):
+        files += sorted(
+            p for p in folder.rglob("*")
+            if p.is_file() and p.suffix in {".md", ".mdx", ".tsx", ".ts", ".css", ".json"}
+        )
+    return files
+
+
+def test_public_copy_has_no_em_dash():
+    offenders = [
+        f"{path.relative_to(ROOT)}:{number}"
+        for path in _public_copy()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if EM_DASH in line
+    ]
+    assert not offenders, "em-dash in public copy:\n" + "\n".join(offenders)
+

@@ -6,7 +6,7 @@ description: The three primitives, the anchoring model, violation tripwires, and
 
 # Concepts
 
-Git records what your codebase **is**. Nothing records what it **refused to be**. SCAR is version control for that negative space: the dead ends, the load-bearing weirdness, the invisible tripwires — captured as files, anchored to code, and surfaced at the exact moment someone (human or AI agent) is about to step on them.
+Git records what your codebase **is**. Nothing records what it **refused to be**. SCAR is version control for that negative space: the dead ends, the load-bearing weirdness, the invisible tripwires, captured as files, anchored to code, and surfaced at the exact moment someone (human or AI agent) is about to step on them.
 
 ## The three primitives
 
@@ -28,7 +28,7 @@ Scars are small structured Markdown files with YAML frontmatter, tracked in git,
 ├── 0002-vendor-retry-window.fence.md
 ├── 0003-csv-column-order.landmine.md
 ├── candidates/          # drafts awaiting human promotion
-└── archive/             # retired knowledge — kept forever
+└── archive/             # retired knowledge, kept forever
 ```
 
 Naming is `{seq}-{slug}.{type}.md`, so a plain file listing already tells you the shape of a repo's pain.
@@ -37,13 +37,13 @@ Naming is `{seq}-{slug}.{type}.md`, so a plain file listing already tells you th
 
 Line numbers are dead on arrival; file paths die on renames. SCAR uses four anchor classes in combination, designed to degrade loudly, never silently:
 
-1. **Path anchors** — file or directory prefixes. A directory with a trailing slash or a file path both work; wildcards are not expanded. Cheap, survive content change, die on rename (mitigated by git rename tracking during re-anchor).
-2. **Symbol anchors** — function/class names resolved via tree-sitter. Survive moves within and across files. Primary class for fences. Measured survival across refactors: 94.6% / 92.5% on the shipped API.
+1. **Path anchors**: file or directory prefixes. A directory with a trailing slash or a file path both work; wildcards are not expanded. Cheap, survive content change, die on rename (mitigated by git rename tracking during re-anchor).
+2. **Symbol anchors**: function/class names resolved via tree-sitter. Survive moves within and across files. Primary class for fences. Measured survival across refactors: 94.6% / 92.5% on the shipped API.
    A symbol anchor keeps its scar out of orphan detection while the definition resolves: `path::name` in that file, a bare name in any tracked file. Without the `[symbols]` extra it cannot be checked, so it counts as live and `scar lint` says so once.
-3. **Pattern anchors** — regexes over *new* code (diff-scoped, not whole-repo). The only class that catches a dead end being re-attempted in a brand-new file.
-4. **Command anchors** — regexes over a *shell command about to execute* (`- command: "uv sync(?!.* --all-extras)"`). The only class with a firing surface for run-a-command mistakes, where there is no edit to anchor to. Never matched against paths or file content, so they cannot self-match; freshness comes from `review_after`, not content liveness.
+3. **Pattern anchors**: regexes over *new* code (diff-scoped, not whole-repo). The only class that catches a dead end being re-attempted in a brand-new file.
+4. **Command anchors**: regexes over a *shell command about to execute* (`- command: "uv sync(?!.* --all-extras)"`). The only class with a firing surface for run-a-command mistakes, where there is no edit to anchor to. Never matched against paths or file content, so they cannot self-match; freshness comes from `review_after`, not content liveness.
 
-A **content fingerprint** of the protected region powers drift detection: fingerprint drift is an advisory warning, and a scar whose location anchors all go dead becomes `orphaned` — loud in `scar status` and CI, never silently dropped.
+A **content fingerprint** of the protected region powers drift detection: fingerprint drift is an advisory warning, and a scar whose location anchors all go dead becomes `orphaned`, loud in `scar status` and CI, never silently dropped.
 
 Anchor breadth is a measurement concern, not just noise: a scar anchored on whole directories fires on nearly every edit and inflates any firing-derived metric. See [Measurement methodology](./methodology.md).
 
@@ -55,9 +55,9 @@ A scar may declare a machine-checkable tripwire:
 violation: "redis|aioredis"
 ```
 
-The pre-edit hook injects the scar; the post-edit check runs the regex against the diff the agent just produced. Fired-then-violated is a logged, countable event — the basis of the [compliance instrument](./methodology.md). Two authoring rules matter:
+The pre-edit hook injects the scar; the post-edit check runs the regex against the diff the agent just produced. Fired-then-violated is a logged, countable event, the basis of the [compliance instrument](./methodology.md). Two authoring rules matter:
 
-- **Double-quote the regex.** Single-quoted `violation:` values keep the quotes as literal regex characters and never match — a silently dead tripwire.
+- **Double-quote the regex.** Single-quoted `violation:` values keep the quotes as literal regex characters and never match: a silently dead tripwire.
 - Only machine-checkable scars get `violation:`; prose dead ends stay advisory.
 
 ## Injection and the fatigue budget
@@ -82,9 +82,9 @@ any status but archived ──archive──▶ archived   (terminal)
 - **Lifecycle policy lives in one table** (`LIFECYCLE`, read through the store): the legal moves, and for each status whether it fires, can be signed and has its act judged by lint. `archived` is terminal.
 - **`scar reactivate <id> --reason ...`** returns a challenged or orphaned scar to active. An orphaned scar is refused while every anchor is still dead. If its act needs a new signature, it says so and `scar resign` signs it.
 - **Behavior change (#377):** before this fix, `scar challenge <id>` on an archived scar quietly moved it to `challenged` and it fired again. It is now refused. To bring archived knowledge back, write a new candidate in `.scars/candidates/` that cites the archived scar, then a human promotes it. `revives_if` only reports that an archived scar looks relevant again; a human re-authors it, nothing is re-armed.
-- **Nothing expires automatically.** `review_after` forces periodic freshness checks; `challenge` disputes with evidence; `archive` retires with a tombstone. The archive keeps everything — SCAR's own history is negative knowledge.
+- **Nothing expires automatically.** `review_after` forces periodic freshness checks; `challenge` disputes with evidence; `archive` retires with a tombstone. The archive keeps everything: SCAR's own history is negative knowledge.
 - `confidence` is a static, human-authored ranking weight. Automatic decay was deliberately cut rather than shipping uncalibrated constants.
 
 ## Harvest
 
-`scar harvest` mines git history for candidate scars: revert commits, dependencies added-then-removed, issues reopened repeatedly, churn-then-stability files, and comment archaeology (`DO NOT`, `load-bearing`). All output lands in `candidates/` — precision over recall, because 50 junk candidates kill trust on day one. Field data so far: hand-authoring during sessions produces most active scars; harvest ranking is calibrated for code-heavy repos and is explicitly unreliable on flap-heavy GitOps repos.
+`scar harvest` mines git history for candidate scars: revert commits, dependencies added-then-removed, issues reopened repeatedly, churn-then-stability files, and comment archaeology (`DO NOT`, `load-bearing`). All output lands in `candidates/`: precision over recall, because 50 junk candidates kill trust on day one. Field data so far: hand-authoring during sessions produces most active scars; harvest ranking is calibrated for code-heavy repos and is explicitly unreliable on flap-heavy GitOps repos.

@@ -1,8 +1,8 @@
-# SCAR — Version Control for Negative Knowledge
+# SCAR: Version Control for Negative Knowledge
 
 > Git records what your codebase **is**. Nothing records what it **refused to be**.
 
-SCAR is a git-native system for capturing, anchoring, and enforcing the *negative knowledge* of a codebase — the dead ends, the load-bearing weirdness, the invisible tripwires — and surfacing it at the exact moment someone (human or AI agent) is about to step on it.
+SCAR is a git-native system for capturing, anchoring, and enforcing the *negative knowledge* of a codebase (the dead ends, the load-bearing weirdness, the invisible tripwires) and surfacing it at the exact moment someone (human or AI agent) is about to step on it.
 
 ## The one-liner
 
@@ -18,21 +18,21 @@ SCAR is a git-native system for capturing, anchoring, and enforcing the *negativ
 
 ## Why now
 
-AI agents write an increasing share of all code. Agents have **zero hallway memory**. They see a weird retry loop and "clean it up." They see a missing cache layer and re-add the library that was removed after a data-corruption incident. They retry, across thousands of sessions, the exact approaches that already failed — because the repository only records positive space.
+AI agents write an increasing share of all code. Agents have **zero hallway memory**. They see a weird retry loop and "clean it up." They see a missing cache layer and re-add the library that was removed after a data-corruption incident. They retry, across thousands of sessions, the exact approaches that already failed, because the repository only records positive space.
 
-Humans at least had tribal knowledge. Agents have none. And as agents author more of the code, the negative knowledge stops even entering human memory — it evaporates entirely.
+Humans at least had tribal knowledge. Agents have none. And as agents author more of the code, the negative knowledge stops even entering human memory. It evaporates entirely.
 
-The flip side: agents also solve the historically fatal flaw of every knowledge-capture system — **authorship cost**. Nobody writes documentation after a failure. But an agent that just tried an approach and abandoned it can write a `deadend` scar in milliseconds, for free, at the moment of maximum context.
+The flip side: agents also solve the historically fatal flaw of every knowledge-capture system: **authorship cost**. Nobody writes documentation after a failure. But an agent that just tried an approach and abandoned it can write a `deadend` scar in milliseconds, for free, at the moment of maximum context.
 
 **Agents created the urgency. Agents remove the adoption barrier. That's the wedge.**
 
 ## Documentation
 
-**Docs site: <https://daily-nerd.github.io/Scar/>** — [quickstart](https://daily-nerd.github.io/Scar/quickstart), [concepts](https://daily-nerd.github.io/Scar/concepts), [measurement methodology](https://daily-nerd.github.io/Scar/methodology), [agent integration](https://daily-nerd.github.io/Scar/agents), [changelog](https://daily-nerd.github.io/Scar/changelog).
+**Docs site: <https://daily-nerd.github.io/Scar/>**: [quickstart](https://daily-nerd.github.io/Scar/quickstart), [concepts](https://daily-nerd.github.io/Scar/concepts), [measurement methodology](https://daily-nerd.github.io/Scar/methodology), [agent integration](https://daily-nerd.github.io/Scar/agents), [changelog](https://daily-nerd.github.io/Scar/changelog).
 
 AI agents: a machine-readable index lives at [llms.txt](https://daily-nerd.github.io/Scar/llms.txt).
 
-In one paragraph: scars are small YAML+Markdown files in `.scars/`, tracked in git and reviewed in PRs, **anchored** to code via paths, tree-sitter symbols, and diff-scoped patterns — not line numbers. A pre-edit hook injects relevant scars into an agent's context at the moment of action; an optional `violation:` regex is a post-edit tripwire that makes compliance measurable. Advisory, never blocking, by default; agents and `scar harvest` write only candidates, a human promotes.
+In one paragraph: scars are small YAML+Markdown files in `.scars/`, tracked in git and reviewed in PRs, **anchored** to code via paths, tree-sitter symbols, and diff-scoped patterns, not line numbers. A pre-edit hook injects relevant scars into an agent's context at the moment of action; an optional `violation:` regex is a post-edit tripwire that makes compliance measurable. Advisory, never blocking, by default; agents and `scar harvest` write only candidates, a human promotes.
 
 ## Install
 
@@ -92,7 +92,7 @@ repos:
 ```
 
 Both hooks assume `.scars/` already exists (`scar init`) and `language: python`
-installs this package into pre-commit's own isolated venv — no separate
+installs this package into pre-commit's own isolated venv, no separate
 `scar` install required on the machine running the hook.
 
 For GitHub Actions, call the reusable workflow instead of copying YAML. It runs
@@ -131,21 +131,21 @@ one rolling issue in sync with it: see [CI](https://daily-nerd.github.io/Scar/ag
 
 ## Quality discipline
 
-- **Candidates vs active:** agents and `scar harvest` only ever write to `.scars/candidates/`. A human promotes (`scar promote`) — nothing enters active enforcement without review.
+- **Candidates vs active:** agents and `scar harvest` only ever write to `.scars/candidates/`. A human promotes (`scar promote`). Nothing enters active enforcement without review.
 - **Expiry conditions:** every scar can declare when it stops being true ("valid until sessions are re-derivable"). Stale knowledge is a bug, not a feature.
-- **Validated in use, honestly:** a 14-day agent auto-authorship trial ([protocol + findings](experiments/auto-authorship/)) kept 3 of the drafter's candidates after human review — including one that caught a real parser bug in this repo and fired on the exact edit that fixed it. The trigger heuristic also fired falsely on 2 of its 4 firings, which is why it was retuned to revert-language-only. Candidates that reached review were kept at a high rate; the trigger needed work. Both numbers are in the findings file.
+- **Validated in use, honestly:** a 14-day agent auto-authorship trial ([protocol + findings](experiments/auto-authorship/)) kept 3 of the drafter's candidates after human review, including one that caught a real parser bug in this repo and fired on the exact edit that fixed it. The trigger heuristic also fired falsely on 2 of its 4 firings, which is why it was retuned to revert-language-only. Candidates that reached review were kept at a high rate; the trigger needed work. Both numbers are in the findings file.
 
 ## Read more
 
-- [Docs site](https://daily-nerd.github.io/Scar/) — quickstart, concepts, measurement methodology, agent integration
-- [IDEA.md](IDEA.md) — the full pitch: problem, solution, why this, why now, why me
-- [SPEC.md](SPEC.md) — scar format, anchoring model, CLI surface, agent integration
-- [STRESS-TEST.md](STRESS-TEST.md) — adversarial analysis: failure modes, loopholes, objections, premortem
-- [ROADMAP.md](ROADMAP.md) — phased plan from prototype to product
+- [Docs site](https://daily-nerd.github.io/Scar/): quickstart, concepts, measurement methodology, agent integration
+- [IDEA.md](IDEA.md): the full pitch: problem, solution, why this, why now, why me
+- [SPEC.md](SPEC.md): scar format, anchoring model, CLI surface, agent integration
+- [STRESS-TEST.md](STRESS-TEST.md): adversarial analysis: failure modes, loopholes, objections, premortem
+- [ROADMAP.md](ROADMAP.md): phased plan from prototype to product
 
 ## Status & expectations
 
-**Working software, shared as-is.** CLI v0 is shipped: 19 subcommands, 528 tests, stdlib-only parser/hot-path, CI-enforced. It runs daily across the author's repos (where it has already caught real bugs — see `.scars/` in this very repo for live examples).
+**Working software, shared as-is.** CLI v0 is shipped: 19 subcommands, 528 tests, stdlib-only parser/hot-path, CI-enforced. It runs daily across the author's repos (where it has already caught real bugs: see `.scars/` in this very repo for live examples).
 
 This is personal infrastructure published as a gift to the OSS community, not a product. Issues and PRs are welcome and read with interest, but there is no support SLA and no roadmap promise. If it's useful to you, that's the whole point.
 

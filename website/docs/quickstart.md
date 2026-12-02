@@ -34,7 +34,7 @@ cp .scars/template.md .scars/candidates/redis-sessions.md
 $EDITOR .scars/candidates/redis-sessions.md
 ```
 
-Validate and promote — promotion is the human review gate that turns a candidate into an active, firing scar:
+Validate and promote: promotion is the human review gate that turns a candidate into an active, firing scar:
 
 ```bash
 scar lint                        # validate format
@@ -63,13 +63,13 @@ scar hook status
 
 Hooks are advisory, never blocking, and installed only by this explicit command. `scar hook uninstall` stops all automatic injection while keeping `.scars/` intact.
 
-Windsurf gets the same push injection through Cascade hooks — with one bounced action per firing, since Cascade has no non-blocking channel into the model:
+Windsurf gets the same push injection through Cascade hooks, with one bounced action per firing, since Cascade has no non-blocking channel into the model:
 
 ```bash
 scar hook install --runtime windsurf
 ```
 
-For every other runtime — MCP hosts, Codex, Cursor, opencode, plain git — see [Agent integration](./agents.md).
+For every other runtime (MCP hosts, Codex, Cursor, opencode, plain git), see [Agent integration](./agents.md).
 
 ## Knowledge lifecycle
 
