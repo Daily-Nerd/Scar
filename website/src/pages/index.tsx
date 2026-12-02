@@ -18,7 +18,7 @@ export default function Home(): ReactNode {
   return (
     <HtmlClassNameProvider className="scar-home">
       <Layout
-        title={siteConfig.tagline}
+        title={siteConfig.tagline.replace(/\.$/, '')}
         description="Scar stores dead ends, deliberate oddities and hidden couplings as Markdown files in .scars/, anchored to code, and hands them to your agent right before it edits.">
         <main className={styles.page}>
           <Hero />
