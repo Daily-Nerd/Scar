@@ -457,7 +457,6 @@ def test_site_footer_names_the_licence_the_repo_ships():
 
 def _site_asset_refs() -> list[str]:
     text = _config_text()
-    base = _base_url()
     refs = re.findall(r"\b(?:favicon|src|srcDark|image):\s*'([^']+)'", text)
     refs += re.findall(r"href:\s*`\$\{baseUrl\}([^`]+)`", text)
     return refs
