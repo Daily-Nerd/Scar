@@ -6,14 +6,14 @@ description: Native Claude Code and Codex plugin hooks, Windsurf/Cascade hooks, 
 
 # Agent integration
 
-SCAR treats AI agents as first-class users: they trigger scars, they read scars, and they author scars (into `candidates/`, behind the human promotion gate).
+Scar treats AI agents as first-class users: they trigger scars, they read scars, and they author scars (into `candidates/`, behind the human promotion gate).
 
 ## Where `scar skill install` writes
 
 `scar skill install` puts the scar-authoring skill at a native path per host. Every
 path below comes from that host's own documentation for where it looks for skills,
-except Claude Code, which SCAR has actually watched load the file. Nobody has yet
-confirmed the other four hosts read the file SCAR writes there. Run
+except Claude Code, which Scar has actually watched load the file. Nobody has yet
+confirmed the other four hosts read the file Scar writes there. Run
 `scar skill status` to see the resolved path and installed/not-installed state for
 every host on this machine.
 

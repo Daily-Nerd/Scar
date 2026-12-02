@@ -1,5 +1,6 @@
 import React, {type ReactNode} from 'react';
 import Layout from '@theme/Layout';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import {HtmlClassNameProvider} from '@docusaurus/theme-common';
 import Hero from '@site/src/components/FrontPage/Hero';
 import Editor from '@site/src/components/FrontPage/Editor';
@@ -13,10 +14,11 @@ import styles from '@site/src/components/FrontPage/FrontPage.module.css';
 const data = generated as FrontPageData;
 
 export default function Home(): ReactNode {
+  const {siteConfig} = useDocusaurusContext();
   return (
     <HtmlClassNameProvider className="scar-home">
       <Layout
-        title="Pin what went wrong to the code it went wrong in"
+        title={siteConfig.tagline}
         description="Scar stores dead ends, deliberate oddities and hidden couplings as Markdown files in .scars/, anchored to code, and hands them to your agent right before it edits.">
         <main className={styles.page}>
           <Hero />
