@@ -280,24 +280,20 @@ def test_scar_gates_itself_at_head_with_no_hand_bumped_version():
     assert callers >= 1
 
 
-def test_ci_can_be_dispatched_so_release_prs_get_the_required_check():
-    """release-please pushes with GITHUB_TOKEN, which triggers no workflows, so
-    the release PR never got `Tests + scar lint`. ci.yml must accept dispatch
-    and no job may be skipped for a non-pull_request event."""
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert re.search(r"(?m)^  workflow_dispatch:", ci)
-    assert "github.event_name" not in ci
-
-
-def test_release_dispatches_ci_on_the_release_branch():
+def test_release_run_blocks_interpolate_nothing():
+    """Values reach release.yml's shell through env:, never ${{ }} inside run:."""
     path = ROOT / ".github" / "workflows" / "release.yml"
-    release = path.read_text(encoding="utf-8")
-    job = release.split("\n  release-please:\n", 1)[1].split("\n  publish:\n", 1)[0]
-    assert "actions: write" in job
-    assert job.count("BRANCH=release-please--branches--main") == 2
-    assert 'gh workflow run ci.yml --ref "$BRANCH"' in job
-    assert job.index("googleapis/release-please-action") < job.index("gh workflow run ci.yml")
     assert not any("${{" in block for block in _run_blocks(path))
+
+
+def test_release_does_not_work_around_the_run_approval_gate():
+    """A release PR with no check runs is parked at the Actions run-approval
+    gate (scar 0015), and a person approves the runs. Dispatching CI from
+    release.yml did not clear that gate (#460 follow-up), so it must not come
+    back as a workaround."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "gh workflow run" not in release
+    assert "actions: write" not in release
 
 
 def _job_runners() -> dict[str, str]:

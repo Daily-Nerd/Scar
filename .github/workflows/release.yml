@@ -12,10 +12,6 @@ permissions:
 jobs:
   release-please:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: write
     outputs:
       release_created: ${{ steps.rp.outputs.release_created }}
       tag_name: ${{ steps.rp.outputs.tag_name }}
@@ -67,27 +63,6 @@ jobs:
           git add uv.lock
           git commit -m "chore: sync uv.lock with the release version"
           git push origin "$BRANCH"
-
-      # Pushes made with GITHUB_TOKEN trigger no workflows, so the release PR
-      # never got its required check (#460). workflow_dispatch is the one event
-      # that token may start. The run lands on the branch head, which is the
-      # sync commit when there is one, so it covers the final SHA.
-      - name: Run CI on the release PR branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_CREATED: ${{ steps.rp.outputs.release_created }}
-        run: |
-          BRANCH=release-please--branches--main
-          if [ "$RELEASE_CREATED" = "true" ]; then
-            echo "A release was just tagged, no release PR to check."
-            exit 0
-          fi
-          if ! gh api "repos/$GH_REPO/branches/$BRANCH" >/dev/null 2>&1; then
-            echo "No open release branch, nothing to check."
-            exit 0
-          fi
-          gh workflow run ci.yml --ref "$BRANCH"
 
   publish:
     needs: release-please
