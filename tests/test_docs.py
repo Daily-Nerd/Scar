@@ -583,3 +583,21 @@ def test_site_fonts_are_self_hosted_with_their_licences():
             font = STATIC / url.lstrip("/")
             assert font.is_file(), url
             assert (font.parent / "OFL.txt").is_file(), f"{url} ships without its licence"
+
+
+# --- #469: README wordmark ----------------------------------------------------
+
+
+def test_readme_opens_with_the_wordmark_for_both_themes():
+    """PyPI renders the README too and needs absolute image URLs; it drops
+    <source>, so the <img> fallback is the light-theme (ink) mark."""
+    head = (ROOT / "README.md").read_text(encoding="utf-8").split("\n## ", 1)[0]
+    assert "<picture>" in head
+    dark = re.search(r'<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)"', head)
+    light = re.search(r'<img [^>]*src="([^"]+)"', head)
+    assert dark and light, "README header needs a dark <source> and an <img> fallback"
+    raw = "https://raw.githubusercontent.com/Daily-Nerd/Scar/main/"
+    for url, mark in ((dark.group(1), "scar-wordmark-scar.svg"), (light.group(1), "scar-wordmark-ink.svg")):
+        assert url.startswith(raw), url
+        assert url.endswith(mark), url
+        assert (ROOT / url[len(raw):]).is_file(), url
