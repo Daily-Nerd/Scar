@@ -6,10 +6,12 @@
 #       with:
 #         scar-version: X.Y.Z
 #
-# scar-version is required and has no default on purpose: release-please runs
-# with GITHUB_TOKEN, which can never write under .github/workflows/, so a
-# release-managed default here would fail every release. Pin the same release
-# as the ref, and bump both lines together to upgrade.
+# Give exactly one of scar-version or from-checkout. scar-version has no
+# default on purpose: release-please runs with GITHUB_TOKEN, which can never
+# write under .github/workflows/, so a release-managed default here would fail
+# every release. Consumers pin the same release as the ref, and bump both lines
+# together to upgrade. from-checkout is for Scar itself or a fork: it installs
+# the checked-out source, so no version number exists to bump.
 #
 # Every input reaches the shell through env:. None is expanded inside a run:
 # script, where its value would be parsed as code.
@@ -21,9 +23,18 @@ on:
       scar-version:
         description: >-
           scar-cli version to install from PyPI, for example 0.34.0. Use the
-          release the @vX.Y.Z ref points at.
+          release the @vX.Y.Z ref points at. Give this or from-checkout, not
+          both.
         type: string
-        required: true
+        required: false
+      from-checkout:
+        description: >-
+          Install scar from the checked-out repository instead of PyPI. For
+          running a checkout of Scar itself or a fork. Give this or
+          scar-version, not both.
+        type: boolean
+        required: false
+        default: false
       fail-orphans:
         description: Fail when any scar is orphan-detected (every anchor resolves to nothing).
         type: boolean
@@ -69,8 +80,25 @@ jobs:
       contents: read
     env:
       SCAR_VERSION: ${{ inputs.scar-version }}
+      FROM_CHECKOUT: ${{ inputs.from-checkout }}
       TZ: ${{ inputs.timezone || 'UTC' }}
     steps:
+      - name: Choose the scar source
+        run: |
+          if [ -n "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" = "true" ]; then
+            echo "::error::give exactly one of scar-version or from-checkout, not both"
+            exit 1
+          fi
+          if [ -z "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" != "true" ]; then
+            echo "::error::give exactly one of scar-version or from-checkout, got neither"
+            exit 1
+          fi
+          if [ "$FROM_CHECKOUT" = "true" ]; then
+            echo "SCAR_FROM=." >> "$GITHUB_ENV"
+          else
+            echo "SCAR_FROM=scar-cli==$SCAR_VERSION" >> "$GITHUB_ENV"
+          fi
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0   # evidence-reachability checks need full history
@@ -85,12 +113,12 @@ jobs:
           set -- lint
           if [ "$FAIL_ORPHANS" = "true" ]; then set -- "$@" --fail-orphans; fi
           if [ "$FAIL_PARTIAL_ROT" = "true" ]; then set -- "$@" --fail-partial-rot; fi
-          uvx --from "scar-cli==$SCAR_VERSION" scar "$@"
+          uvx --from "$SCAR_FROM" scar "$@"
 
       # Runs even when lint failed, so one red run reports both.
       - name: scar sweep
         if: ${{ !cancelled() && inputs.sweep }}
-        run: uvx --from "scar-cli==$SCAR_VERSION" scar sweep --exit-code
+        run: uvx --from "$SCAR_FROM" scar sweep --exit-code
 
   review-queue:
     name: scar review queue
@@ -102,8 +130,25 @@ jobs:
     # token as given, so a caller that enables the queue grants issues: write.
     env:
       SCAR_VERSION: ${{ inputs.scar-version }}
+      FROM_CHECKOUT: ${{ inputs.from-checkout }}
       TZ: ${{ inputs.timezone || 'UTC' }}
     steps:
+      - name: Choose the scar source
+        run: |
+          if [ -n "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" = "true" ]; then
+            echo "::error::give exactly one of scar-version or from-checkout, not both"
+            exit 1
+          fi
+          if [ -z "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" != "true" ]; then
+            echo "::error::give exactly one of scar-version or from-checkout, got neither"
+            exit 1
+          fi
+          if [ "$FROM_CHECKOUT" = "true" ]; then
+            echo "SCAR_FROM=." >> "$GITHUB_ENV"
+          else
+            echo "SCAR_FROM=scar-cli==$SCAR_VERSION" >> "$GITHUB_ENV"
+          fi
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0   # evidence-reachability checks need full history
@@ -115,7 +160,7 @@ jobs:
         # step is bash -e, so a bare failure would skip the issue sync.
         run: |
           set +e
-          uvx --from "scar-cli==$SCAR_VERSION" scar lint --review-queue > queue.md
+          uvx --from "$SCAR_FROM" scar lint --review-queue > queue.md
           echo "status=$?" >> "$GITHUB_ENV"
           exit 0
 
