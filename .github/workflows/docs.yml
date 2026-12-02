@@ -3,10 +3,11 @@ name: docs
 on:
   push:
     branches: [main]
-    # CHANGELOG.md is synced into the site at build time — releases must redeploy.
-    paths: ['website/**', 'CHANGELOG.md']
+    # CHANGELOG.md is synced into the site at build time, so releases must
+    # redeploy. The front page shows real scars and the source they anchor to.
+    paths: ['website/**', 'CHANGELOG.md', '.scars/**', 'src/scar/**']
   pull_request:
-    paths: ['website/**', 'CHANGELOG.md']
+    paths: ['website/**', 'CHANGELOG.md', '.scars/**', 'src/scar/**']
   workflow_dispatch:
 
 permissions:

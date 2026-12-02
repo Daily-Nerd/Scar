@@ -1,0 +1,721 @@
+/*
+ * Front page, direction B ("the gutter"): the page is an annotated source
+ * file. One rail runs down the whole page, through the navbar and the footer
+ * (those two are aligned in custom.css under html.scar-home). Every colour is
+ * a kit token from custom.css.
+ */
+
+.page {
+  --rail: var(--scar-rail);
+  --gutter: var(--scar-gutter);
+  position: relative;
+  box-sizing: border-box;
+  /* A flex item in the theme's wrapper: without min-width 0 the widest
+     code line sets the page width on a phone. */
+  width: 100%;
+  min-width: 0;
+  max-width: var(--scar-max);
+  margin: 0 auto;
+  padding: 0 var(--gutter) clamp(110px, 12vw, 170px) var(--rail);
+  font-size: 17px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  color: var(--scar-text);
+}
+
+.page::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--rail) - 20px);
+  width: 1px;
+  background: var(--scar-border);
+}
+
+.page code {
+  font-family: var(--scar-font-mono);
+  font-size: 0.84em;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+}
+
+.page a {
+  color: inherit;
+}
+
+.page a:hover {
+  color: var(--scar-accent);
+}
+
+/* The cut: one short stroke at the mark's angle, in the accent. */
+.cut {
+  display: block;
+  width: 15px;
+  height: 15px;
+  position: relative;
+}
+
+.cut::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -1px;
+  bottom: -1px;
+  width: 3px;
+  background: var(--scar-accent);
+  transform: translateX(-50%) rotate(38deg);
+  border-radius: 1px;
+}
+
+.tick {
+  position: absolute;
+  left: -27px;
+  width: 15px;
+  height: 15px;
+}
+
+/* ---- Hero ---------------------------------------------------------------- */
+
+.hero {
+  --hero-top: clamp(48px, 7vw, 96px);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 48px;
+  padding: var(--hero-top) 0 48px;
+  align-items: end;
+}
+
+.hero > .tick {
+  top: calc(var(--hero-top) + 18px);
+}
+
+.heroTitle {
+  margin: 0;
+  font-size: clamp(2.6rem, 5.2vw, 5rem);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-weight: 690;
+  text-wrap: balance;
+}
+
+.heroLede {
+  margin: 0 0 22px;
+  color: var(--scar-text-muted);
+  font-size: 1.15rem;
+  max-width: 42ch;
+}
+
+.heroLede strong {
+  color: var(--scar-text);
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.page .button {
+  display: inline-flex;
+  align-items: center;
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 6px;
+  background: var(--scar-accent);
+  color: var(--scar-on-accent);
+  font-weight: 600;
+  font-size: 16px;
+  text-decoration: none;
+  border: 1px solid var(--scar-accent);
+  transition: filter 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.page .button:hover {
+  color: var(--scar-on-accent);
+  filter: brightness(1.08);
+}
+
+.page .buttonGhost {
+  background: none;
+  color: var(--scar-text);
+  border-color: var(--scar-border-strong);
+}
+
+.page .buttonGhost:hover {
+  color: var(--scar-accent);
+  border-color: var(--scar-accent);
+  filter: none;
+}
+
+/* ---- Editor: Scar's own source, with the scar pinned in the gutter ---- */
+
+.editor {
+  position: relative;
+  z-index: 1;
+  margin: 0 calc(var(--gutter) * -1) 0 calc(var(--rail) * -1);
+  background: var(--scar-surface);
+  border-top: 1px solid var(--scar-border);
+  border-bottom: 1px solid var(--scar-border);
+}
+
+.editorHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px var(--gutter) 12px var(--rail);
+  border-bottom: 1px solid var(--scar-border);
+  font-family: var(--scar-font-mono);
+  font-size: 13px;
+  color: var(--scar-text-muted);
+}
+
+.editorHead b {
+  color: var(--scar-text);
+  font-weight: 500;
+}
+
+.editorState {
+  font-family: var(--scar-font-ui);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.editorState i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--scar-accent);
+}
+
+.code {
+  font-family: var(--scar-font-mono);
+  font-size: 14.5px;
+  line-height: 1.75;
+  padding: 14px 0 18px;
+  overflow-x: auto;
+}
+
+.line {
+  display: grid;
+  grid-template-columns: var(--rail) 26px minmax(0, 1fr);
+  white-space: pre;
+  min-width: max-content;
+  padding-right: 40px;
+}
+
+.lineNumber {
+  color: var(--scar-text-placeholder);
+  text-align: right;
+  padding-right: 28px;
+  user-select: none;
+}
+
+.lineGutter {
+  display: flex;
+  align-items: center;
+}
+
+.kw {
+  color: var(--scar-accent);
+  font-weight: 500;
+}
+
+.str {
+  color: var(--scar-text-muted);
+}
+
+.comment {
+  color: var(--scar-text-placeholder);
+}
+
+.lineDel {
+  background: color-mix(in oklab, var(--scar-accent) 9%, transparent);
+}
+
+.lineDel .lineText {
+  text-decoration: line-through;
+  text-decoration-color: var(--scar-accent);
+  text-decoration-thickness: 1px;
+}
+
+.lineAdd {
+  background: color-mix(in oklab, var(--scar-accent) 16%, transparent);
+}
+
+.lineDel .lineGutter,
+.lineAdd .lineGutter {
+  color: var(--scar-accent);
+  font-weight: 600;
+  justify-content: center;
+}
+
+.pin {
+  all: unset;
+  cursor: pointer;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+
+.pin:hover {
+  background: var(--scar-surface-sunken);
+}
+
+.pin:focus-visible {
+  outline: var(--scar-focus-width) solid var(--scar-focus);
+  outline-offset: 0;
+}
+
+.pin[aria-expanded='false'] .cut::before {
+  transform: translateX(-50%) rotate(38deg) scaleY(0.7);
+}
+
+/* The inline thread, opened from the gutter like a review comment. */
+.thread {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  margin: 6px 0 10px;
+  white-space: normal;
+}
+
+.thread[hidden] {
+  display: none;
+}
+
+.threadBox {
+  margin-right: var(--gutter);
+  max-width: 900px;
+  background: var(--scar-bg);
+  border: 1px solid var(--scar-border-strong);
+  border-radius: 8px;
+  font-family: var(--scar-font-ui);
+  overflow: hidden;
+  animation: threadIn 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes threadIn {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .threadBox {
+    animation: none;
+  }
+}
+
+.threadHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: baseline;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--scar-border);
+  font-size: 14px;
+  color: var(--scar-text-muted);
+}
+
+.threadType {
+  font-weight: 700;
+  color: var(--scar-accent);
+}
+
+.threadWho {
+  margin-left: auto;
+}
+
+.page .threadTitle {
+  margin: 0;
+  padding: 16px 20px 0;
+  font-size: 18px;
+  font-weight: 620;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.threadTitle code {
+  font-weight: 500;
+}
+
+.threadBody {
+  padding: 8px 20px 4px;
+  font-size: 15.5px;
+  line-height: 1.6;
+  max-width: 72ch;
+}
+
+.threadBody p {
+  margin: 0.6em 0;
+}
+
+.page .threadBody code {
+  background: var(--scar-surface-sunken);
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-size: 0.82em;
+}
+
+.threadFile {
+  margin: 8px 20px 14px;
+  padding: 14px 16px;
+  max-height: 360px;
+  overflow: auto;
+  background: var(--scar-surface);
+  border: 1px solid var(--scar-border);
+  border-radius: 6px;
+  font-family: var(--scar-font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--scar-text);
+  white-space: pre;
+}
+
+.threadFoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--scar-border);
+  font-size: 13.5px;
+  color: var(--scar-text-muted);
+  background: var(--scar-surface);
+}
+
+.page .threadFoot code {
+  color: var(--scar-text);
+}
+
+.fileToggle {
+  all: unset;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--scar-border-strong);
+  text-underline-offset: 0.22em;
+}
+
+.fileToggle:hover {
+  color: var(--scar-accent);
+  text-decoration-color: var(--scar-accent);
+}
+
+.fileToggle:focus-visible {
+  outline: var(--scar-focus-width) solid var(--scar-focus);
+  outline-offset: var(--scar-focus-offset);
+}
+
+.threadCap {
+  margin-left: auto;
+}
+
+.caption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 24px;
+  padding: 16px 0 0;
+  font-size: 14px;
+  color: var(--scar-text-muted);
+}
+
+.page .caption a {
+  font-weight: 600;
+  color: var(--scar-text);
+}
+
+/* ---- Sections ------------------------------------------------------------ */
+
+.section {
+  --section-top: clamp(96px, 11vw, 150px);
+  position: relative;
+  padding-top: var(--section-top);
+}
+
+.section > .tick {
+  top: calc(var(--section-top) + 14px);
+}
+
+.sectionHead {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  gap: 48px;
+  align-items: end;
+  margin-bottom: 44px;
+}
+
+.page .sectionHead h2 {
+  margin: 0;
+  font-size: clamp(2rem, 3.4vw, 3rem);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-weight: 670;
+  text-wrap: balance;
+}
+
+.sectionHead p {
+  margin: 0;
+  color: var(--scar-text-muted);
+  max-width: 46ch;
+}
+
+.types {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--scar-text);
+}
+
+.type {
+  padding: 26px 28px 6px 0;
+  min-width: 0;
+}
+
+.type + .type {
+  padding-left: 28px;
+  border-left: 1px solid var(--scar-border);
+}
+
+.page .type h3 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.definition {
+  margin: 10px 0 22px;
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.snippet {
+  font-family: var(--scar-font-mono);
+  font-size: 12.5px;
+  line-height: 1.75;
+  background: var(--scar-surface);
+  border: 1px solid var(--scar-border);
+  border-radius: 6px;
+  padding: 10px 0;
+  overflow: auto;
+}
+
+.snippet > div {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  white-space: pre;
+  padding-right: 14px;
+}
+
+.snippet > div > span:first-child {
+  color: var(--scar-text-placeholder);
+  text-align: right;
+  padding-right: 12px;
+  user-select: none;
+}
+
+.snippetKey {
+  color: var(--scar-text-muted);
+}
+
+.snippetHighlight {
+  background: color-mix(in oklab, var(--scar-accent) 12%, transparent);
+}
+
+.snippetHighlight > span:last-child {
+  font-weight: 500;
+}
+
+.why {
+  margin: 14px 0 0;
+  font-size: 14.5px;
+  color: var(--scar-text-muted);
+  line-height: 1.5;
+}
+
+.why b {
+  color: var(--scar-text);
+  font-weight: 600;
+}
+
+.facts {
+  margin-top: 64px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 56px;
+}
+
+.facts > div {
+  padding: 18px 0;
+  border-top: 1px solid var(--scar-border);
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 20px;
+}
+
+.facts b {
+  font-weight: 650;
+  font-size: 15.5px;
+}
+
+.facts p {
+  margin: 0;
+  color: var(--scar-text-muted);
+  font-size: 15.5px;
+}
+
+/* ---- Install ------------------------------------------------------------- */
+
+.term {
+  background: var(--scar-surface-sunken);
+  border-radius: 8px;
+  font-family: var(--scar-font-mono);
+  font-size: 14px;
+  line-height: 1.85;
+  padding: 18px 0;
+  overflow: auto;
+}
+
+.termRow {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-items: center;
+  white-space: pre;
+  /* On a phone the block scrolls sideways; a command never runs under its button. */
+  min-width: max-content;
+  padding-right: 14px;
+}
+
+.termNumber {
+  color: var(--scar-text-placeholder);
+  text-align: right;
+  padding-right: 4px;
+  user-select: none;
+}
+
+.termComment {
+  color: var(--scar-text-placeholder);
+}
+
+.termPrompt::before {
+  content: '$ ';
+  color: var(--scar-text-placeholder);
+}
+
+.termGap {
+  height: 14px;
+}
+
+.copy {
+  font: 500 12.5px var(--scar-font-ui);
+  background: none;
+  border: 1px solid var(--scar-border-strong);
+  color: var(--scar-text-muted);
+  border-radius: 4px;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+
+.copy:hover {
+  color: var(--scar-accent);
+  border-color: var(--scar-accent);
+}
+
+.next {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.page .next a {
+  text-decoration: none;
+  border-bottom: 1px solid var(--scar-border-strong);
+  padding-bottom: 2px;
+}
+
+.page .next a:hover {
+  border-color: var(--scar-accent);
+}
+
+/* ---- Narrow ---------------------------------------------------------------- */
+
+@media (max-width: 960px) {
+  .page {
+    --rail: 44px;
+  }
+
+  .line {
+    grid-template-columns: 44px 22px minmax(0, 1fr);
+  }
+
+  .lineNumber {
+    padding-right: 10px;
+    font-size: 12px;
+  }
+
+  .thread {
+    grid-template-columns: 12px minmax(0, 1fr);
+  }
+
+  .hero,
+  .sectionHead {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+
+  .types {
+    grid-template-columns: 1fr;
+  }
+
+  .type + .type {
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--scar-border);
+  }
+
+  .facts {
+    grid-template-columns: 1fr;
+  }
+
+  .facts > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .code,
+  .term {
+    font-size: 13px;
+  }
+
+  /* Rows scroll sideways here, so per-row buttons would not line up; a
+     phone is rarely where the commands get pasted. */
+  .copy {
+    display: none;
+  }
+
+  .caption {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .threadCap,
+  .threadWho {
+    margin-left: 0;
+  }
+}

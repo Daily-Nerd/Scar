@@ -311,6 +311,12 @@ a {
 
 .footer__copyright a {
   color: inherit;
+  text-decoration: none;
+}
+
+.footer__copyright a:hover,
+.footer__copyright a:focus-visible {
+  text-decoration: underline;
 }
 
 .footer__copyright code {
@@ -590,6 +596,30 @@ html.scar-home .footer > .container::before {
   left: calc(var(--scar-home-rail) - 20px);
   width: 1px;
   background: var(--scar-border);
+}
+
+/* On a phone the wordmark stays on the content column; the menu button goes
+   to the far right, after the links. */
+@media (max-width: 996px) {
+  html.scar-home .navbar__inner {
+    flex-wrap: nowrap;
+  }
+
+  html.scar-home .navbar__toggle {
+    /* Infima shows the toggle with display: inherit, which would inherit
+       the contents value below and drop the button box. */
+    display: flex;
+    order: 99;
+    margin: 0 0 0 var(--scar-space-4);
+  }
+
+  html.scar-home .navbar__items:not(.navbar__items--right) {
+    display: contents;
+  }
+
+  html.scar-home .navbar__items--right {
+    order: 50;
+  }
 }
 
 html.scar-home .footer {

@@ -569,6 +569,142 @@ def test_readme_and_quickstart_follow_the_install_sequence():
         )
 
 
+def test_front_page_renders_the_install_sequence_from_the_data_file():
+    sources = "\n".join(p.read_text(encoding="utf-8") for p in FRONT_PAGE_SOURCES if p.is_file())
+    assert "@site/src/data/install-steps.json" in sources
+    for command in _install_commands():
+        assert command not in sources, f"front page hard-codes {command!r}; render it from the data file"
+
+
+# --- #469: the front page shows real scars -----------------------------------
+
+FRONT_PAGE_DATA = SITE / "src" / "data" / "front-page.json"
+SCARS = ROOT / ".scars"
+
+
+def _front_page() -> dict:
+    return json.loads(FRONT_PAGE_DATA.read_text(encoding="utf-8"))
+
+
+def _scar_file(scar_id: int) -> Path:
+    found = sorted(SCARS.glob(f"{scar_id:04d}-*.md"))
+    assert len(found) == 1, f"expected one active file for scar {scar_id}, found {found}"
+    return found[0]
+
+
+def _anchor_lines(path: Path) -> list[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = lines.index("anchors:") + 1
+    anchors = []
+    for line in lines[start:]:
+        if not line.startswith("  - "):
+            break
+        anchors.append(line)
+    return anchors
+
+
+def test_front_page_scars_are_real_and_active():
+    from scar.store import read_scar
+
+    data = _front_page()
+    for entry in [data["featured"], *data["types"]]:
+        scar = read_scar(_scar_file(entry["id"]))
+        assert scar.status == "active", f"scar {entry['id']} is {scar.status}; pick an active one"
+        if "type" in entry:
+            assert scar.type == entry["type"], f"scar {entry['id']} is a {scar.type}"
+            assert entry["highlight"] < len(_anchor_lines(_scar_file(entry["id"])))
+    assert [t["type"] for t in data["types"]] == ["deadend", "fence", "landmine"]
+
+
+def test_front_page_scars_show_no_em_dash():
+    """The page shows the featured scar's whole file (minus authors:) and the
+    other scars' titles, so those are public copy too."""
+    data = _front_page()
+    shown = [_scar_file(data["featured"]["id"]).read_text(encoding="utf-8")]
+    shown += [read_title(_scar_file(t["id"])) for t in data["types"]]
+    assert not [s for s in shown if EM_DASH in s]
+
+
+def read_title(path: Path) -> str:
+    from scar.store import read_scar
+
+    return read_scar(path).title
+
+
+def test_front_page_demo_edit_is_the_one_its_scar_forbids():
+    """The hero shows an illustrative edit the featured scar warns against.
+    It has to apply to the real source and trip the scar's real tripwire, or
+    the page demonstrates something Scar would not do."""
+    from scar.store import read_scar
+
+    featured = _front_page()["featured"]
+    scar = read_scar(_scar_file(featured["id"]))
+    assert scar.symbol_anchors, "the featured scar needs a symbol anchor to point the editor at"
+    source_path, symbol = scar.symbol_anchors[0].split("::", 1)
+    source = (ROOT / source_path).read_text(encoding="utf-8")
+    assert re.search(rf"(?m)^(def|class) {re.escape(symbol)}\b", source), symbol
+    edit = featured["edit"]
+    lines = [line for line in source.splitlines() if edit["from"] in line]
+    assert len(lines) == 1, f"{edit['from']!r} must name exactly one line of {source_path}"
+    violation = re.compile(scar.violation)
+    assert not violation.search(lines[0])
+    assert violation.search(lines[0].replace(edit["from"], edit["to"]))
+
+
+def test_front_page_is_generated_from_the_scar_files():
+    package = json.loads((SITE / "package.json").read_text(encoding="utf-8"))
+    assert "sync-front-page.mjs" in package["scripts"]["sync"]
+    sources = "\n".join(p.read_text(encoding="utf-8") for p in FRONT_PAGE_SOURCES if p.is_file())
+    assert "@site/src/generated/front-page.json" in sources
+    ignored = (SITE / ".gitignore").read_text(encoding="utf-8")
+    assert "src/generated/" in ignored
+
+
+def test_docs_deploy_runs_when_the_shown_files_change():
+    """The front page reads .scars/ and the featured scar's source file, so a
+    change to either has to redeploy the site."""
+    from fnmatch import fnmatch
+
+    from scar.store import read_scar
+
+    workflow = (ROOT / ".github" / "workflows" / "docs.yml").read_text(encoding="utf-8")
+    m = re.search(r"push:\n(?:.*\n)*?\s+paths: \[([^\]]*)\]", workflow)
+    assert m, "docs.yml push trigger has no paths filter"
+    paths = [p.strip().strip("'\"") for p in m.group(1).split(",")]
+    featured = read_scar(_scar_file(_front_page()["featured"]["id"]))
+    shown = [_scar_file(_front_page()["featured"]["id"]), ROOT / featured.symbol_anchors[0].split("::")[0]]
+    for path in shown:
+        rel = path.relative_to(ROOT).as_posix()
+        assert any(fnmatch(rel, p) for p in paths), f"docs.yml does not redeploy on {rel}"
+    assert workflow.count(m.group(1)) == 2, "push and pull_request must watch the same paths"
+
+
+# --- #469: docs live under /docs ---------------------------------------------
+
+
+def _doc_slugs() -> set[str]:
+    return {p.stem for p in (SITE / "docs").glob("*.md") if p.stem != "index"} | {"changelog"}
+
+
+def test_docs_move_off_the_site_root():
+    text = _config_text()
+    assert "routeBasePath: 'docs'" in text
+    assert (SITE / "src" / "pages" / "index.tsx").is_file()
+
+
+def test_old_doc_urls_redirect():
+    package = json.loads((SITE / "package.json").read_text(encoding="utf-8"))
+    assert "@docusaurus/plugin-client-redirects" in package["dependencies"]
+    assert "@docusaurus/plugin-client-redirects" in _config_text()
+
+
+def test_links_into_the_docs_use_the_docs_path():
+    pattern = re.compile(r"daily-nerd\.github\.io/Scar/([a-z-]+)")
+    for path in (ROOT / "README.md", STATIC / "llms.txt", SITE_CONFIG):
+        for slug in pattern.findall(path.read_text(encoding="utf-8")):
+            assert slug not in _doc_slugs(), f"{path.name} links /Scar/{slug}; it moved to /Scar/docs/{slug}"
+
+
 # --- #469: self-hosted type ---------------------------------------------------
 
 

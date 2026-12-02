@@ -7,12 +7,12 @@ Repository: https://github.com/Daily-Nerd/Scar
 
 ## Docs
 
-- [Overview](https://daily-nerd.github.io/Scar/): what SCAR is, the three primitives, why agents make it urgent and viable
-- [Quickstart](https://daily-nerd.github.io/Scar/quickstart): install → init → first scar → hook, plus lifecycle commands
-- [Concepts](https://daily-nerd.github.io/Scar/concepts): scar file format, anchor classes, violation tripwires, fatigue budget, lifecycle, harvest
-- [Measurement methodology](https://daily-nerd.github.io/Scar/methodology): the fired→violated compliance instrument, pre-registered thresholds, window results, caught measurement errors
-- [Agent integration](https://daily-nerd.github.io/Scar/agents): Claude Code hook/plugin, MCP server (newline-delimited stdio: scar_query, scar_why, scar_draft), git-native draft-check for any runtime, CI gates
-- [Changelog](https://daily-nerd.github.io/Scar/changelog): release history (synced from CHANGELOG.md)
+- [Overview](https://daily-nerd.github.io/Scar/docs/): what SCAR is, the three primitives, why agents make it urgent and viable
+- [Quickstart](https://daily-nerd.github.io/Scar/docs/quickstart): install → init → first scar → hook, plus lifecycle commands
+- [Concepts](https://daily-nerd.github.io/Scar/docs/concepts): scar file format, anchor classes, violation tripwires, fatigue budget, lifecycle, harvest
+- [Measurement methodology](https://daily-nerd.github.io/Scar/docs/methodology): the fired→violated compliance instrument, pre-registered thresholds, window results, caught measurement errors
+- [Agent integration](https://daily-nerd.github.io/Scar/docs/agents): Claude Code hook/plugin, MCP server (newline-delimited stdio: scar_query, scar_why, scar_draft), git-native draft-check for any runtime, CI gates
+- [Changelog](https://daily-nerd.github.io/Scar/docs/changelog): release history (synced from CHANGELOG.md)
 
 ## Raw sources
 
@@ -24,6 +24,6 @@ Repository: https://github.com/Daily-Nerd/Scar
 
 ## For agents
 
-- Authoring contract: run `scar agent skill` for the full scar-authoring skill text, or install the skill file via `scar skill install`, which writes to a native path for Claude Code, Codex, Cursor, opencode, or Windsurf (see [agent integration](https://daily-nerd.github.io/Scar/agents) for which of those are confirmed to load it versus written-but-unverified).
+- Authoring contract: run `scar agent skill` for the full scar-authoring skill text, or install the skill file via `scar skill install`, which writes to a native path for Claude Code, Codex, Cursor, opencode, or Windsurf (see [agent integration](https://daily-nerd.github.io/Scar/docs/agents) for which of those are confirmed to load it versus written-but-unverified).
 - Machine query surface: `scar inject --path <p> | --diff <d>` (hook JSON), `scar mcp` (MCP stdio server).
 - Write candidates only to .scars/candidates/, never directly to .scars/. Humans promote.

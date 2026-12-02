@@ -9,6 +9,8 @@
 .cache-loader
 # synced from repo-root CHANGELOG.md at build time — never edit or commit
 docs/changelog.md
+# written from .scars/ and the source tree by scripts/sync-front-page.mjs
+src/generated/
 
 # Misc
 .DS_Store

@@ -1,0 +1,14 @@
+{
+  "_comment": "Which real scars the front page shows. scripts/sync-front-page.mjs reads them from .scars/ at build time; tests/test_docs.py checks every reference here.",
+  "featured": {
+    "id": 27,
+    "edit": {"from": "_strip_link_targets(text)", "to": "sanitize_signal_text(text)"},
+    "docstringLines": 3,
+    "contextLines": 3
+  },
+  "types": [
+    {"id": 15, "type": "deadend", "highlight": 1, "definition": "We tried X. It failed because Y. Don't retry unless Z changes."},
+    {"id": 28, "type": "fence", "highlight": 0, "definition": "This code looks wrong. It is intentional. Here's why."},
+    {"id": 13, "type": "landmine", "highlight": 0, "definition": "Changing A breaks B in a way nothing in the code tells you."}
+  ]
+}
