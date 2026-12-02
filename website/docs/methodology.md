@@ -6,13 +6,13 @@ description: The fired→violated compliance instrument, with pre-registered thr
 
 # Measurement methodology
 
-Every AI memory tool claims agents "remember." SCAR ships an **instrument** for the harder question: when a recorded lesson fires into an agent's context, does the agent do the forbidden thing anyway? That event (fired, then violated) is logged and countable.
+Every AI memory tool claims agents "remember." Scar ships an **instrument** for the harder question: when a recorded lesson fires into an agent's context, does the agent do the forbidden thing anyway? That event (fired, then violated) is logged and countable.
 
 This page is the permanent record of how the number is produced, what the first pre-registered window measured, and every measurement error we caught before (and after) publishing.
 
 ## The instrument
 
-- SCAR fires **pre-edit**: a `PreToolUse` hook injects negative knowledge anchored to the code being touched, before the agent edits it.
+- Scar fires **pre-edit**: a `PreToolUse` hook injects negative knowledge anchored to the code being touched, before the agent edits it.
 - A scar may declare an optional `violation: "<regex>"`, a **post-edit tripwire** (`PostToolUse` / `scar check --diff`) that runs against the diff the agent just produced.
 - `scar sweep` runs the same tripwire over every tracked file the scar arms on, read-only, and writes no firing rows.
 - The firing log records both events, giving a **fired→violated rate per scar**.
@@ -37,7 +37,7 @@ Committing to thresholds before seeing the number is part of the method. Changin
 
 ## Window result (2026-07-03 → 2026-07-16)
 
-Two repositories dogfooded the instrument: SCAR's own repo and a sibling CLI project. Counting rule: a firing counts toward F only if the scar was violation-armed **at the moment it fired** (per-scar arming timestamps taken from git history), because one repo armed its scars mid-window. Two independent counts (a script and a separate shell pipeline) agreed exactly; the smaller repo's records were verified line-by-line by hand.
+Two repositories dogfooded the instrument: Scar's own repo and a sibling CLI project. Counting rule: a firing counts toward F only if the scar was violation-armed **at the moment it fired** (per-scar arming timestamps taken from git history), because one repo armed its scars mid-window. Two independent counts (a script and a separate shell pipeline) agreed exactly; the smaller repo's records were verified line-by-line by hand.
 
 | Slice | F | V | V/F |
 |---|---|---|---|

@@ -737,3 +737,45 @@ def test_readme_opens_with_the_wordmark_for_both_themes():
         assert url.startswith(raw), url
         assert url.endswith(mark), url
         assert (ROOT / url[len(raw):]).is_file(), url
+
+
+# --- #471: one name, one tagline ---------------------------------------------
+#
+# The name in running text is "Scar" (not SCAR, not scar); the tagline is a
+# single sentence. Both were hand-copied and drifted. The site derives the
+# tagline from docusaurus.config.ts; the README cannot import, so it is pinned.
+
+TAGLINE = "Pin what went wrong to the code it went wrong in."
+SITE_CONFIG = SITE / "docusaurus.config.ts"
+# The upper-case file name is a real file in the repo, not the product name.
+NAME_ALLOWED = ("SCAR-FORMAT",)
+
+
+def test_public_copy_never_spells_the_name_in_capitals():
+    offenders = []
+    for path in [*_public_copy(), SITE_CONFIG]:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            scrubbed = line
+            for allowed in NAME_ALLOWED:
+                scrubbed = scrubbed.replace(allowed, "")
+            if re.search(r"\bSCAR\b", scrubbed):
+                offenders.append(f"{path.relative_to(ROOT)}:{number}")
+    assert not offenders, 'write "Scar", not "SCAR":\n' + "\n".join(offenders)
+
+
+def test_site_title_is_the_name():
+    assert re.search(r"^\s*title:\s*'Scar',", SITE_CONFIG.read_text(encoding="utf-8"), re.M)
+
+
+def test_tagline_is_the_approved_sentence_everywhere():
+    config = SITE_CONFIG.read_text(encoding="utf-8")
+    assert f"tagline: '{TAGLINE}'" in config
+    assert TAGLINE in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert TAGLINE in (STATIC / "llms.txt").read_text(encoding="utf-8")
+
+
+def test_front_page_reads_the_tagline_from_the_site_config():
+    for name in ("pages/index.tsx", "components/FrontPage/Hero.tsx"):
+        source = (SITE / "src" / name).read_text(encoding="utf-8")
+        assert "siteConfig.tagline" in source, name
+        assert TAGLINE not in source, f"{name} hand-copies the tagline"

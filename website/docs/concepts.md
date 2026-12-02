@@ -6,7 +6,7 @@ description: The three primitives, the anchoring model, violation tripwires, and
 
 # Concepts
 
-Git records what your codebase **is**. Nothing records what it **refused to be**. SCAR is version control for that negative space: the dead ends, the load-bearing weirdness, the invisible tripwires, captured as files, anchored to code, and surfaced at the exact moment someone (human or AI agent) is about to step on them.
+Git records what your codebase **is**. Nothing records what it **refused to be**. Scar is version control for that negative space: the dead ends, the load-bearing weirdness, the invisible tripwires, captured as files, anchored to code, and surfaced at the exact moment someone (human or AI agent) is about to step on them.
 
 ## The three primitives
 
@@ -35,7 +35,7 @@ Naming is `{seq}-{slug}.{type}.md`, so a plain file listing already tells you th
 
 ## Anchors
 
-Line numbers are dead on arrival; file paths die on renames. SCAR uses four anchor classes in combination, designed to degrade loudly, never silently:
+Line numbers are dead on arrival; file paths die on renames. Scar uses four anchor classes in combination, designed to degrade loudly, never silently:
 
 1. **Path anchors**: file or directory prefixes. A directory with a trailing slash or a file path both work; wildcards are not expanded. Cheap, survive content change, die on rename (mitigated by git rename tracking during re-anchor).
 2. **Symbol anchors**: function/class names resolved via tree-sitter. Survive moves within and across files. Primary class for fences. Measured survival across refactors: 94.6% / 92.5% on the shipped API.
@@ -82,7 +82,7 @@ any status but archived ──archive──▶ archived   (terminal)
 - **Lifecycle policy lives in one table** (`LIFECYCLE`, read through the store): the legal moves, and for each status whether it fires, can be signed and has its act judged by lint. `archived` is terminal.
 - **`scar reactivate <id> --reason ...`** returns a challenged or orphaned scar to active. An orphaned scar is refused while every anchor is still dead. If its act needs a new signature, it says so and `scar resign` signs it.
 - **Behavior change (#377):** before this fix, `scar challenge <id>` on an archived scar quietly moved it to `challenged` and it fired again. It is now refused. To bring archived knowledge back, write a new candidate in `.scars/candidates/` that cites the archived scar, then a human promotes it. `revives_if` only reports that an archived scar looks relevant again; a human re-authors it, nothing is re-armed.
-- **Nothing expires automatically.** `review_after` forces periodic freshness checks; `challenge` disputes with evidence; `archive` retires with a tombstone. The archive keeps everything: SCAR's own history is negative knowledge.
+- **Nothing expires automatically.** `review_after` forces periodic freshness checks; `challenge` disputes with evidence; `archive` retires with a tombstone. The archive keeps everything: Scar's own history is negative knowledge.
 - `confidence` is a static, human-authored ranking weight. Automatic decay was deliberately cut rather than shipping uncalibrated constants.
 
 ## Harvest

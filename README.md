@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>Version control for negative knowledge.</strong><br>
+  <strong>Pin what went wrong to the code it went wrong in.</strong><br>
   <a href="https://daily-nerd.github.io/Scar/">Docs</a> ·
   <a href="https://daily-nerd.github.io/Scar/docs/quickstart">Quickstart</a> ·
   <a href="https://daily-nerd.github.io/Scar/docs/changelog">Changelog</a> ·
@@ -15,7 +15,7 @@
 
 > Git records what your codebase **is**. Nothing records what it **refused to be**.
 
-SCAR is a git-native system for capturing, anchoring, and enforcing the *negative knowledge* of a codebase (the dead ends, the load-bearing weirdness, the invisible tripwires) and surfacing it at the exact moment someone, human or AI agent, is about to step on it. Every codebase is a battlefield where the bodies have been removed. SCAR puts the markers back.
+Scar is a git-native system for capturing, anchoring, and enforcing the *negative knowledge* of a codebase (the dead ends, the load-bearing weirdness, the invisible tripwires) and surfacing it at the exact moment someone, human or AI agent, is about to step on it. Every codebase is a battlefield where the bodies have been removed. Scar puts the markers back.
 
 ## How it works
 
@@ -76,7 +76,7 @@ The [quickstart](https://daily-nerd.github.io/Scar/docs/quickstart) has the full
 
 ## CI and pre-commit
 
-SCAR ships a `.pre-commit-hooks.yaml` (repo root) for one-line adoption via [pre-commit](https://pre-commit.com/):
+Scar ships a `.pre-commit-hooks.yaml` (repo root) for one-line adoption via [pre-commit](https://pre-commit.com/):
 
 ```yaml
 # .pre-commit-config.yaml

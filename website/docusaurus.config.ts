@@ -7,8 +7,8 @@ import scarPrism from './src/prism-scar';
 const baseUrl = '/Scar/';
 
 const config: Config = {
-  title: 'SCAR',
-  tagline: 'Version control for negative knowledge',
+  title: 'Scar',
+  tagline: 'Pin what went wrong to the code it went wrong in.',
   favicon: 'favicon.ico',
 
   headTags: [

@@ -1,14 +1,16 @@
 import React, {type ReactNode} from 'react';
 import Link from '@docusaurus/Link';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import {RailTick} from './Cut';
 import styles from './FrontPage.module.css';
 
 export default function Hero(): ReactNode {
+  const {siteConfig} = useDocusaurusContext();
   return (
     <div className={styles.hero}>
       <RailTick />
       <div>
-        <h1 className={styles.heroTitle}>Pin what went wrong to the code it went wrong in.</h1>
+        <h1 className={styles.heroTitle}>{siteConfig.tagline}</h1>
       </div>
       <div>
         <p className={styles.heroLede}>
