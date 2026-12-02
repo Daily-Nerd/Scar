@@ -567,3 +567,19 @@ def test_readme_and_quickstart_follow_the_install_sequence():
             f"{path.relative_to(ROOT)} lacks, or reorders, install steps {missing}; "
             "website/src/data/install-steps.json is the sequence"
         )
+
+
+# --- #469: self-hosted type ---------------------------------------------------
+
+
+def test_site_fonts_are_self_hosted_with_their_licences():
+    css = (SITE / "src" / "css" / "custom.css").read_text(encoding="utf-8")
+    faces = re.findall(r"@font-face\s*\{([^}]*)\}", css)
+    families = {re.search(r"font-family:\s*'([^']+)'", f).group(1) for f in faces}
+    assert {"Hanken Grotesk", "JetBrains Mono"} <= families
+    for face in faces:
+        for url in re.findall(r"url\('?([^)']+)'?\)", face):
+            assert not url.startswith("http"), f"font loaded from a third party: {url}"
+            font = STATIC / url.lstrip("/")
+            assert font.is_file(), url
+            assert (font.parent / "OFL.txt").is_file(), f"{url} ships without its licence"

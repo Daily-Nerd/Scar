@@ -1,11 +1,32 @@
 /**
- * Scar site theme, brand kit v1.0. Infima variable overrides only, no
- * structural CSS. The primitives and roles below are the kit's tokens:
- * oxblood on paper, scar on ink, never the other way round. Secondary text
- * uses the muted tokens, never opacity.
+ * Scar site theme, brand kit v1.0.
+ *
+ * Colour: the kit's tokens, oxblood on paper and scar on ink, never the other
+ * way round. Secondary text uses the muted tokens, never opacity.
+ * Type: Hanken Grotesk for everything a person reads, JetBrains Mono for code
+ * only. Both are self-hosted from static/fonts with their OFL licences.
  */
 
+@font-face {
+  font-family: 'Hanken Grotesk';
+  src: url('/fonts/hanken-grotesk/HankenGrotesk-wght.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono/JetBrainsMono-wght-latin.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
+  /* Kit primitives and light roles. */
   --scar-ink: #16171b;
   --scar-paper: #f5f2ec;
   --scar-oxblood: #7a3040;
@@ -25,7 +46,31 @@
   --scar-border-strong: #83807b;
   --scar-focus: #7a3040;
 
-  /* One accent, no derived shades: every step maps to the kit token. */
+  --scar-font-ui: 'Hanken Grotesk', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --scar-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* Type scale, 17 px body. Display steps share one tracking curve. */
+  --scar-step--1: 0.875rem;
+  --scar-step-0: 1rem;
+  --scar-step-1: 1.15rem;
+  --scar-step-2: 1.5rem;
+  --scar-step-3: clamp(1.75rem, 2.6vw, 2.25rem);
+  --scar-step-4: clamp(2rem, 3.4vw, 3rem);
+  --scar-step-5: clamp(2.6rem, 5.2vw, 5rem);
+
+  /* Spacing, one rhythm. */
+  --scar-space-1: 4px;
+  --scar-space-2: 8px;
+  --scar-space-3: 12px;
+  --scar-space-4: 20px;
+  --scar-space-5: 28px;
+  --scar-space-6: 48px;
+  --scar-space-7: 96px;
+  --scar-gutter: clamp(20px, 4vw, 56px);
+  --scar-max: 1360px;
+  --scar-rail: 72px;
+
+  /* Infima, mapped onto the tokens. One accent, no derived shades. */
   --ifm-color-primary: var(--scar-accent);
   --ifm-color-primary-dark: var(--scar-accent);
   --ifm-color-primary-darker: var(--scar-accent);
@@ -35,20 +80,68 @@
   --ifm-color-primary-lightest: var(--scar-accent);
   --ifm-color-content: var(--scar-text);
   --ifm-color-content-secondary: var(--scar-text-muted);
+  --ifm-heading-color: var(--scar-text);
   --ifm-background-color: var(--scar-bg);
   --ifm-background-surface-color: var(--scar-surface);
   --ifm-navbar-background-color: var(--scar-bg);
-  --ifm-footer-background-color: var(--scar-ink);
-  --ifm-footer-color: var(--scar-paper);
-  --ifm-footer-link-color: var(--scar-paper);
-  /* The footer is always on ink, so its hover uses scar, never oxblood. */
-  --ifm-footer-link-hover-color: var(--scar-scar);
+  --ifm-navbar-shadow: none;
+  --ifm-navbar-height: 4rem;
+  --ifm-navbar-padding-horizontal: var(--scar-gutter);
+  --ifm-navbar-link-color: var(--scar-text-muted);
+  --ifm-navbar-link-hover-color: var(--scar-text);
+  --ifm-navbar-link-active-color: var(--scar-text);
+  --ifm-footer-background-color: var(--scar-bg);
+  --ifm-footer-color: var(--scar-text-muted);
+  --ifm-footer-link-color: var(--scar-text-muted);
+  --ifm-footer-link-hover-color: var(--scar-text);
+  --ifm-footer-title-color: var(--scar-text);
   --ifm-link-color: var(--scar-accent);
+  --ifm-link-hover-color: var(--scar-accent);
+  --ifm-link-decoration: underline;
+  --ifm-link-hover-decoration: underline;
   --ifm-toc-border-color: var(--scar-border);
+  --ifm-hr-background-color: var(--scar-border);
+  --ifm-table-border-color: var(--scar-border);
+  --ifm-table-stripe-background: transparent;
+  --ifm-table-head-background: transparent;
+  --ifm-color-emphasis-100: var(--scar-surface);
+  --ifm-color-emphasis-200: var(--scar-surface-sunken);
   --ifm-color-emphasis-300: var(--scar-border);
   --ifm-color-emphasis-600: var(--scar-text-muted);
-  --ifm-code-font-size: 95%;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+  --ifm-color-emphasis-700: var(--scar-text-muted);
+  --ifm-color-emphasis-800: var(--scar-text);
+  --ifm-menu-color: var(--scar-text-muted);
+  --ifm-menu-color-active: var(--scar-text);
+  --ifm-menu-color-background-active: var(--scar-surface-sunken);
+  --ifm-menu-color-background-hover: var(--scar-surface-sunken);
+
+  --ifm-font-family-base: var(--scar-font-ui);
+  --ifm-font-family-monospace: var(--scar-font-mono);
+  --ifm-font-size-base: 106.25%;
+  --ifm-line-height-base: 1.65;
+  --ifm-heading-font-weight: 670;
+  --ifm-heading-line-height: 1.15;
+  --ifm-h1-font-size: var(--scar-step-4);
+  --ifm-h2-font-size: var(--scar-step-3);
+  --ifm-h3-font-size: var(--scar-step-2);
+  --ifm-h4-font-size: var(--scar-step-1);
+  --ifm-heading-margin-bottom: var(--scar-space-3);
+  --ifm-leading: 1.25rem;
+  --ifm-code-font-size: 0.84em;
+  --ifm-code-background: var(--scar-surface-sunken);
+  --ifm-code-border-radius: 3px;
+  --ifm-code-padding-horizontal: 0.3em;
+  --ifm-code-padding-vertical: 0.1em;
+  --ifm-pre-background: var(--scar-surface);
+  --ifm-pre-line-height: 1.75;
+  --ifm-pre-padding: 1rem 1.25rem;
+  --ifm-global-radius: 6px;
+  --ifm-global-shadow-lw: none;
+  --ifm-global-shadow-md: 0 6px 24px -12px rgb(22 23 27 / 0.25);
+  --ifm-alert-border-left-width: 1px;
+  --ifm-blockquote-border-color: var(--scar-border-strong);
+  --ifm-blockquote-color: var(--scar-text-muted);
+  --docusaurus-highlighted-code-line-bg: color-mix(in oklab, var(--scar-accent) 12%, transparent);
 }
 
 [data-theme='dark'] {
@@ -63,12 +156,458 @@
   --scar-border: #4b4944;
   --scar-border-strong: #716f69;
   --scar-focus: #de8f86;
+  --ifm-global-shadow-md: 0 6px 24px -12px rgb(0 0 0 / 0.6);
+}
 
-  --ifm-footer-background-color: var(--scar-surface-sunken);
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
+/* Browser surfaces carry the palette too. */
+html {
+  scrollbar-color: var(--scar-border-strong) var(--scar-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--scar-accent);
+  color: var(--scar-on-accent);
 }
 
 :focus-visible {
   outline: var(--scar-focus-width) solid var(--scar-focus);
   outline-offset: var(--scar-focus-offset);
+}
+
+a {
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+}
+
+/* ---- Navbar: the front page's header, on every page -------------------- */
+
+.navbar {
+  border-bottom: 1px solid var(--scar-border);
+}
+
+.navbar__brand {
+  margin-right: auto;
+}
+
+.navbar__logo {
+  height: 32px;
+}
+
+.navbar__logo img {
+  height: 32px;
+  width: auto;
+}
+
+.navbar__items--right {
+  gap: var(--scar-space-5);
+}
+
+.navbar__item.navbar__link {
+  padding: 0;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.navbar__link--active {
+  color: var(--scar-text);
+}
+
+.navbar-strong.navbar__link {
+  color: var(--scar-text);
+}
+
+.navbar-strong.navbar__link:hover {
+  color: var(--scar-accent);
+}
+
+/* The navbar is chrome, not a link list: no external-link glyphs. */
+.navbar svg[class*='iconExternalLink'],
+.footer svg[class*='iconExternalLink'] {
+  display: none;
+}
+
+[class*='colorModeToggle'] button {
+  color: var(--scar-text-muted);
+  border-radius: 4px;
+}
+
+[class*='colorModeToggle'] button:hover {
+  background: var(--scar-surface-sunken);
+  color: var(--scar-text);
+}
+
+@media (max-width: 996px) {
+  /* Quickstart and GitHub stay reachable without opening the menu. */
+  .navbar__item.navbar-keep {
+    display: inline-block;
+  }
+
+  .navbar__items--right {
+    gap: var(--scar-space-4);
+  }
+}
+
+/* ---- Footer: wordmark and licence left, links right --------------------- */
+
+.footer {
+  padding: 30px 0 56px;
+  border-top: 1px solid var(--scar-border);
+  font-size: 14px;
+}
+
+.footer > .container {
+  max-width: var(--scar-max);
+  padding: 0 var(--scar-gutter);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'bottom links';
+  gap: var(--scar-space-5);
+  align-items: start;
+}
+
+.footer__links {
+  grid-area: links;
+  margin: 0;
+}
+
+.footer__links > .footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--scar-space-5);
+  font-size: 14.5px;
+}
+
+.footer__link-separator {
+  display: none;
+}
+
+.footer__link-item {
+  text-decoration: none;
+}
+
+.footer__bottom {
+  grid-area: bottom;
+  text-align: left;
+}
+
+.footer__bottom .margin-bottom--sm {
+  margin-bottom: 14px !important;
+}
+
+/* The theme dims the footer logo; the kit never sets the mark in opacity. */
+.footer__bottom a[class*='footerLogoLink'] {
+  opacity: 1;
+}
+
+.footer__logo {
+  height: 28px;
+  width: auto;
+  max-width: none;
+}
+
+.footer__copyright a {
+  color: inherit;
+}
+
+.footer__copyright code {
+  background: none;
+  padding: 0;
+  color: var(--scar-text);
+}
+
+@media (max-width: 720px) {
+  .footer > .container {
+    grid-template-columns: 1fr;
+    grid-template-areas: 'bottom' 'links';
+  }
+}
+
+/* ---- Docs: reading pages ------------------------------------------------ */
+
+.main-wrapper {
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-doc-markdown {
+  max-width: 72ch;
+}
+
+.theme-doc-markdown > header h1,
+.markdown h1:first-child {
+  font-size: var(--scar-step-4);
+  font-weight: 690;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  margin-bottom: var(--scar-space-5);
+  text-wrap: balance;
+}
+
+.markdown h2 {
+  font-size: var(--scar-step-3);
+  letter-spacing: -0.025em;
+  margin-top: 1.9em;
+  text-wrap: balance;
+}
+
+.markdown h3 {
+  font-size: var(--scar-step-2);
+  letter-spacing: -0.015em;
+  margin-top: 2em;
+}
+
+.markdown h4 {
+  font-size: var(--scar-step-1);
+  letter-spacing: -0.01em;
+}
+
+.markdown > p,
+.markdown li {
+  font-size: 1rem;
+}
+
+.markdown strong {
+  font-weight: 650;
+}
+
+.markdown blockquote {
+  border-left-width: 1px;
+  padding: 0 0 0 var(--scar-space-4);
+  font-size: var(--scar-step-1);
+}
+
+.markdown hr {
+  height: 1px;
+  margin: var(--scar-space-6) 0;
+}
+
+.markdown table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.markdown table thead tr {
+  border-bottom: 1px solid var(--scar-text);
+}
+
+.markdown table th {
+  text-align: left;
+  font-weight: 650;
+}
+
+.markdown table th,
+.markdown table td {
+  border: 0;
+  border-bottom: 1px solid var(--scar-border);
+  padding: 10px 14px 10px 0;
+  vertical-align: top;
+}
+
+.markdown table tr {
+  border: 0;
+}
+
+/* Inline code: sunken chip. Code blocks: a raised surface with a hairline. */
+code {
+  border: 0;
+  font-weight: 450;
+}
+
+.markdown :not(pre) > code {
+  color: var(--scar-text);
+}
+
+div[class*='codeBlockContainer'] {
+  border: 1px solid var(--scar-border);
+  border-radius: 6px;
+  box-shadow: none;
+  --prism-background-color: var(--scar-surface);
+}
+
+pre,
+pre code {
+  font-size: 14px;
+  font-feature-settings: 'calt' 0;
+}
+
+div[class*='codeBlockTitle'] {
+  font-family: var(--scar-font-mono);
+  font-size: 13px;
+  color: var(--scar-text-muted);
+  border-bottom: 1px solid var(--scar-border) !important;
+}
+
+button[class*='copyButton'] {
+  border: 1px solid var(--scar-border);
+  border-radius: 4px;
+  color: var(--scar-text-muted);
+  background: var(--scar-surface);
+}
+
+/* Admonitions: a hairline box, accent only in the label. */
+.alert {
+  --ifm-alert-background-color: var(--scar-surface);
+  --ifm-alert-background-color-highlight: var(--scar-surface-sunken);
+  --ifm-alert-foreground-color: var(--scar-text);
+  --ifm-alert-border-color: var(--scar-border-strong);
+  border: 1px solid var(--scar-border-strong);
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.alert [class*='admonitionHeading'] {
+  color: var(--scar-accent);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.alert [class*='admonitionIcon'] svg {
+  fill: var(--scar-accent);
+}
+
+/* Sidebar: quiet list, the active page in ink on a sunken chip. */
+.theme-doc-sidebar-container {
+  border-right: 1px solid var(--scar-border) !important;
+}
+
+.menu {
+  padding: var(--scar-space-4) var(--scar-space-3) !important;
+  font-size: 15px;
+}
+
+.menu__link {
+  border-radius: 4px;
+  padding: 6px 10px;
+  text-decoration: none;
+}
+
+.menu__link--active:not(.menu__link--sublist) {
+  font-weight: 600;
+  background: var(--scar-surface-sunken);
+}
+
+/* Table of contents. */
+.table-of-contents {
+  font-size: 13.5px;
+}
+
+.table-of-contents__link {
+  color: var(--scar-text-muted);
+  text-decoration: none;
+}
+
+.table-of-contents__link:hover,
+.table-of-contents__link--active {
+  color: var(--scar-text);
+}
+
+.table-of-contents__link--active {
+  font-weight: 600;
+}
+
+/* Pagination and breadcrumbs. */
+.pagination-nav__link {
+  border: 1px solid var(--scar-border);
+  border-radius: 8px;
+  text-decoration: none;
+}
+
+.pagination-nav__link:hover {
+  border-color: var(--scar-accent);
+}
+
+.pagination-nav__sublabel {
+  color: var(--scar-text-muted);
+  font-size: 13px;
+}
+
+.pagination-nav__label {
+  font-weight: 620;
+}
+
+.breadcrumbs__link {
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.theme-edit-this-page,
+.theme-last-updated {
+  font-size: 14px;
+  color: var(--scar-text-muted);
+}
+
+.hash-link {
+  color: var(--scar-text-placeholder);
+  text-decoration: none;
+}
+
+/* ---- Front page: the rail runs through the navbar and the footer -------- */
+
+html.scar-home {
+  --scar-home-rail: var(--scar-rail);
+}
+
+@media (max-width: 960px) {
+  html.scar-home {
+    --scar-home-rail: 44px;
+  }
+}
+
+html.scar-home .navbar {
+  position: relative;
+  height: auto;
+  padding: 0;
+  border-bottom: 0;
+  background: var(--scar-bg);
+}
+
+html.scar-home .navbar__inner,
+html.scar-home .footer > .container {
+  position: relative;
+  max-width: var(--scar-max);
+  margin: 0 auto;
+  padding-left: var(--scar-home-rail);
+  padding-right: var(--scar-gutter);
+}
+
+html.scar-home .navbar__inner {
+  padding-top: 28px;
+  padding-bottom: 28px;
+}
+
+html.scar-home .navbar__inner::before,
+html.scar-home .footer > .container::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--scar-home-rail) - 20px);
+  width: 1px;
+  background: var(--scar-border);
+}
+
+html.scar-home .footer {
+  border-top: 0;
+  padding: 0;
+}
+
+html.scar-home .footer > .container {
+  padding-top: 30px;
+  padding-bottom: 56px;
+}
+
+html.scar-home .footer > .container::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: var(--scar-home-rail);
+  right: var(--scar-gutter);
+  height: 1px;
+  background: var(--scar-border);
 }
