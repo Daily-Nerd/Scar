@@ -2,9 +2,9 @@
   "name": "Scar",
   "short_name": "Scar",
   "icons": [
-    { "src": "/Scar/android-chrome-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/Scar/android-chrome-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/Scar/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "android-chrome-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "android-chrome-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "theme_color": "#16171B",
   "background_color": "#16171B",

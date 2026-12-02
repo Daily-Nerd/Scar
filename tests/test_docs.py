@@ -419,7 +419,18 @@ def _config_text() -> str:
 
 
 def _base_url() -> str:
-    return re.search(r"baseUrl:\s*'([^']*)'", _config_text()).group(1)
+    m = re.search(r"^const baseUrl = '([^']*)';", _config_text(), re.M)
+    assert m, "docusaurus.config.ts must declare the base path once, as const baseUrl"
+    return m.group(1)
+
+
+def test_site_base_path_is_written_once():
+    """Head links and the manifest derive from baseUrl, so moving the site
+    cannot leave one asset path pointing at the old location."""
+    base = _base_url()
+    assert _config_text().count(f"'{base}") == 1
+    manifest = (STATIC / "site.webmanifest").read_text(encoding="utf-8")
+    assert base not in manifest
 
 
 def _licence_from_pyproject() -> str:
@@ -448,9 +459,7 @@ def _site_asset_refs() -> list[str]:
     text = _config_text()
     base = _base_url()
     refs = re.findall(r"\b(?:favicon|src|srcDark|image):\s*'([^']+)'", text)
-    for href in re.findall(r"href:\s*'([^']+)'", text):
-        if href.startswith(base):
-            refs.append(href[len(base):])
+    refs += re.findall(r"href:\s*`\$\{baseUrl\}([^`]+)`", text)
     return refs
 
 
@@ -470,11 +479,11 @@ def test_site_uses_the_wordmark_logo_and_large_social_card():
 
 def test_web_manifest_icons_exist_under_static():
     manifest = json.loads((STATIC / "site.webmanifest").read_text(encoding="utf-8"))
-    base = _base_url()
     assert manifest["icons"]
     for icon in manifest["icons"]:
-        assert icon["src"].startswith(base)
-        assert (STATIC / icon["src"][len(base):]).is_file(), icon["src"]
+        # Relative to the manifest, so the icons follow the site's base path.
+        assert not icon["src"].startswith(("/", "http")), icon["src"]
+        assert (STATIC / icon["src"]).is_file(), icon["src"]
 
 
 def test_site_css_has_no_legacy_red_and_uses_the_accent_tokens():

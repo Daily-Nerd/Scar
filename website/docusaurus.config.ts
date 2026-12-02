@@ -2,15 +2,19 @@ import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
 
+// Pages URL is case-sensitive; must match the repo name exactly. Head links
+// below derive from it, so the base path is written once.
+const baseUrl = '/Scar/';
+
 const config: Config = {
   title: 'SCAR',
   tagline: 'Version control for negative knowledge',
   favicon: 'favicon.ico',
 
   headTags: [
-    {tagName: 'link', attributes: {rel: 'icon', href: '/Scar/favicon.svg', type: 'image/svg+xml'}},
-    {tagName: 'link', attributes: {rel: 'apple-touch-icon', href: '/Scar/apple-touch-icon.png'}},
-    {tagName: 'link', attributes: {rel: 'manifest', href: '/Scar/site.webmanifest'}},
+    {tagName: 'link', attributes: {rel: 'icon', href: `${baseUrl}favicon.svg`, type: 'image/svg+xml'}},
+    {tagName: 'link', attributes: {rel: 'apple-touch-icon', href: `${baseUrl}apple-touch-icon.png`}},
+    {tagName: 'link', attributes: {rel: 'manifest', href: `${baseUrl}site.webmanifest`}},
     {tagName: 'meta', attributes: {name: 'theme-color', content: '#F5F2EC', media: '(prefers-color-scheme: light)'}},
     {tagName: 'meta', attributes: {name: 'theme-color', content: '#16171B', media: '(prefers-color-scheme: dark)'}},
   ],
@@ -20,8 +24,7 @@ const config: Config = {
   },
 
   url: 'https://daily-nerd.github.io',
-  // Pages URL is case-sensitive; must match the repo name exactly.
-  baseUrl: '/Scar/',
+  baseUrl,
   organizationName: 'Daily-Nerd',
   projectName: 'Scar',
 
