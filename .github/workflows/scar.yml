@@ -6,10 +6,12 @@
 #       with:
 #         scar-version: X.Y.Z
 #
-# scar-version is required and has no default on purpose: release-please runs
-# with GITHUB_TOKEN, which can never write under .github/workflows/, so a
-# release-managed default here would fail every release. Pin the same release
-# as the ref, and bump both lines together to upgrade.
+# Give exactly one of scar-version or from-checkout. scar-version has no
+# default on purpose: release-please runs with GITHUB_TOKEN, which can never
+# write under .github/workflows/, so a release-managed default here would fail
+# every release. Consumers pin the same release as the ref, and bump both lines
+# together to upgrade. from-checkout is for Scar itself or a fork: it installs
+# the checked-out source, so no version number exists to bump.
 #
 # Every input reaches the shell through env:. None is expanded inside a run:
 # script, where its value would be parsed as code.
@@ -21,9 +23,18 @@ on:
       scar-version:
         description: >-
           scar-cli version to install from PyPI, for example 0.34.0. Use the
-          release the @vX.Y.Z ref points at.
+          release the @vX.Y.Z ref points at. Give this or from-checkout, not
+          both.
         type: string
-        required: true
+        required: false
+      from-checkout:
+        description: >-
+          Install scar from the checked-out repository instead of PyPI. For
+          running a checkout of Scar itself or a fork. Give this or
+          scar-version, not both.
+        type: boolean
+        required: false
+        default: false
       fail-orphans:
         description: Fail when any scar is orphan-detected (every anchor resolves to nothing).
         type: boolean
@@ -62,13 +73,43 @@ on:
         default: '"ubuntu-latest"'
 
 jobs:
+  # One owner for the install spec. Every other job reads it from here, so
+  # the exactly-one rule and the spec cannot drift between jobs.
+  source:
+    name: scar source
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    permissions: {}
+    env:
+      SCAR_VERSION: ${{ inputs.scar-version }}
+      FROM_CHECKOUT: ${{ inputs.from-checkout }}
+    outputs:
+      from: ${{ steps.pick.outputs.from }}
+    steps:
+      - name: Choose the scar source
+        id: pick
+        run: |
+          if [ -n "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" = "true" ]; then
+            echo "::error::give exactly one of scar-version or from-checkout, not both"
+            exit 1
+          fi
+          if [ -z "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" != "true" ]; then
+            echo "::error::give exactly one of scar-version or from-checkout, got neither"
+            exit 1
+          fi
+          if [ "$FROM_CHECKOUT" = "true" ]; then
+            echo "from=." >> "$GITHUB_OUTPUT"
+          else
+            echo "from=scar-cli==$SCAR_VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
     name: scar lint
+    needs: source
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     permissions:
       contents: read
     env:
-      SCAR_VERSION: ${{ inputs.scar-version }}
+      SCAR_FROM: ${{ needs.source.outputs.from }}
       TZ: ${{ inputs.timezone || 'UTC' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -85,15 +126,16 @@ jobs:
           set -- lint
           if [ "$FAIL_ORPHANS" = "true" ]; then set -- "$@" --fail-orphans; fi
           if [ "$FAIL_PARTIAL_ROT" = "true" ]; then set -- "$@" --fail-partial-rot; fi
-          uvx --from "scar-cli==$SCAR_VERSION" scar "$@"
+          uvx --from "$SCAR_FROM" scar "$@"
 
       # Runs even when lint failed, so one red run reports both.
       - name: scar sweep
         if: ${{ !cancelled() && inputs.sweep }}
-        run: uvx --from "scar-cli==$SCAR_VERSION" scar sweep --exit-code
+        run: uvx --from "$SCAR_FROM" scar sweep --exit-code
 
   review-queue:
     name: scar review queue
+    needs: source
     if: ${{ inputs.review-queue }}
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     # No permissions: block on purpose. A called workflow can only narrow what
@@ -101,7 +143,7 @@ jobs:
     # every caller grant it, queue or not. This job uses the calling job's
     # token as given, so a caller that enables the queue grants issues: write.
     env:
-      SCAR_VERSION: ${{ inputs.scar-version }}
+      SCAR_FROM: ${{ needs.source.outputs.from }}
       TZ: ${{ inputs.timezone || 'UTC' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -115,7 +157,7 @@ jobs:
         # step is bash -e, so a bare failure would skip the issue sync.
         run: |
           set +e
-          uvx --from "scar-cli==$SCAR_VERSION" scar lint --review-queue > queue.md
+          uvx --from "$SCAR_FROM" scar lint --review-queue > queue.md
           echo "status=$?" >> "$GITHUB_ENV"
           exit 0
 

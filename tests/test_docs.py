@@ -166,6 +166,7 @@ def test_reusable_workflow_offers_the_issue_inputs():
     inputs = _workflow_inputs()
     assert set(inputs) >= {
         "scar-version",
+        "from-checkout",
         "fail-orphans",
         "fail-partial-rot",
         "sweep",
@@ -231,13 +232,72 @@ def test_release_please_never_rewrites_files_under_dot_github():
         )
 
 
-def test_reusable_workflow_requires_an_explicit_scar_version():
+def test_reusable_workflow_needs_exactly_one_scar_source():
     """The workflow cannot carry a release-managed default (the token cannot
-    write it), so the caller must pin the version itself."""
-    spec = _workflow_inputs()["scar-version"]
-    assert spec["required"] == "true"
-    assert "default" not in spec
-    assert "x-release-please-version" not in WORKFLOW.read_text(encoding="utf-8")
+    write it). A caller names a release with scar-version, or runs the checkout
+    itself with from-checkout. Neither input may satisfy the guard alone, and
+    every job runs the guard before it installs anything."""
+    inputs = _workflow_inputs()
+    version = inputs["scar-version"]
+    assert version["required"] == "false"
+    assert "default" not in version
+    assert inputs["from-checkout"]["type"] == "boolean"
+    assert inputs["from-checkout"]["default"] == "false"
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "x-release-please-version" not in text
+    assert 'uvx --from "scar-cli==' not in text, "install spec must live in the guard step only"
+    assert text.count("Choose the scar source") == 1, "one guard, owned by one job"
+    jobs = text.split("\njobs:\n", 1)[1]
+    sections = re.split(r"(?m)^  (?=[a-z][a-z-]*:\n)", jobs)[1:]
+    by_name = {s.split(":", 1)[0]: s for s in sections}
+    assert "source" in by_name, "the source job owns the guard"
+    assert "Choose the scar source" in by_name["source"]
+    users = [n for n, s in by_name.items() if "$SCAR_FROM" in s and n != "source"]
+    assert len(users) >= 2, "expected the lint and review-queue jobs"
+    for name in users:
+        section = by_name[name]
+        assert "needs: source" in section, name
+        assert "SCAR_FROM: ${{ needs.source.outputs.from }}" in section, name
+
+
+def test_reusable_workflow_guard_rejects_both_and_neither():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "exactly one of scar-version or from-checkout" in text
+
+
+def test_scar_gates_itself_at_head_with_no_hand_bumped_version():
+    """Scar's own callers of the local reusable workflow run the checkout and
+    never carry a version number, so nothing under .github/workflows/ needs a
+    bump per release."""
+    callers = 0
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        if "uses: ./.github/workflows/scar.yml" not in text:
+            continue
+        callers += 1
+        assert "scar-version" not in text.replace("(no scar-version)", ""), path.name
+        assert "from-checkout: true" in text, path.name
+    assert callers >= 1
+
+
+def test_ci_can_be_dispatched_so_release_prs_get_the_required_check():
+    """release-please pushes with GITHUB_TOKEN, which triggers no workflows, so
+    the release PR never got `Tests + scar lint`. ci.yml must accept dispatch
+    and no job may be skipped for a non-pull_request event."""
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert re.search(r"(?m)^  workflow_dispatch:", ci)
+    assert "github.event_name" not in ci
+
+
+def test_release_dispatches_ci_on_the_release_branch():
+    path = ROOT / ".github" / "workflows" / "release.yml"
+    release = path.read_text(encoding="utf-8")
+    job = release.split("\n  release-please:\n", 1)[1].split("\n  publish:\n", 1)[0]
+    assert "actions: write" in job
+    assert job.count("BRANCH=release-please--branches--main") == 2
+    assert 'gh workflow run ci.yml --ref "$BRANCH"' in job
+    assert job.index("googleapis/release-please-action") < job.index("gh workflow run ci.yml")
+    assert not any("${{" in block for block in _run_blocks(path))
 
 
 def _job_runners() -> dict[str, str]:
@@ -347,7 +407,7 @@ def test_scar_dogfoods_its_own_gate():
     queue = (ROOT / ".github" / "workflows" / "scar-review-queue.yml").read_text(encoding="utf-8")
     assert "uses: ./.github/workflows/scar.yml" in queue
     assert "review-queue: true" in queue
-    assert re.search(r"scar-version: '[0-9]+\.[0-9]+\.[0-9]+'", queue)
+    assert "from-checkout: true" in queue
     assert "uvx" not in queue
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "uv run scar lint --fail-orphans" in ci

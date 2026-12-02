@@ -14,8 +14,7 @@ jobs:
   scar:
     uses: ./.github/workflows/scar.yml
     with:
-      # No release-managed default exists (GITHUB_TOKEN cannot write workflow
-      # files), so this pin is bumped by hand with each release. The workflow
-      # installs from PyPI, so it cannot run the checkout's own code.
-      scar-version: '0.36.0'
+      # Scar gates itself with its own HEAD, so no version number exists to
+      # bump per release.
+      from-checkout: true
       review-queue: true
