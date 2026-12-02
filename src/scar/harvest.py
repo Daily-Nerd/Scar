@@ -2,7 +2,7 @@
 
 Port of the gate-0.1 prototype (experiments/harvest/), returning structured
 data instead of printing. Six heuristics; each returns CANDIDATES that a
-human curates — raw precision measured at ~13% on real history, so the CLI
+human curates, raw precision measured at ~13% on real history, so the CLI
 layer must always present these as "needs confirmation", never as scars.
 
 NB (scar 0001): no \\b in git grep patterns, no speculative extension globs.
@@ -81,7 +81,7 @@ def _deleted_components(repo: Path) -> list[dict]:
 
 def _count_oscillations(values: list[str]) -> int:
     """Non-overlapping A→B→A cycles (#188). The old loop advanced by one and
-    counted every window, so A,B,A,B,A scored 3 instead of 2 — inflating
+    counted every window, so A,B,A,B,A scored 3 instead of 2, inflating
     _FLAPPING_OSC_BONUS in proportion to sequence length. A counted cycle
     consumes its endpoint: the next cycle may start there (shared A), so
     advance by 2 on a match."""
@@ -150,7 +150,7 @@ def _comment_archaeology(repo: Path) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Ranking layer — v1 calibration priors (unvalidated until labels exist)
+# Ranking layer, v1 calibration priors (unvalidated until labels exist)
 # ---------------------------------------------------------------------------
 # Weight constants: each constant is a "unit of confidence" in the heuristic.
 # Calibration note: all weights are priors based on reasoning, not empirical
@@ -158,7 +158,7 @@ def _comment_archaeology(repo: Path) -> list[dict]:
 #
 # Regime scope (validated by n=2 labeled repos): this prior is calibrated for
 # code-heavy repos, where a revert is a genuine retreat and a deletion a genuine
-# retirement — there it shows positive precision@N lift. It ANTI-CORRELATES on
+# retirement, there it shows positive precision@N lift. It ANTI-CORRELATES on
 # flap-heavy GitOps/config repos, where reverts/removals are routine deployment
 # churn, not deadends (negative lift through precision@20). Do NOT globally
 # reweight to fix the GitOps case: it would break the code case that ranks
@@ -167,13 +167,13 @@ def _comment_archaeology(repo: Path) -> list[dict]:
 
 _PR_REF_RE = re.compile(r"#\d+")
 
-# High specificity patterns in comments — these strongly suggest load-bearing intent
+# High specificity patterns in comments, these strongly suggest load-bearing intent
 _COMMENT_HIGH_RE = re.compile(
     r"DO NOT|DON'T|do not (remove|change|touch)|load.?bearing|must (stay|remain)",
     re.IGNORECASE,
 )
 
-_REVERT_BASE = 3.0        # reverts signal something failed — reasonably high signal
+_REVERT_BASE = 3.0        # reverts signal something failed, reasonably high signal
 _REVERT_PR_BONUS = 1.5    # linked PR/issue ref → traceable, more trustworthy
 _REVERT_RECENCY_MAX = 1.0 # recent reverts are more likely still relevant
 
@@ -182,15 +182,15 @@ _DELETED_FILES_THRESHOLD = 3   # "many" files deleted → more impactful compone
 _DELETED_FILES_BONUS = 1.0     # bonus for exceeding threshold
 
 _FLAPPING_BASE = 2.0      # config oscillation is meaningful but lower base (can be noise)
-_FLAPPING_OSC_BONUS = 0.5 # per oscillation cycle beyond 1 — more cycles = more signal
+_FLAPPING_OSC_BONUS = 0.5 # per oscillation cycle beyond 1, more cycles = more signal
 
-_COMMENT_BASE = 1.0       # raw grep is noisiest source — lowest base across all types
+_COMMENT_BASE = 1.0       # raw grep is noisiest source, lowest base across all types
 _COMMENT_HIGH_BONUS = 1.5 # high-specificity markers (DO NOT, load-bearing) lift the score
 
 
 def _now_months() -> int:
     """Current year*12+month from the real clock. Isolated so callers can inject
-    a fixed value for deterministic tests (never hardcode 'now' in the formula —
+    a fixed value for deterministic tests (never hardcode 'now' in the formula,
     a frozen constant silently drifts wrong with every passing month)."""
     return clock.month_index()
 
@@ -199,7 +199,7 @@ def _recency_term(date_str: str, max_bonus: float = 1.0,
                   now_months: int | None = None) -> float:
     """Return a bonus [0, max_bonus] based on how recent a date string (YYYY-MM-DD) is.
 
-    Uses simple year/month arithmetic — no external deps. A date within the
+    Uses simple year/month arithmetic, no external deps. A date within the
     last 12 months gets full bonus; 5+ years old gets 0. Linear interpolation.
     `now_months` defaults to the real clock; pass a fixed value in tests.
     """
@@ -257,7 +257,7 @@ def score_candidate(signal_type: str, candidate: dict,
             score += _COMMENT_HIGH_BONUS
         return score
 
-    # Unknown type — return 0 so unknown candidates sort last
+    # Unknown type, return 0 so unknown candidates sort last
     return 0.0
 
 
@@ -295,7 +295,7 @@ def precision_at_n(
     """Return precision@N: fraction of top-N labeled candidates that are 'keep'.
 
     Contract:
-    - Take the first N candidates from ranked_candidates (by position — caller
+    - Take the first N candidates from ranked_candidates (by position, caller
       must pass them pre-sorted by score descending).
     - Among those N, consider only candidates whose id appears in labels.
     - Of the labeled subset, return fraction where label == 'keep'.
@@ -324,11 +324,11 @@ def precision_report(
     """Assemble a precision@N report against a labeled set (pure, for the CLI).
 
     Returns:
-      total      — number of ranked candidates
-      labeled    — how many of them have a label
-      base_rate  — precision over ALL labeled, ignoring rank (the no-ranking
+      total:     number of ranked candidates
+      labeled:   how many of them have a label
+      base_rate: precision over ALL labeled, ignoring rank (the no-ranking
                    baseline = precision_at_n at N=total)
-      at         — one entry per requested N (capped at total, deduped, ascending):
+      at:        one entry per requested N (capped at total, deduped, ascending):
                    {n, precision, lift (= precision − base_rate), labeled_in_top}
 
     Caller must pass ranked_candidates pre-sorted by score descending.
@@ -354,7 +354,7 @@ def precision_report(
 
 
 # ---------------------------------------------------------------------------
-# harvest() — annotates and ranks each section
+# harvest(), annotates and ranks each section
 # ---------------------------------------------------------------------------
 
 _SECTION_TYPES = {
@@ -380,11 +380,11 @@ def _in_scars(path: str) -> bool:
     """True if a candidate path lives under the repo's own .scars/ tree.
 
     Harvest must not re-surface a repo's own negative knowledge as a fresh
-    candidate. Comment-archaeology is the loud case — scar bodies quote the very
+    candidate. Comment-archaeology is the loud case, scar bodies quote the very
     DO-NOT/load-bearing/intentional prose the grep hunts for, so every promoted
     scar self-matches (same self-ref class as #35). Excluded uniformly (#55).
 
-    Matches `.scars` as any path segment, not just the root — nested scar trees
+    Matches `.scars` as any path segment, not just the root, nested scar trees
     (e.g. an experiment fixture's own .scars/) are the same self-ref noise.
     """
     return ".scars" in path.split("/")
@@ -393,7 +393,7 @@ def _in_scars(path: str) -> bool:
 # Vendored dependency trees + tool-scaffold dirs. Their files carry DO-NOT /
 # load-bearing prose the project never wrote (third-party docs, generated
 # config), so comment-archaeology self-matches the same way #55's .scars did.
-# Matched as any path segment — a nested node_modules/ is the same noise (#72).
+# Matched as any path segment, a nested node_modules/ is the same noise (#72).
 _VENDORED_SEGMENTS = frozenset({"node_modules", "vendor", ".tessl", ".kiro"})
 
 
@@ -405,7 +405,7 @@ def _is_vendored(path: str) -> bool:
 # Lockfile basenames whose base64/hex integrity hashes false-match COMMENT_RE
 # (no \b per scar 0001, so 'XXX' matches as a substring inside a hash). Unlike
 # _in_scars/_is_vendored this is NOT excluded globally: lockfile version
-# *flapping* is genuine signal and must survive (#87 Part A) — only the
+# *flapping* is genuine signal and must survive (#87 Part A), only the
 # comments section is filtered, see harvest()'s _excluded() closure.
 _LOCKFILE_BASENAMES = frozenset({
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock",
@@ -417,7 +417,7 @@ _LOCKFILE_BASENAMES = frozenset({
 def _is_lockfile(path: str) -> bool:
     """True if the candidate path's basename is a known lockfile (#87).
 
-    Matched on basename at any directory depth — a nested
+    Matched on basename at any directory depth, a nested
     frontend/package-lock.json is the same integrity-hash noise.
     """
     return path.rsplit("/", 1)[-1] in _LOCKFILE_BASENAMES

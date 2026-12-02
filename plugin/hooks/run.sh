@@ -39,7 +39,7 @@ fi
 # and never reach here, so no Codex kind belongs in this case.
 case "$kind" in
     session-notice)
-        printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"SCAR: plugin is installed but the scar-cli binary was not found on PATH or in known install locations — plugin hooks are inactive. Install with: uv tool install scar-cli"}}'
+        printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Scar: plugin is installed but the scar-cli binary was not found on PATH or in known install locations, plugin hooks are inactive. Install with: uv tool install scar-cli"}}'
         ;;
 esac
 exit 0

@@ -1,7 +1,7 @@
 """Anchor matching and injection ranking.
 
 Scoring: anchor_strength x severity_weight x confidence.
-Anchor strengths — content-pattern hit (2.5, a dead end re-appearing in new
+Anchor strengths, content-pattern hit (2.5, a dead end re-appearing in new
 code is the strongest signal) > path prefix (2.0) > pattern on the path (1.5).
 """
 
@@ -24,7 +24,7 @@ DEFAULT_TOP_K = 3
 # pathological anchor like (a+)+$ backtracks catastrophically and never returns
 # on adversarial input; lint rejects those at the gate (lint._is_redos_prone),
 # but this cap is belt-and-suspenders so an accidental/huge input can never blow
-# up the read hot path — _anchor_signal runs against unbounded new_content, and
+# up the read hot path, _anchor_signal runs against unbounded new_content, and
 # orphan detection scans whole file bodies. 64 KiB comfortably fits real file
 # paths and added-diff excerpts while bounding worst-case backtracking work; a
 # few extra bytes of content are never worth a hung hook.
@@ -89,12 +89,12 @@ CONTENT_SIGNALS = frozenset({"content_pattern", "symbol", "command"})
 
 
 def has_content_signal(match: ScarMatch) -> bool:
-    """True iff the match carries an edit-content signal — full-body tier."""
+    """True iff the match carries an edit-content signal, full-body tier."""
     return bool(CONTENT_SIGNALS.intersection(match.matched_by))
 
 
 def _path_anchor_matches(anchor: str, rel_path: str) -> bool:
-    """One path anchor vs one path: prefix match. THE shared rule — orphan
+    """One path anchor vs one path: prefix match. THE shared rule, orphan
     detection imports this so detection and injection can never disagree."""
     return rel_path.startswith(anchor.rstrip("/"))
 
@@ -103,27 +103,27 @@ def _pattern_anchor_matches(pattern: str, text: str,
                             limit: int | None = MAX_ANCHOR_SCAN) -> bool:
     """One pattern anchor vs one text (path OR content): case-insensitive
     regex search. Invalid regex -> False (lint's job; never crash the read
-    path). THE shared rule — orphan detection imports this too.
+    path). THE shared rule, orphan detection imports this too.
 
     *limit* caps how much of *text* is scanned; ``None`` scans all of it.
     The default is the read hot path's bound and must stay that way. Offline
     callers (liveness/orphan detection) pass ``None``: their input is a
     known-size file already capped at MAX_CONTENT_BYTES, they are not on the
-    latency budget, and a bound there does not protect anything — it just
+    latency budget, and a bound there does not protect anything, it just
     reports live anchors as dead once a file grows past it (#259)."""
     try:
         rx = re.compile(pattern, re.IGNORECASE)
     except re.error:
         return False
-    # Cap scan length before search() — see MAX_ANCHOR_SCAN. This bounds the
+    # Cap scan length before search(), see MAX_ANCHOR_SCAN. This bounds the
     # HUGE-input case only; it does NOT stop catastrophic backtracking, which a
     # pathological anchor like (a+)+$ hits on ~30 chars, well under the cap. The
     # real ReDoS defense is the promote/CI gate: lint._is_redos_prone() errors on
     # nested-quantifier anchors, and the hot path only matches active (merged,
-    # CI-linted) scars — so a pathological pattern can't reach here via the normal
+    # CI-linted) scars, so a pathological pattern can't reach here via the normal
     # workflow. Residual risk: a pattern hand-authored into a LOCAL .scars/ that
     # never hit CI can still backtrack here. Bounding arbitrary regex at runtime
-    # needs a killable subprocess or a timeout-capable engine — both rejected to
+    # needs a killable subprocess or a timeout-capable engine, both rejected to
     # keep this hot path stdlib-only and under the hook latency budget. See #88.
     return bool(rx.search(text if limit is None else text[:limit]))
 
@@ -200,7 +200,7 @@ def _select_top(matches: list["ScarMatch"], top_k: int) -> list["ScarMatch"]:
     act-proof (content-signal) matches first, then fill with path-proximity
     matches. Without this, a content-signal match ranked below top_k by
     louder path-only scars is deleted outright instead of the path-only
-    match being demoted to a one-liner — the opposite of the precision
+    match being demoted to a one-liner, the opposite of the precision
     engine's contract. Order within each tier stays rank-descending."""
     content = [m for m in matches if has_content_signal(m)]
     proximity = [m for m in matches if not has_content_signal(m)]
@@ -262,7 +262,7 @@ def rank_matches_for_edit(store: ScarStore, target: Path, new_content: str,
                           top_k: int = DEFAULT_TOP_K,
                           firing: list | None = None) -> list[ScarMatch]:
     """Top-k firing scar matches relevant to editing `target`. Pass `firing`
-    when the caller already holds a store.scan() result (#186) — the hook hot
+    when the caller already holds a store.scan() result (#186), the hook hot
     path must not trigger a second directory parse."""
     return rank_and_census_for_edit(store, target, new_content, top_k, firing)[0]
 
@@ -281,8 +281,8 @@ def rank_matches_for_command(store: ScarStore, command: str,
                              top_k: int = DEFAULT_TOP_K,
                              firing: list | None = None) -> list[ScarMatch]:
     """Top-k firing scars whose command anchors match a shell command about
-    to execute (#175). Command anchors are matched ONLY here — never against
-    edit paths or content — and a hit is act-proof (full-body tier), because
+    to execute (#175). Command anchors are matched ONLY here, never against
+    edit paths or content, and a hit is act-proof (full-body tier), because
     the command IS the mistake the scar warns about."""
     return _rank_command(store, command, firing)[:top_k]
 
@@ -358,7 +358,7 @@ def rank_matches_for_targets(store: ScarStore,
 
 def rank_matches_for_paths(store: ScarStore, paths: list[str], new_content: str,
                            top_k: int = DEFAULT_TOP_K) -> list[ScarMatch]:
-    """Best matches across several paths — one store walk, not one per path."""
+    """Best matches across several paths, one store walk, not one per path."""
     return rank_matches_for_targets(
         store, [(path, new_content) for path in paths], top_k)
 
@@ -464,7 +464,7 @@ def _armed_candidates(firing: list, root: Path, rel_path: str):
     on rel_path: armed with a violation regex, not the scar's own file, and
     anchored here.
 
-    ONE definition with two consumers — the violation matcher below and the
+    ONE definition with two consumers, the violation matcher below and the
     verdict-expectation check (#277). Kept shared on purpose: if the two ever
     disagreed, the tool would either expect a verdict for a scar the matcher
     never evaluates (an expectation that can never resolve) or evaluate one it
@@ -474,7 +474,7 @@ def _armed_candidates(firing: list, root: Path, rel_path: str):
         if not scar.violation:
             continue
         rel_source = source.relative_to(root)
-        # A scar's own body quotes the forbidden construct by design — never
+        # A scar's own body quotes the forbidden construct by design, never
         # count edits to the scar file itself as a violation (#148). Exclusion
         # is per-file only: .scars/-anchored violations (e.g. scar #5) must
         # still fire on OTHER scar files.
@@ -539,7 +539,7 @@ def armed_scar_ids_for_targets(
 
 def find_violations(store: ScarStore, rel_path: str, new_content: str) -> list[Violation]:
     """Firing scars whose `violation` regex matches new_content on an
-    already-anchored path — post-edit tripwire, not injection."""
+    already-anchored path, post-edit tripwire, not injection."""
     return _violations_for_target(store.firing(), store.root, rel_path, new_content)
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 # Where the marketplace plugin's wrapper (plugin/hooks/run.sh) looks for the
 # scar binary when it is not on the plugin runtime's PATH (#113). Keep this
-# list byte-in-sync with run.sh — doctor reports what the PLUGIN would
+# list byte-in-sync with run.sh, doctor reports what the PLUGIN would
 # resolve, which is a different question from find_scar() (venv-aware, only
 # serves `scar hook install`).
 _PLUGIN_CANDIDATE_DIRS = [
@@ -44,7 +44,7 @@ Configure a local MCP server named "scar" with:
 }
 """
 
-# Appended to every target's setup text below (#117) — runtime-neutral on
+# Appended to every target's setup text below (#117), runtime-neutral on
 # purpose, same block regardless of MCP vs shell-only integration. Mirrors
 # the reciprocal-duty wording hooks.py's session_notice() already puts in
 # front of Claude Code (hooks.py ~132-141): same contract, same paths, so a
@@ -54,25 +54,25 @@ _AGENTS_MD_BLOCK = """\
 
 Add this to AGENTS.md (or your runtime's always-loaded instructions file):
 
-## SCAR — negative knowledge
+## Scar: negative knowledge
 
 Reciprocal duty: when you abandon an approach (deadend), keep intentional-
 looking weirdness (fence), or discover non-obvious coupling (landmine),
-record it. COPY .scars/template.md (YAML frontmatter is mandatory — scars
+record it. COPY .scars/template.md (YAML frontmatter is mandatory, scars
 without it never fire), write to .scars/candidates/<slug>.md with
-status: candidate, and never write directly into .scars/ — only a human
+status: candidate, and never write directly into .scars/, only a human
 reviewer promotes.
 
 Run `scar draft-check` before ending a session. It reads recent git history
 (revert language, actual reverts/resets, high-churn files) and tells you
-whether this session shows abandonment signals worth writing up — no
+whether this session shows abandonment signals worth writing up, no
 transcript access required, so it works the same for every runtime.
 """
 
 # target -> setup text; adding a runtime is one entry here, no logic change
 CONFIGS = {
     "codex": """\
-Codex native setup (push injection — run this once):
+Codex native setup (push injection, run this once):
 
   scar hook install --runtime codex
 
@@ -83,7 +83,7 @@ overwritten.
 Then, and this step is not optional:
 
 1. Open `/hooks` in Codex, review the three Scar entries, and trust them.
-   Codex skips an untrusted hook SILENTLY — no error, no stderr — so an
+   Codex skips an untrusted hook SILENTLY, no error, no stderr, so an
    untrusted install looks exactly like a working one.
 2. Re-trust after any upgrade that changes a hook definition.
 3. Keep AGENTS.md committed at the repository root.
@@ -95,7 +95,7 @@ All feedback is advisory and fail-open.
 `scar hook status --runtime codex` reports what is in the file; it cannot see
 Codex's trust record, so a hook shown as `installed` may still be untrusted.
 
-For pull access as a companion or CLI-only fallback, expose SCAR through MCP
+For pull access as a companion or CLI-only fallback, expose Scar through MCP
 with command `scar mcp`. For direct shell use, ask the agent to run:
    scar inject --path <path> --content <new-content>
    scar inject --diff <unified-diff>
@@ -117,10 +117,10 @@ Add this to opencode.jsonc:
 """,
     # Windsurf is the one non-Claude runtime with both channels: MCP for pull
     # (the agent asks) and Cascade hooks for push (the anchor fires whether it
-    # asks or not). Lead with the hooks — pull-only means anchors never fire
+    # asks or not). Lead with the hooks, pull-only means anchors never fire
     # unless the agent thinks to query.
     "windsurf": """\
-Cascade hooks (push injection — run this inside the repo):
+Cascade hooks (push injection, run this inside the repo):
 
   scar hook install --runtime windsurf
 
@@ -129,7 +129,7 @@ overwritten). An armed scar matching a pending write or command blocks that
 action once, with the scar on stderr where Cascade shows it to the agent; the
 identical retry proceeds. Hooks do not load in a Restricted Mode workspace.
 
-Plus, for pull access — """ + _MCP_SERVERS_SNIPPET,
+Plus, for pull access, """ + _MCP_SERVERS_SNIPPET,
 }
 
 # Every target carries the same reciprocal-duty + draft-check block (#117):
@@ -148,8 +148,8 @@ def doctor(repo: Path) -> list[str]:
     findings.append(f"scar binary: {shutil.which('scar') or 'not found on PATH'}")
     resolved = plugin_resolve()
     findings.append(f"plugin PATH resolution: {resolved}" if resolved else
-                    "plugin PATH resolution: not resolvable — plugin hooks will no-op")
-    findings.append("Codex hook trust: host-owned — run /hooks to confirm the "
+                    "plugin PATH resolution: not resolvable, plugin hooks will no-op")
+    findings.append("Codex hook trust: host-owned, run /hooks to confirm the "
                     "Scar plugin hooks are enabled and trusted")
     findings.append("MCP command: scar mcp")
     # Internal hook failures (#420): hooks fail open, so this is the only place

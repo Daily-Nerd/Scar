@@ -1,4 +1,4 @@
-"""Windsurf/Cascade hook adapter — Cascade JSON on stdin, exit code out.
+"""Windsurf/Cascade hook adapter: Cascade JSON on stdin, exit code out.
 
 Cascade has no additionalContext equivalent. On exit 0 stdout reaches the
 Cascade UI only, never the model; the single channel into the agent's context
@@ -6,7 +6,7 @@ is a BLOCKING exit, which surfaces stderr and cancels the pending action. So
 injection here is **block-once**: an armed scar that matches bounces the
 action exactly once per (trajectory, scar, target), renders compactly on
 stderr, and lets the identical retry straight through. Cost is one bounced
-action per firing — the advisory posture bends, it does not break.
+action per firing, the advisory posture bends, it does not break.
 
 Two consequences shape everything below.
 
@@ -14,7 +14,7 @@ Two consequences shape everything below.
    there spends tokens; here it cancels a user-visible action. Only
    content-signal matches (the pattern hit the edit, the symbol resolved, the
    command IS the mistake) may block. Path-proximity matches prove the file,
-   not the act — they go to the UI on stdout and never block.
+   not the act, they go to the UI on stdout and never block.
 2. Fire-once state is file-based and self-expiring: Cascade gives no
    session-end signal to clean up on. `trajectory_id` already scopes a key to
    one conversation, so the TTL and the size cap are garbage collection, not
@@ -78,7 +78,7 @@ FIRE_STATE_MAX = 1000
 
 
 def fire_state_path() -> Path:
-    """Where block-once state lives — same state dir (and SCAR_STATE_DIR
+    """Where block-once state lives, same state dir (and SCAR_STATE_DIR
     override) as the drafter markers and the firing log, so there stays one
     knob for all hook state."""
     return _state_dir() / "cascade-fire-state.json"
@@ -86,7 +86,7 @@ def fire_state_path() -> Path:
 
 def _load_fire_state() -> dict[str, float]:
     """Recorded fires that have not expired. Best-effort: a missing, corrupt,
-    or unreadable file reads as empty — worst case a scar blocks once more
+    or unreadable file reads as empty, worst case a scar blocks once more
     than it strictly had to, never a crash."""
     try:
         raw = json.loads(fire_state_path().read_text(encoding="utf-8"))
@@ -100,7 +100,7 @@ def _load_fire_state() -> dict[str, float]:
 
 
 def _remember_fired(keys: list[str]) -> bool:
-    """Record `keys` as fired. Returns whether the write actually landed —
+    """Record `keys` as fired. Returns whether the write actually landed,
     the caller blocks ONLY on True, because an unrecordable fire means the
     retry would bounce again, and again, with no way out for the user.
 
@@ -123,14 +123,14 @@ def _remember_fired(keys: list[str]) -> bool:
 
 
 def _block_text(scars: list, matched_total: int | None = None) -> str:
-    """What the agent reads on the bounced action. Compact tier only — this
+    """What the agent reads on the bounced action. Compact tier only, this
     renders as an error in the Cascade UI, and the agent needs the constraint,
     not the essay. When the fatigue cap cut matches, the closing line says so
     in a clause (#321); no census, or one that shows no cut, changes nothing."""
     cut = cut_total(len(scars), matched_total)
     shown = "" if cut is None else f"{len(scars)} of {cut} matched shown. "
     return (
-        f"SCAR blocked this action once — {len(scars)} scar(s) record why it "
+        f"Scar blocked this action once, {len(scars)} scar(s) record why it "
         "went wrong before. Read them, then retry: the identical action goes "
         "through, informed.\n\n"
         + compact_block(scars)
@@ -174,7 +174,7 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     for m in to_show:
         # UI-only channel: the model never sees exit-0 output, so this is a
         # note for the human, not injection. Kept to one line per scar.
-        print(f"scar [#{m.scar.id}] {m.scar.title} — {rule_line(m.scar.body)}")
+        print(f"scar [#{m.scar.id}] {m.scar.title}, {rule_line(m.scar.body)}")
     if not to_block:
         return 0
     scars = [m.scar for m in to_block]
@@ -183,7 +183,7 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     capped = census.total if census and census.total > len(matches) else None
     print(_block_text(scars, capped), file=sys.stderr)
     # Firing log parity (#106) records what the AGENT saw, and here only a
-    # block reaches it — a stdout line went to the human. So the surface-only
+    # block reaches it, a stdout line went to the human. So the surface-only
     # matches are NOT logged, and in particular not as `demoted_ids`: that
     # field means "shown to the model, collapsed to one line" and stays a
     # subset of scar_ids. Logging UI-only showings either way would inflate
@@ -232,7 +232,7 @@ def pre_run_command(payload: dict) -> int:
 def post_write_code(payload: dict) -> int:
     """Violation tripwire on the edit that already landed. Post-hooks cannot
     block in Cascade (exit 2 is pre-hooks only), so this is the human channel
-    plus the firing log — which is what keeps `scar stats` honest about
+    plus the firing log, which is what keeps `scar stats` honest about
     fired-then-violated for this runtime."""
     tool_info = payload.get("tool_info") or {}
     target = tool_info.get("file_path")
@@ -252,7 +252,7 @@ def post_write_code(payload: dict) -> int:
     if not armed and not violations:
         return 0
     for v in violations:
-        print(f"scar VIOLATION [#{v.scar.id}] {v.scar.title} — {v.path} now "
+        print(f"scar VIOLATION [#{v.scar.id}] {v.scar.title}, {v.path} now "
               f"matches this scar's violation pattern; `scar why {v.path}`")
     # Logged on the CLEAN path too (#293, the #277 mechanism reaching this
     # runtime). Silence from this hook must be distinguishable from a clean
@@ -263,7 +263,7 @@ def post_write_code(payload: dict) -> int:
 
 
 def _trajectory(payload: dict) -> str:
-    """Cascade's conversation id — the natural session scope for block-once.
+    """Cascade's conversation id, the natural session scope for block-once.
     A payload without one still gets a stable bucket rather than a per-call
     key, which would block the same action on every retry."""
     return str(payload.get("trajectory_id") or "unknown")
@@ -281,7 +281,7 @@ def cascade_hook() -> int:
     if not isinstance(payload, dict):
         # None is the tty path; anything else is valid JSON that simply is not
         # an object (`[]`, `null`, a bare number) and would explode on .get()
-        # — the same shape that has bitten the firing-log readers before.
+        # (the same shape that has bitten the firing-log readers before).
         return 0
     handler = EVENTS.get(payload.get("agent_action_name"))
     if handler is None:

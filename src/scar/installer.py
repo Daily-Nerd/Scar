@@ -1,6 +1,6 @@
 """Claude Code hook lifecycle management.
 
-The user invokes these commands explicitly. SCAR never installs global hooks
+The user invokes these commands explicitly. Scar never installs global hooks
 as a side effect of package installation, ``scar init``, or an agent action.
 """
 
@@ -119,7 +119,7 @@ def is_ours(group: dict) -> bool:
 
 def _kind_pattern(kind: str) -> re.Pattern[str]:
     # scar 0016: `precheck` is a string PREFIX of `precheck-command`, so the
-    # kind must be matched exactly — the trailing (?!\S) is what stops one
+    # kind must be matched exactly, the trailing (?!\S) is what stops one
     # kind from claiming the other's entry.
     alternatives = [rf"scar[^ ]* hook {re.escape(kind)}(?!\S)"]
     legacy = LEGACY_SCRIPT_FOR_KIND.get(kind)
@@ -146,7 +146,7 @@ def owns_kind(group: dict, kind: str) -> bool:
 def precheck_installed() -> bool | None:
     """Is the pre-edit `precheck` hook present in the settings file?
 
-    Returns None when that cannot be determined — no settings file, or one we
+    Returns None when that cannot be determined, no settings file, or one we
     cannot parse. Absence of evidence is NOT evidence of a broken install: a
     user may drive scar from another harness entirely, and warning them about
     a file they never had would be noise. #237.
@@ -188,7 +188,7 @@ def install(dry: bool = False) -> int:
     if not scar_path:
         print("scar binary not found on PATH.")
         if os.environ.get("VIRTUAL_ENV"):
-            print("Note: an active venv is ignored on purpose — hooks must "
+            print("Note: an active venv is ignored on purpose, hooks must "
                   "bind to a stable install, not a venv shim (scar 0003).")
         print("Install it first: uv tool install scar-cli")
         return 1
@@ -216,7 +216,7 @@ def install(dry: bool = False) -> int:
     if not dry:
         missing = _missing_after_write()
         if missing:
-            print("install: FAILED — these hooks are not in the written "
+            print("install: FAILED, these hooks are not in the written "
                   f"settings: {', '.join(missing)}")
             return 1
     print("install: done" + (" (dry-run, nothing written)" if dry else
@@ -283,7 +283,7 @@ def claude_hooks_present() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# git post-commit hook (#117) — the trigger for `scar draft-check`. Separate
+# git post-commit hook (#117), the trigger for `scar draft-check`. Separate
 # lifecycle from the Claude Code hooks above: this writes into the REPO's
 # .git/hooks/, not the user's global ~/.claude/settings.json, and is invoked
 # per-repo (`scar hook install --git` from inside the repo), not once
@@ -296,7 +296,7 @@ GIT_HOOK_MARKER = "draft-check --from-hook"
 
 def _repo_git_dir(repo: Path) -> Path | None:
     """The repo's real .git dir (worktrees, submodules use a `.git` FILE
-    pointing elsewhere — `git rev-parse --git-dir` is the only correct way
+    pointing elsewhere, `git rev-parse --git-dir` is the only correct way
     to resolve it). None means *repo* is not inside a git repository."""
     proc = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-dir"],
                           capture_output=True, text=True)
@@ -308,7 +308,7 @@ def _repo_git_dir(repo: Path) -> Path | None:
 
 def _hooks_externally_managed(repo: Path) -> str | None:
     """A short human-readable reason when this repo's hooks are managed by
-    something else (husky, lefthook, a custom core.hooksPath) — in which
+    something else (husky, lefthook, a custom core.hooksPath), in which
     case `scar hook install --git` must NOT touch .git/hooks/ (issue #117:
     print manual instructions instead). None means safe to install."""
     proc = subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath"],
@@ -329,13 +329,13 @@ def git_hook_install(repo: Path, dry: bool = False) -> int:
     if not scar_path:
         print("scar binary not found on PATH.")
         if os.environ.get("VIRTUAL_ENV"):
-            print("Note: an active venv is ignored on purpose — hooks must "
+            print("Note: an active venv is ignored on purpose, hooks must "
                   "bind to a stable install, not a venv shim (scar 0003).")
         print("Install it first: uv tool install scar-cli")
         return 1
 
     # 2>/dev/null: a stale binary (installed hook, older global scar without
-    # draft-check) must not spray usage errors on every commit — nudges ride
+    # draft-check) must not spray usage errors on every commit, nudges ride
     # stdout, breakage stays silent. `|| true`: post-commit advisory, never
     # fail the commit. Found live during #117 smoke testing.
     line = f"{scar_path} draft-check --from-hook 2>/dev/null || true"
@@ -431,7 +431,7 @@ def git_hook_status(repo: Path) -> int:
 # ---------------------------------------------------------------------------
 # Windsurf/Cascade hooks (#197). Third lifecycle in this module, third target:
 # Claude Code's hooks live in the USER's ~/.claude/settings.json, the git hook
-# lives in the repo's .git/hooks/ (untracked), and this one is COMMITTED —
+# lives in the repo's .git/hooks/ (untracked), and this one is COMMITTED,
 # .windsurf/hooks.json is workspace-level config a team shares. That makes
 # merge-never-overwrite non-negotiable, and it means a teammate on an older
 # scar-cli will run whatever command string we write here.
@@ -448,7 +448,7 @@ def cascade_command(scar_path: str) -> str:
     `scar cascade-hook` signals a block with its own sentinel code, never 2:
     argparse exits 2 on an unknown subcommand, so a committed hooks.json read
     by an older scar-cli would block every write with a usage message. Mapping
-    the sentinel here keeps version skew a silent no-op — Cascade treats any
+    the sentinel here keeps version skew a silent no-op, Cascade treats any
     code that is neither 0 nor 2 as "action proceeds normally".
     """
     from .cascade import BLOCK_EXIT
@@ -467,7 +467,7 @@ def _cascade_is_ours(entry: object) -> bool:
 
 def _load_cascade_config(path: Path) -> dict | None:
     """The repo's existing Cascade config, or {} when absent. None means the
-    file exists but does not parse — the team's file, hand-edited; refuse
+    file exists but does not parse, the team's file, hand-edited; refuse
     rather than overwrite (this one is committed, unlike settings.json which
     we back up and rewrite)."""
     if not path.exists():
@@ -492,7 +492,7 @@ def cascade_install(repo: Path, dry: bool = False) -> int:
     if not scar_path:
         print("scar binary not found on PATH.")
         if os.environ.get("VIRTUAL_ENV"):
-            print("Note: an active venv is ignored on purpose — hooks must "
+            print("Note: an active venv is ignored on purpose, hooks must "
                   "bind to a stable install, not a venv shim (scar 0003).")
         print("Install it first: uv tool install scar-cli")
         return 1
@@ -500,13 +500,13 @@ def cascade_install(repo: Path, dry: bool = False) -> int:
     path = repo / CASCADE_CONFIG_RELPATH
     config = _load_cascade_config(path)
     if config is None:
-        print(f"[cascade] {path} exists but is not valid JSON — left untouched. "
+        print(f"[cascade] {path} exists but is not valid JSON, left untouched. "
               "Fix or remove it, then re-run.")
         return 1
 
     hooks_cfg = config.setdefault("hooks", {})
     if not isinstance(hooks_cfg, dict):
-        print(f"[cascade] {path} has a non-object 'hooks' key — left untouched.")
+        print(f"[cascade] {path} has a non-object 'hooks' key, left untouched.")
         return 1
 
     desired = _cascade_entry(scar_path)
@@ -530,8 +530,8 @@ def cascade_install(repo: Path, dry: bool = False) -> int:
         _save_cascade_config(path, config, dry)
     print("cascade install: done" + (" (dry-run, nothing written)" if dry else
           f". All {len(CASCADE_EVENTS)} Cascade hooks route through {scar_path}."))
-    print("  Note: Cascade does not load hooks in a Restricted Mode workspace "
-          "— there they silently no-op.")
+    print("  Note: Cascade does not load hooks in a Restricted Mode workspace: "
+          "there they silently no-op.")
     return 0
 
 
@@ -539,7 +539,7 @@ def cascade_uninstall(repo: Path, dry: bool = False) -> int:
     path = repo / CASCADE_CONFIG_RELPATH
     config = _load_cascade_config(path)
     if config is None:
-        print(f"[cascade] {path} is not valid JSON — left untouched.")
+        print(f"[cascade] {path} is not valid JSON, left untouched.")
         return 1
     hooks_cfg = config.get("hooks")
     if not isinstance(hooks_cfg, dict):
@@ -572,7 +572,7 @@ def cascade_status(repo: Path) -> int:
     print(f"cascade config: {path}")
     config = _load_cascade_config(path)
     if config is None:
-        print("  not valid JSON — install would refuse to touch it")
+        print("  not valid JSON, install would refuse to touch it")
         return 0
     hooks_cfg = config.get("hooks")
     hooks_cfg = hooks_cfg if isinstance(hooks_cfg, dict) else {}
@@ -596,7 +596,7 @@ def cascade_hooks_present(repo: Path) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Codex hooks (~/.codex/hooks.json) — #246. Codex's user-level hooks file is
+# Codex hooks (~/.codex/hooks.json), #246. Codex's user-level hooks file is
 # the direct analogue of Claude's settings.json and carries the same entry
 # shape, so the wire format is reused verbatim. Two things differ and both
 # are load-bearing:
@@ -605,7 +605,7 @@ def cascade_hooks_present(repo: Path) -> bool:
 #      Codex. It is merged, never rewritten wholesale, and a parse failure
 #      refuses rather than clobbers (as with .windsurf/hooks.json).
 #   2. Codex will not run a hook until its definition hash is trusted, and it
-#      skips untrusted hooks SILENTLY — no error, no stderr. Verified on
+#      skips untrusted hooks SILENTLY, no error, no stderr. Verified on
 #      codex-cli 0.147.0: a hook config parsed, printed its own timeout
 #      warning, and never executed. An install that stops at "written" is
 #      therefore reporting a success the user does not yet have, so the
@@ -638,7 +638,7 @@ _CODEX_KIND_RE = {
 
 # A [hooks.state."<key>"] block and the plain `key = value` lines under it,
 # stopping at the next table header. requires-python is >=3.10, so tomllib
-# (3.11+) is unavailable and the project carries no TOML dependency — this
+# (3.11+) is unavailable and the project carries no TOML dependency, this
 # reads the one narrow shape Codex writes, nothing more.
 _HOOK_STATE_RE = re.compile(
     r'^\[hooks\.state\."([^"]+)"\][^\n]*\n((?:(?!\[)[^\n]*\n?)*)', re.MULTILINE)
@@ -665,7 +665,7 @@ def _codex_plugin_hooks_silenced(path: Path) -> bool:
     so the warning survived its own remedy and became permanent noise for the
     users who complied.
 
-    Scoped to one plugin's own `<plugin>@<marketplace>:` key prefix — scar
+    Scoped to one plugin's own `<plugin>@<marketplace>:` key prefix, scar
     0016 again. A substring match on `hooks/hooks.json:` reads ANOTHER tool's
     plugin state, and one unrelated enabled plugin then keeps our warning on
     forever. That is exactly how this was first written and shipped.
@@ -695,13 +695,13 @@ def _codex_plugin_hooks_silenced(path: Path) -> bool:
 
 
 def codex_plugin_channels() -> list[Path]:
-    """Codex plugin hook files that register a Scar handler — a SECOND live
+    """Codex plugin hook files that register a Scar handler, a SECOND live
     push channel alongside ~/.codex/hooks.json.
 
     #250: #246 concluded the plugin could not deliver hooks because the
     materialized cache carried no hooks.json. That cache was merely STALE.
     Once Codex re-materializes it the plugin channel goes live, both files are
-    trusted independently, and one apply_patch fires Scar twice — doubling
+    trusted independently, and one apply_patch fires Scar twice, doubling
     every firing-log row and injecting the same scars twice.
 
     Matched on our own handler names so another tool's plugin in the same
@@ -739,7 +739,7 @@ def _warn_duplicate_channels(paths: list[Path], config: Path) -> None:
 
 
 def codex_home() -> Path:
-    """Codex honours $CODEX_HOME. So must we — otherwise the install lands in
+    """Codex honours $CODEX_HOME. So must we, otherwise the install lands in
     a directory the running agent never reads, and reports success."""
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
@@ -759,13 +759,13 @@ def _codex_owns_kind(group: object, kind: str) -> bool:
 def _codex_is_ours(group: object) -> bool:
     """Any Codex-runtime entry of ours, whatever the kind. Uninstall clears
     every kind off an event at once; it must still leave another tool's
-    entries — and our own Claude-runtime kinds — alone."""
+    entries, and our own Claude-runtime kinds, alone."""
     return any(_codex_owns_kind(group, spec["kind"]) for spec in CODEX_HOOKS)
 
 
 def _load_codex_config(path: Path) -> dict | None:
     """The existing Codex hooks file, or {} when absent. None means it exists
-    but does not parse — other tools register here, so refuse rather than
+    but does not parse, other tools register here, so refuse rather than
     overwrite work that is not ours."""
     if not path.exists():
         return {}
@@ -810,7 +810,7 @@ def codex_install(dry: bool = False) -> int:
     if not scar_path:
         print("scar binary not found on PATH.")
         if os.environ.get("VIRTUAL_ENV"):
-            print("Note: an active venv is ignored on purpose — hooks must "
+            print("Note: an active venv is ignored on purpose, hooks must "
                   "bind to a stable install, not a venv shim (scar 0003).")
         print("Install it first: uv tool install scar-cli")
         return 1
@@ -818,13 +818,13 @@ def codex_install(dry: bool = False) -> int:
     path = codex_config_path()
     config = _load_codex_config(path)
     if config is None:
-        print(f"[codex] {path} exists but is not valid JSON — left untouched. "
+        print(f"[codex] {path} exists but is not valid JSON, left untouched. "
               "Fix or remove it, then re-run.")
         return 1
 
     hooks_cfg = config.setdefault("hooks", {})
     if not isinstance(hooks_cfg, dict):
-        print(f"[codex] {path} has a non-object 'hooks' key — left untouched.")
+        print(f"[codex] {path} has a non-object 'hooks' key, left untouched.")
         return 1
 
     changed = False
@@ -851,14 +851,14 @@ def codex_install(dry: bool = False) -> int:
     if not dry:
         missing = _codex_missing_after_write(path)
         if missing:
-            print("codex install: FAILED — these hooks are not in the written "
+            print("codex install: FAILED, these hooks are not in the written "
                   f"file: {', '.join(missing)}")
             return 1
     print("codex install: done" + (" (dry-run, nothing written)" if dry else
           f". All {len(CODEX_HOOKS)} Codex hooks route through {scar_path}."))
     print("  NOT ACTIVE YET: Codex runs a hook only once you have trusted its "
           "definition. Open `/hooks` in Codex, review these entries, and trust "
-          "them. Until then Codex skips them silently — no error is printed.")
+          "them. Until then Codex skips them silently, no error is printed.")
     print("  Re-trust after every scar upgrade that changes a hook definition.")
     _warn_duplicate_channels(codex_plugin_channels(), path)
     return 0
@@ -868,7 +868,7 @@ def codex_uninstall(dry: bool = False) -> int:
     path = codex_config_path()
     config = _load_codex_config(path)
     if config is None:
-        print(f"[codex] {path} is not valid JSON — left untouched.")
+        print(f"[codex] {path} is not valid JSON, left untouched.")
         return 1
     hooks_cfg = config.get("hooks")
     if not isinstance(hooks_cfg, dict):
@@ -906,7 +906,7 @@ def codex_status() -> int:
     print(f"codex config: {path}")
     config = _load_codex_config(path)
     if config is None:
-        print("  not valid JSON — install would refuse to touch it")
+        print("  not valid JSON, install would refuse to touch it")
         return 0
     hooks_cfg = config.get("hooks")
     hooks_cfg = hooks_cfg if isinstance(hooks_cfg, dict) else {}

@@ -53,7 +53,7 @@ def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict
 
     lines = text.splitlines()
     if tail is not None:
-        # Not lines[-tail:] — at tail == 0 that is lines[-0:], the whole list.
+        # Not lines[-tail:], at tail == 0 that is lines[-0:], the whole list.
         lines = lines[-tail:] if tail > 0 else []
 
     records: list[dict] = []

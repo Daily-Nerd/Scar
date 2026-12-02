@@ -1,4 +1,4 @@
-"""Orphan detection — READ-ONLY module.
+"""Orphan detection, READ-ONLY module.
 
 A scar is orphan-detected when ALL its anchors fail:
 - every path_anchor resolves to no existing tracked file/dir
@@ -23,13 +23,13 @@ from .model import Scar
 from .renames import RenameResolver
 from .store import ScarStore
 
-# Caller constants — used by the CLI batch that builds RepoContext from disk.
+# Caller constants, used by the CLI batch that builds RepoContext from disk.
 # The detector itself is content-agnostic; callers honour these when reading files.
 # Files under the size cap load in FULL (#156): the old 8KB read-head made any
-# pattern whose only match sat past byte 8192 report dead — false partial-rot.
+# pattern whose only match sat past byte 8192 report dead, false partial-rot.
 # Matching itself still runs through the shared primitive's MAX_ANCHOR_SCAN
 # (64 KiB) bound, which keeps the ReDoS surface capped (see landmine #11).
-MAX_CONTENT_BYTES = 1024 * 1024      # 1 MB — skip oversized / binary files
+MAX_CONTENT_BYTES = 1024 * 1024      # 1 MB, skip oversized / binary files
 
 
 class GitError(RuntimeError):
@@ -37,7 +37,7 @@ class GitError(RuntimeError):
 
     Surfaced instead of returning an empty tracked set: an empty set makes every
     scar's anchors look dead, flipping the whole repo to 'orphaned' and tripping
-    `lint --fail-orphans` as a false CI gate (landmine #1 — silent-empty as truth)."""
+    `lint --fail-orphans` as a false CI gate (landmine #1, silent-empty as truth)."""
 
 
 @dataclass
@@ -94,7 +94,7 @@ class PartialRotFinding:
     """A firing scar with ≥1 dead anchor but ≥1 live anchor (#35).
 
     Distinct from an orphan: the scar still protects something, so it keeps
-    firing — but part of its protection has rotted and no surface showed it.
+    firing, but part of its protection has rotted and no surface showed it.
     Advisory only; never drives a status transition (fix is re-anchoring).
     """
     scar_id: int | None
@@ -106,7 +106,7 @@ class PartialRotFinding:
 
 
 # ---------------------------------------------------------------------------
-# RepoContext builder — the one place that touches git + the filesystem
+# RepoContext builder, the one place that touches git + the filesystem
 # ---------------------------------------------------------------------------
 
 def build_repo_context(repo: Path) -> RepoContext:
@@ -122,7 +122,7 @@ def build_repo_context(repo: Path) -> RepoContext:
     if proc.returncode != 0:
         # A valid repo (even one with zero tracked files) returns rc 0 + empty
         # output; rc != 0 means git itself failed (not a repo / bad worktree).
-        # Distinguishing the two is the whole point — an empty tracked set here
+        # Distinguishing the two is the whole point, an empty tracked set here
         # would orphan every scar (landmine #1).
         raise GitError(
             f"git ls-files failed in {repo}: "
@@ -139,12 +139,12 @@ def build_repo_context(repo: Path) -> RepoContext:
             raw = fp.read_bytes()
             contents[rel] = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError):
-            continue  # missing, binary, or unreadable — path stays, content skipped
+            continue  # missing, binary, or unreadable, path stays, content skipped
     return RepoContext(tracked_paths=tracked, file_contents=contents)
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers — liveness over a whole tracked set, built on the SHARED
+# Internal helpers, liveness over a whole tracked set, built on the SHARED
 # per-anchor primitives imported from match.py. Detection and injection
 # physically share the rule (Issue #33 AC#1).
 # ---------------------------------------------------------------------------
@@ -161,7 +161,7 @@ def _pattern_anchor_live(pattern: str, ctx: RepoContext,
     Invalid regex → False (handled inside _pattern_anchor_matches: lint's job).
     Binary / oversized files are skipped (content key absent from ctx).
 
-    *exclude_path* (repo-relative) drops one file — the scar's own .scars/ body —
+    *exclude_path* (repo-relative) drops one file, the scar's own .scars/ body,
     from BOTH the path and the content check, so a scar cannot keep itself alive
     by quoting, in its own prose, the very pattern it warns about (#35 self-ref).
     """
@@ -175,7 +175,7 @@ def _pattern_anchor_live(pattern: str, ctx: RepoContext,
             continue
         # limit=None: scan the WHOLE body. #156 lifted the 8 KB read-head for
         # this reason and left the 64 KiB match bound, which moved the horizon
-        # instead of removing it — a pattern matching only past that bound still
+        # instead of removing it, a pattern matching only past that bound still
         # reported dead (#259). This path is offline, and its input is already
         # capped at MAX_CONTENT_BYTES, so the bound bought nothing here. Per
         # landmine #11 the ReDoS defense is lint._is_redos_prone() at the gate,
@@ -223,7 +223,7 @@ def anchors_all_dead(scar: Scar, ctx: RepoContext,
     from pattern-content liveness so a scar can't self-reference itself alive (#35).
     """
     # Command anchors are exempt from content liveness (#175): a command regex
-    # has no file to rot against, so it holds the scar alive unconditionally —
+    # has no file to rot against, so it holds the scar alive unconditionally,
     # review_after is the freshness mechanism for command-only scars.
     if scar.command_anchors:
         return False
@@ -284,7 +284,7 @@ def _split_top_level_alternation(pattern: str) -> list[str]:
     r"""Split a regex on its TOP-LEVEL `|` only (#213).
 
     A `|` inside a group `(a|b)` or a character class `[a|b]`, or escaped as
-    `\|`, is not an alternation of the whole pattern — splitting there would
+    `\|`, is not an alternation of the whole pattern, splitting there would
     manufacture phantom branches like `foo(a` and report false rot. Returns a
     single-element list when there is no top-level alternation.
     """
@@ -330,12 +330,12 @@ def _dead_pattern_branches(scar: Scar, ctx: RepoContext,
     A live branch masks a dead one: `"a|b"` with `a` dead and `b` live reports
     clean today, so the over-escape trap scar #6 exists to catch hides behind
     the alternation. Anchors that are wholly dead are already reported by
-    _dead_anchors — checking their branches too would double-report.
+    _dead_anchors, checking their branches too would double-report.
     """
     dead: list[str] = []
     for pat in scar.pattern_anchors:
         if not _pattern_anchor_live(pat, ctx, exclude_path=self_path):
-            continue   # wholly dead — _dead_anchors already reports it
+            continue   # wholly dead, _dead_anchors already reports it
         branches = _split_top_level_alternation(pat)
         if len(branches) < 2:
             continue   # no alternation, nothing to sub-check
@@ -347,7 +347,7 @@ def _dead_pattern_branches(scar: Scar, ctx: RepoContext,
 
 def _dead_anchors(scar: Scar, ctx: RepoContext,
                   self_path: str | None) -> tuple[list[str], list[str]]:
-    """The (dead_path_anchors, dead_pattern_anchors) for one scar — the SHARED
+    """The (dead_path_anchors, dead_pattern_anchors) for one scar, the SHARED
     reporting primitive used by both orphan and partial-rot detection so the two
     can never drift on what counts as a dead anchor (copy ≠ shared)."""
     dead_paths = [
@@ -375,7 +375,7 @@ def detect_revivals(store: ScarStore, ctx: RepoContext) -> list[RevivalFinding]:
 
     Only ARCHIVED scars are checked: a firing scar already protects the code,
     so reporting it as revived is noise. The predicate is matched with the
-    scar's OWN file excluded — it is written inside that file, so a naive scan
+    scar's OWN file excluded, it is written inside that file, so a naive scan
     self-matches and every archived scar reports revived forever (#35).
 
     Read-only and advisory. Never flips status; re-promotion stays human.
@@ -403,7 +403,7 @@ def detect_orphans(store: ScarStore, ctx: RepoContext,
     *repo* (#109): when given, each finding's dead CONCRETE path anchors are
     checked against git's whole-history rename graph. An anchor that resolves
     to an unambiguous, currently-tracked rename target is reported in
-    finding.renamed — advisory only, does not change orphan classification.
+    finding.renamed, advisory only, does not change orphan classification.
     Omitting *repo* (the default) skips rename detection entirely, same as
     before this option existed.
     """
@@ -443,9 +443,9 @@ def detect_partial_rot(store: ScarStore, ctx: RepoContext,
 
     Mutually exclusive with detect_orphans by construction: an all-dead scar is
     an orphan (skipped here), a fully-live scar has no dead anchors (skipped here).
-    Read-only. Never writes status — partial rot is advisory, fixed by re-anchoring.
+    Read-only. Never writes status, partial rot is advisory, fixed by re-anchoring.
 
-    *repo* (#109): same rename enrichment as detect_orphans — see its docstring.
+    *repo* (#109): same rename enrichment as detect_orphans, see its docstring.
     """
     findings: list[PartialRotFinding] = []
     resolver = RenameResolver(repo)
@@ -480,7 +480,7 @@ def detect_partial_rot(store: ScarStore, ctx: RepoContext,
 # ---------------------------------------------------------------------------
 # Symbol drift (#99 Phase 3): a symbol anchor that still resolves by name but
 # whose body shape changed since the scar's evidence commit. Read-only,
-# advisory — gated behind the [symbols] extra + git + a non-shallow clone.
+# advisory, gated behind the [symbols] extra + git + a non-shallow clone.
 # Every failure mode degrades to "no finding", never raises.
 # ---------------------------------------------------------------------------
 

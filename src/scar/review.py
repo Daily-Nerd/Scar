@@ -19,7 +19,7 @@ from pathlib import Path
 # `expires.review_after_firings`.
 #
 # landmine (10): a landmine fires because you are touching coupled code. Ten
-#   firings without a revision means the coupling is live and load-bearing —
+#   firings without a revision means the coupling is live and load-bearing,
 #   either fix it or write down why it stays.
 # fence (15): a fence fires because a file is being edited, and a hot file
 #   trips it for reasons that say nothing about the fence itself. Higher bar.
@@ -44,7 +44,7 @@ class FiringReview:
         window = (f"since its last revision ({self.since[:10]})"
                   if self.since else "over its whole recorded history")
         text = (f"fired {self.count} times {window}, threshold {self.threshold}"
-                " — either the guarded code merits the fix, or the scar merits"
+                ", either the guarded code merits the fix, or the scar merits"
                 " revision or archive")
         if self.since is None:
             text += " (no revision point found, so this is a lifetime count)"
@@ -56,7 +56,7 @@ class FiringReview:
 def threshold_for(scar) -> int:
     """The firing threshold in force for one scar. 0 disables escalation.
 
-    An explicit field always wins, including an explicit 0 — that is how an
+    An explicit field always wins, including an explicit 0, that is how an
     author opts a specific landmine out without touching the defaults.
     """
     explicit = getattr(scar, "review_after_firings", None)
@@ -106,8 +106,8 @@ def last_revised(repo: Path, rel_paths: list[str]) -> dict[str, str]:
 def firing_timestamps(records: list[dict], repo_key: str) -> tuple[dict[int, list[str]], dict[int, int]]:
     """(scar id -> firing timestamps, scar id -> undated firing count).
 
-    Counts the SAME rows `scar stats` counts — precheck injection rows, keyed
-    on `scar_ids` — so the two surfaces can never disagree about what the word
+    Counts the SAME rows `scar stats` counts, precheck injection rows, keyed
+    on `scar_ids`, so the two surfaces can never disagree about what the word
     "firing" means. Violation rows are not firings and are not counted here.
 
     Records are tolerated in any shape: this log is written best-effort from a
@@ -156,7 +156,7 @@ def firing_reviews(store, records: list[dict]) -> list[FiringReview]:
         stamps = dated.get(scar.id, [])
         if since is None:
             # No reset point: report the lifetime count, INCLUDING undated
-            # rows — with no cutoff to place them against, they are not
+            # rows, with no cutoff to place them against, they are not
             # ambiguous, they simply count.
             count = len(stamps) + undated.get(scar.id, 0)
             unplaced = 0

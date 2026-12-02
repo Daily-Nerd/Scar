@@ -1,27 +1,27 @@
-"""Path/symbol re-anchoring — orphan recovery v1 (#111).
+"""Path/symbol re-anchoring: orphan recovery v1 (#111).
 
 READ-ONLY tracer: given a dead anchor, propose where the protected content
-likely moved to. Off the hot path by construction — nothing here is imported
-by match.py or hooks.py (same guarantee as renames.py / orphan.py — see the
+likely moved to. Off the hot path by construction, nothing here is imported
+by match.py or hooks.py (same guarantee as renames.py / orphan.py, see the
 structural test in test_match.py).
 
 ### Path tracing
 1. killing-commit resolution: `git log --diff-filter=D -1 -- <old>` finds the
    commit that deleted <old>. A same-commit move (delete + add of the twin
-   content in one commit) needs nothing more — `git show` on that one commit
+   content in one commit) needs nothing more, `git show` on that one commit
    gives BOTH the dead file's removed lines and every other touched file's
    added lines in a single diff.
 2. Rank candidates by signature-line overlap (strip whitespace, drop blank /
-   short lines — see `_signature_lines`). Two-tier confidence from the raw
+   short lines, see `_signature_lines`). Two-tier confidence from the raw
    overlap ratio: a measured signal, not a calibrated probability (#95
-   posture — confidence stays a static, non-decaying label here too).
+   posture, confidence stays a static, non-decaying label here too).
 3. Bounded pickaxe fallback (`git log -S<line> -n 20`) ONLY when the
-   killing-commit ranking found nothing above the low threshold — covers a
+   killing-commit ranking found nothing above the low threshold, covers a
    later-commit move (content deleted here, re-added somewhere else in a
    different, later commit).
 
 Every failure mode (non-git, shallow, git error) degrades to "no proposals",
-never raises — same contract as orphan.py / renames.py.
+never raises, same contract as orphan.py / renames.py.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from .orphan import _drift_path
 
 # Signature-line filter: blank lines and lines under this length carry too
 # little content to mean anything as a moved-content signal (a bare brace, a
-# single short import) — they would flood every candidate file with bogus
+# single short import), they would flood every candidate file with bogus
 # overlap. 10 chars is the same conservative floor used elsewhere in this
 # codebase's line-based heuristics; no line this short survives as a unique
 # fingerprint of "this content moved here".
@@ -43,11 +43,11 @@ _MIN_SIGNATURE_LEN = 10
 
 # Path-tracing confidence tiers, from the measured signature-line overlap
 # ratio (|dead ∩ candidate| / |dead|). HIGH: the large majority of the dead
-# file's substantial lines are found intact in the candidate — a same-commit
+# file's substantial lines are found intact in the candidate, a same-commit
 # `git mv`-shaped move typically lands at ~0.9-1.0, so 0.6 leaves headroom for
 # minor reformatting while still requiring most of the content to be present.
 # LOW: partial but non-trivial overlap (content merged/refactored on the way,
-# or the pickaxe fallback's weaker single-line signal) — surfaced for human
+# or the pickaxe fallback's weaker single-line signal), surfaced for human
 # review, never auto-applied. Below LOW: noise, not surfaced at all. Both
 # numbers are heuristic, picked for this v1, not fit to labelled data (#54/#95
 # discipline: don't pretend a threshold is calibrated at n=0).
@@ -55,7 +55,7 @@ PATH_HIGH_THRESHOLD = 0.6
 PATH_LOW_THRESHOLD = 0.2
 
 # Bounded pickaxe fallback: cap the number of commits inspected for the
-# distinctive-line search — never an unbounded history walk (#111 AC).
+# distinctive-line search, never an unbounded history walk (#111 AC).
 _PICKAXE_LIMIT = 20
 _PICKAXE_LINE_CAP = 200  # keep the -S argument sane for pathological lines
 
@@ -123,7 +123,7 @@ def _killing_commit(repo: Path, old_path: str) -> str | None:
 def _commit_diff(repo: Path, sha: str) -> str | None:
     """The whole commit's unified diff, one call. `--no-renames` forces a
     clean delete+add pair for a moved file instead of git's own rename
-    heuristic collapsing it — we want to do the overlap ranking ourselves."""
+    heuristic collapsing it, we want to do the overlap ranking ourselves."""
     try:
         proc = _git(repo, "show", "--no-renames", "--format=", sha)
     except OSError:
@@ -175,7 +175,7 @@ def _rank(dead: frozenset[str], candidates: dict[str, frozenset[str]]) -> list[t
 
 def _pickaxe_candidates(repo: Path, line: str, old_path: str, tracked: set[str]) -> list[str]:
     """Bounded fallback: commits (at most `_PICKAXE_LIMIT`) whose diff added
-    or removed an occurrence of *line* — the dead file's most distinctive
+    or removed an occurrence of *line*, the dead file's most distinctive
     surviving signature line. Returns currently-tracked file names only,
     excluding *old_path* itself."""
     try:
@@ -198,7 +198,7 @@ def trace_dead_path(repo: Path, old_path: str,
     """Candidates for where *old_path*'s content moved: a list of
     (proposed_path, overlap_ratio, evidence_text), ranked best-first. Empty
     when the file was never deleted, was deleted with nothing similar found,
-    or the repo can't be inspected (non-git, shallow, git failure) — never
+    or the repo can't be inspected (non-git, shallow, git failure), never
     raises."""
     repo = Path(repo)
     try:
@@ -221,7 +221,7 @@ def trace_dead_path(repo: Path, old_path: str,
         return [(p, ratio, f"killing-commit {sha[:7]}: overlap {ratio:.2f}")
                 for p, ratio in ranked]
 
-    # Killing commit alone found nothing — bounded pickaxe fallback for a
+    # Killing commit alone found nothing, bounded pickaxe fallback for a
     # later-commit move.
     if not dead:
         return []
@@ -254,12 +254,12 @@ def propose_path_reanchors(repo: Path, scar_id: int | None, dead_anchor: str,
 
 
 # ---------------------------------------------------------------------------
-# Symbol tracing — [symbols]-gated (#90: the core stays stdlib-only, so this
+# Symbol tracing, [symbols]-gated (#90: the core stays stdlib-only, so this
 # entire section degrades to zero proposals whenever tree-sitter isn't
 # installed; path proposals above are unaffected either way).
 #
 # orphan.py's dead-anchor accounting (OrphanFinding/PartialRotFinding) only
-# covers path/pattern anchors — symbol liveness needs the extra, so it can't
+# covers path/pattern anchors, symbol liveness needs the extra, so it can't
 # gate orphan status without breaking that stdlib-only guarantee (#90). This
 # module does its own symbol-liveness check (`dead_symbol_anchors`) rather
 # than widening orphan.py's contract.
@@ -270,22 +270,22 @@ def propose_path_reanchors(repo: Path, scar_id: int | None, dead_anchor: str,
 # each current-tree candidate definition, plus a small same-name bonus (a
 # candidate keeping the anchor's bare name is extra evidence it's the same
 # thing, not just a structurally similar neighbour). HIGH requires the large
-# majority of the shingle set to still match — a pure rename/relocation with
+# majority of the shingle set to still match, a pure rename/relocation with
 # an untouched body fingerprints at 1.0; LOW is a weaker structural echo,
 # surfaced for review only. Heuristic for this v1, same #54/#95 discipline as
-# the path thresholds above — not fit to labelled data.
+# the path thresholds above, not fit to labelled data.
 SYMBOL_HIGH_THRESHOLD = 0.7
 SYMBOL_LOW_THRESHOLD = 0.3
 SYMBOL_NAME_BONUS = 0.05
 
 # Bounded scan: old file first (rename-in-place), then same directory, then
-# same-extension elsewhere in the tree, capped — never an unbounded walk.
+# same-extension elsewhere in the tree, capped, never an unbounded walk.
 _SYMBOL_CANDIDATE_CAP = 50
 
 
 def dead_symbol_anchors(scar, repo: Path, tracked: set[str]) -> list[str]:
     """Symbol anchors on *scar* that don't resolve anywhere in the CURRENT
-    tree. Empty when the [symbols] extra is absent — degrade to zero,
+    tree. Empty when the [symbols] extra is absent, degrade to zero,
     never raise."""
     if not symbols.symbols_available():
         return []
@@ -310,7 +310,7 @@ def _anchor_old_path(scar, anchor: str) -> str | None:
     """The file to fingerprint a symbol anchor's evidence from: the
     qualified path in `path::Sym`, or the scar's sole path anchor for a bare
     `Sym` (mirrors orphan._drift_path's bare-anchor rule, but without
-    requiring current trackedness — the file may itself be the dead thing,
+    requiring current trackedness, the file may itself be the dead thing,
     e.g. deleted entirely and its symbol relocated elsewhere)."""
     if "::" in anchor:
         path = anchor.split("::", 1)[0]
@@ -348,7 +348,7 @@ def trace_dead_symbol(repo: Path, scar, anchor: str, sha: str,
     fingerprint it at the evidence SHA (`symbols.fingerprint`), scan the
     current tree (old file -> same dir -> same-extension cap) via
     `symbols._walk_defs`, rank by Jaccard similarity + a same-name bonus.
-    Gated on `symbols.symbols_available()`. Never raises — any failure
+    Gated on `symbols.symbols_available()`. Never raises, any failure
     (unavailable extra, unresolvable anchor at that SHA, git error) degrades
     to no proposals."""
     if not symbols.symbols_available():

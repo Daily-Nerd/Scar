@@ -82,7 +82,7 @@ def test_revert_message_trips(repo, state, capsys):
     _commit(repo, "a.py", "1", message="revert the auth change, back to the original")
     assert main(["draft-check"]) == 0
     out = capsys.readouterr().out
-    assert "SCAR draft-check" in out
+    assert "Scar draft-check" in out
     assert "revert_language=1" in out
 
 
@@ -96,7 +96,7 @@ def test_git_revert_commit_trips(repo, state, capsys):
     _git(repo, "revert", "--no-edit", "HEAD")
     assert main(["draft-check"]) == 0
     out = capsys.readouterr().out
-    assert "SCAR draft-check" in out
+    assert "Scar draft-check" in out
     assert "revert_commits=1" in out
 
 
@@ -110,7 +110,7 @@ def test_reset_hard_reflog_trips(repo, state, capsys):
     _git(repo, "reset", "--hard", "HEAD~1")
     assert main(["draft-check"]) == 0
     out = capsys.readouterr().out
-    assert "SCAR draft-check" in out
+    assert "Scar draft-check" in out
     assert "reset_hard=1" in out
 
 
@@ -152,7 +152,7 @@ def test_churn_boundary_four_of_ten_trips(repo, state, capsys):
         _commit(repo, name, str(i), message=f"touch {i}")
     assert main(["draft-check"]) == 0
     out = capsys.readouterr().out
-    assert "SCAR draft-check" in out
+    assert "Scar draft-check" in out
     assert "churn=1" in out
 
 
@@ -235,7 +235,7 @@ def test_from_hook_throttles_repeat_nudges_within_an_hour(repo, state, capsys):
     _commit(repo, "a.py", "1", message="revert the change")
     assert main(["draft-check", "--from-hook"]) == 0
     first_out = capsys.readouterr().out
-    assert "SCAR draft-check" in first_out
+    assert "Scar draft-check" in first_out
 
     # second commit still carries revert language in the window
     _commit(repo, "b.py", "1", message="revert this one too")
@@ -251,7 +251,7 @@ def test_direct_invocation_is_never_throttled(repo, state, capsys):
     _commit(repo, "b.py", "1", message="revert this one too")
     assert main(["draft-check"]) == 0  # no --from-hook: throttle does not apply
     out = capsys.readouterr().out
-    assert "SCAR draft-check" in out
+    assert "Scar draft-check" in out
 
 
 # ---------------------------------------------------------------------------

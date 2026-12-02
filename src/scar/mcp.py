@@ -1,4 +1,4 @@
-"""Minimal MCP stdio server for SCAR.
+"""Minimal MCP stdio server for Scar.
 
 No runtime dependencies: the CLI remains installable as a tiny local tool, and
 MCP hosts can launch it with `scar mcp`.
@@ -22,7 +22,7 @@ def _version() -> str:
     try:
         from importlib.metadata import version
         return version("scar-cli")
-    except Exception:  # uninstalled source checkout — version is cosmetic here
+    except Exception:  # uninstalled source checkout, version is cosmetic here
         return "0.0.0"
 
 

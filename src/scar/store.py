@@ -1,4 +1,4 @@
-"""ScarStore — filesystem layer: discovery, listing, init, promotion.
+"""ScarStore, the filesystem layer: discovery, listing, init, promotion.
 
 All path conventions live here and nowhere else. README/template content is
 embedded so `scar init` works from a bare install with no data files.
@@ -296,14 +296,14 @@ def write_active_scar(path: Path, new_text: str) -> None:
 
 
 README = """\
-# .scars/ — Negative knowledge for this repo
+# .scars/: Negative knowledge for this repo
 
 This directory records what this codebase **refused to be**: approaches that
 were tried and failed (`deadend`), configuration that looks wrong but is
 intentional (`fence`), and changes that break non-obvious things elsewhere
 (`landmine`).
 
-Before "cleaning up" anything these files anchor to — read the scar first.
+Before "cleaning up" anything these files anchor to, read the scar first.
 Every scar carries evidence (commits, PRs, incidents). If a scar is stale,
 challenge it: update or archive it with a note, don't ignore it.
 
@@ -311,38 +311,38 @@ challenge it: update or archive it with a note, don't ignore it.
 
 1. **New scars start as candidates.** Copy `template.md`, write to
    `candidates/<slug>.md` with `status: candidate`. Never write directly
-   into `.scars/` — only a human reviewer promotes (`scar promote`).
+   into `.scars/`, only a human reviewer promotes (`scar promote`).
 2. **YAML frontmatter is mandatory.** A scar without it is unparseable and
    will NEVER fire in any tool. `scar lint` checks; the hooks warn loudly.
 3. **Promotion** = human review: `scar promote candidates/<slug>.md`.
 4. **Evidence required.** A scar without a pr/issue/url/commit/incident
    reference is an opinion and can be challenged on sight. Prefer durable
-   pr/issue/url refs — feature-branch commit SHAs orphan on squash-merge.
+   pr/issue/url refs, feature-branch commit SHAs orphan on squash-merge.
 
-Format details: `template.md`. Project: SCAR.
+Format details: `template.md`. Project: Scar.
 """
 
 TEMPLATE = """\
 ---
-# COPY THIS FILE — do not edit the template itself.
+# COPY THIS FILE, do not edit the template itself.
 # New scars: write to .scars/candidates/<slug>.md with status: candidate.
 # A human reviewer promotes via `scar promote` (assigns id + renames).
 id: 0                      # assigned at promotion
 type: deadend              # deadend = tried+failed | fence = looks wrong, intentional | landmine = touching A breaks B
 title: One line, searchable, says the constraint
 severity: medium           # low | medium | high | critical
-confidence: 0.7            # 0..1 — how sure are we this still holds
+confidence: 0.7            # 0..1, how sure are we this still holds
 created: 1970-01-01
 # authors = the RUNTIME that DRAFTED it (claude-code, codex, cursor...). Replace the placeholder; never the human reviewer (promoted_by, written by promote).
 authors: ["<your-runtime>"]
 anchors:
   - path: src/module/      # file or directory this protects
   - pattern: "regex"       # optional: fires when matching code appears in ANY new/edited file
-violation: "regex"         # optional: post-edit tripwire — added code matching this on anchored files = the scar was violated
-revives_if: "regex"        # optional: for an ARCHIVED scar — what would make the hazard relevant again (reported, never auto-rearmed)
+violation: "regex"         # optional: post-edit tripwire, added code matching this on anchored files = the scar was violated
+revives_if: "regex"        # optional: for an ARCHIVED scar, what would make the hazard relevant again (reported, never auto-rearmed)
 evidence:
   - pr: 123                # at least one receipt: pr, issue, url, commit, incident, or note
-  # Prefer pr/issue/url over a bare commit: SHA — feature-branch SHAs orphan on squash-merge.
+  # Prefer pr/issue/url over a bare commit: SHA, feature-branch SHAs orphan on squash-merge.
   - issue: 50
   - url: https://github.com/org/repo/commit/abc1234
 expires:
@@ -368,7 +368,7 @@ EXAMPLE_SEED_NAME = "example-first-scar.md"
 EXAMPLE_SEED = """\
 ---
 type: fence
-title: Example scar — this is what recorded negative knowledge looks like
+title: Example scar, this is what recorded negative knowledge looks like
 severity: low
 confidence: 1.0
 authors: ["scar-init"]
@@ -382,15 +382,15 @@ status: candidate
 A scar records something a past attempt PROVED: an approach that failed
 (deadend), weirdness that is intentional (fence), or a change here that breaks
 something there (landmine). Agents get matching scars injected before they
-edit anchored code — pain recorded once, never repeated.
+edit anchored code, pain recorded once, never repeated.
 
 This file is a live example of the format. The `path:` anchor points at a file
 (this one). A `pattern:` anchor fires when matching code appears in any edit,
 and lint warns if it matches nothing. `status: candidate` means it does NOT
-inject yet — a human reviews and runs `scar promote example-first-scar.md` to
+inject yet, a human reviews and runs `scar promote example-first-scar.md` to
 activate it, which assigns an id and moves it to `.scars/`.
 
-Delete this file whenever you like — it exists only to be read once.
+Delete this file whenever you like, it exists only to be read once.
 """
 
 
@@ -494,7 +494,7 @@ class ScarStore:
         """One directory pass returning (firing, broken) together (#186).
         The hook hot path needs both; calling firing() then broken() re-reads
         and re-parses every scar file a second time per edit. Deliberately a
-        fresh read, not an instance cache — commands that write scars and
+        fresh read, not an instance cache, commands that write scars and
         re-read through the same store must never see stale results."""
         firing: list[tuple[Path, Scar]] = []
         broken: list[Path] = []
