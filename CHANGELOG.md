@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/Daily-Nerd/Scar/compare/v0.36.0...v0.37.0) (2026-12-02)
+
+
+### Features
+
+* **lifecycle:** stamp the actor on every status change and record rewrite ([#458](https://github.com/Daily-Nerd/Scar/issues/458)) ([37fecda](https://github.com/Daily-Nerd/Scar/commit/37fecda1731edebc7b74eb9292170472f584dc4a))
+
 ## [0.36.0](https://github.com/Daily-Nerd/Scar/compare/v0.35.0...v0.36.0) (2026-12-02)
 
 
