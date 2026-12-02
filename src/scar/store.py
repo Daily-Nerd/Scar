@@ -222,6 +222,16 @@ def read_scar_text(path: Path, *, keep_newlines: bool = False) -> str:
     return text
 
 
+def _to_lf(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _is_all_crlf(text: str) -> bool:
+    """True when every line ending in *text* is CRLF and there is at least one."""
+    return "\r\n" in text and "\n" not in text.replace("\r\n", "") \
+        and "\r" not in text.replace("\r\n", "")
+
+
 def read_scar(path: Path) -> Scar:
     """The parsed scar at `path`, or ParseError (no frontmatter, or not valid
     UTF-8). The reader every parse of a scar file goes through."""
@@ -249,12 +259,21 @@ def write_active_scar(path: Path, new_text: str) -> None:
     is untouched. A file that does not parse, before or after, has no record to
     compare and is not judged by this rule.
     The write goes through atomic_write_text, keeping the file's mode and
-    following a symlink."""
+    following a symlink.
+
+    Line endings belong to the file (#464): when the file on disk is all CRLF
+    and the new text carries no CR at all (it came from a normalised read or
+    from Scar.to_text()), the text is written back all CRLF. Every in-place
+    rewrite passes through here, so no caller has to remember. Text that
+    already carries a CR is the caller's own bytes (the signing path keeps
+    them) and is written as given. A file with mixed endings is not guessed
+    at: the text is written as given."""
     target = Path(os.path.realpath(path))
     try:
-        old = read_scar(target)
+        raw_old = read_scar_text(target, keep_newlines=True)
+        old = parse_scar_text(_to_lf(raw_old))
     except ParseError:
-        old = None
+        raw_old = old = None
     try:
         new = parse_scar_text(new_text)
     except ParseError:
@@ -271,6 +290,8 @@ def write_active_scar(path: Path, new_text: str) -> None:
     if (old is not None and new is not None
             and _noted_state(new) != _noted_state(old) and not _appends_evidence(old, new)):
         raise UnrecordedRewrite(old.id)
+    if raw_old is not None and _is_all_crlf(raw_old) and "\r" not in new_text:
+        new_text = new_text.replace("\n", "\r\n")
     atomic_write_text(target, new_text, copymode_from=target)
 
 
