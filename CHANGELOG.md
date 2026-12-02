@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/Daily-Nerd/Scar/compare/v0.35.0...v0.36.0) (2026-12-02)
+
+
+### Features
+
+* **ci:** let callers of the reusable workflow choose the runner ([#455](https://github.com/Daily-Nerd/Scar/issues/455)) ([204b24e](https://github.com/Daily-Nerd/Scar/commit/204b24ec84ee58579f175e0683e14969a210b020))
+
 ## [0.35.0](https://github.com/Daily-Nerd/Scar/compare/v0.34.0...v0.35.0) (2026-12-01)
 
 
