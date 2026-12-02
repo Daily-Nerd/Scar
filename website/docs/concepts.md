@@ -76,7 +76,8 @@ candidate ──promote──▶ active ──challenge──▶ challenged
 any status but archived ──archive──▶ archived   (terminal)
 ```
 
-- **Promotion is a human gate.** Agents and `scar harvest` write only to `candidates/`; a human promotes.
+- **Promotion is a review step, not a lock.** Agents and `scar harvest` write only to `candidates/`; `scar promote` records who vouched (`promoted_by`, and how that name was had). Only a signed scar needs a presence touch.
+- **Every status change and record rewrite says who did it.** The evidence note ends with `(by <name>, <source>)`: `--reviewer` if given, else your git user name, resolved the same way promote does. It is a record, not a check, and it is advisory.
 - **Only a `status: candidate` file in `candidates/` can be promoted.** An archived candidate stays where it is, with its history, and `scar promote` refuses it. Give several files to one `scar promote` and every file is checked first: if any is refused, nothing is promoted and the exit code is non-zero.
 - **Lifecycle policy lives in one table** (`LIFECYCLE`, read through the store): the legal moves, and for each status whether it fires, can be signed and has its act judged by lint. `archived` is terminal.
 - **`scar reactivate <id> --reason ...`** returns a challenged or orphaned scar to active. An orphaned scar is refused while every anchor is still dead. If its act needs a new signature, it says so and `scar resign` signs it.

@@ -54,6 +54,7 @@ from .reanchor import (
 from .render import injection_context, label_line, rule_line
 from .renames import (anchor_rewrites_text, apply_anchor_rewrites, apply_rename_fix,
                       rename_rewrites)
+from .actor import Actor, resolve_actor
 from .store import (ScarStore, SignedRecordWouldChange, init_scars, read_scar,
                     read_scar_text, sanitize_signal_text, slugify)
 from .violation_evidence import is_violation_summary
@@ -434,7 +435,7 @@ def _lint_report(data: dict) -> _Report:
         lines.append(f"HINT partial-rot: scar #{pr['scar_id']} \u2014 {pr['reason']} "
                      "\u2014 re-anchor to restore full coverage")
     # revives_if (#205): an ARCHIVED scar whose resurrection condition
-    # matches the tree again. Advisory and human-gated: lint reports it
+    # matches the tree again. Advisory: lint reports it
     # and never re-arms the scar itself.
     for r in data["revivals"]:
         lines.append(f"HINT revives-if: scar #{r['scar_id']} is archived but its "
@@ -1159,6 +1160,20 @@ def _stdin_is_a_terminal() -> bool:
         return False
 
 
+def _resolve_actor(store: ScarStore, explicit: str | None) -> Actor:
+    """Who is running this command: the one resolution promote's reviewer and
+    every lifecycle note stamp share (#442). --reviewer if given, else the git
+    identity of whoever runs it. The source says how the name was had; a git
+    identity with a terminal on stdin counts as a person at a keyboard (#308).
+    stdin only, deliberately: `scar promote x > log` is still a human at a
+    keyboard, so a redirected stdout must not read as unattended. An unset git
+    identity resolves to nobody (promote then records no reviewer; a note is
+    stamped unresolved). Nothing here checks anything: only a signed scar needs
+    a presence touch, and the actor is a record, not a gate."""
+    git_name = "" if explicit else _git(store.root, "config", "user.name").stdout.strip()
+    return resolve_actor(explicit or "", git_name, interactive=_stdin_is_a_terminal())
+
+
 def _resolve_candidate(store: ScarStore, arg: str) -> tuple[Path | None, str]:
     """An existing file path is taken as given (the store then refuses it if
     it lives outside candidates/); otherwise *arg* is a filename or unique
@@ -1217,25 +1232,10 @@ def _cmd_promote(args) -> int:
         if problem:
             print(f"refusing to promote: {problem}")
             return 1
-    # Promote is human-run by contract; when --reviewer is omitted the git
-    # identity of whoever runs it is the reviewer. Unset identity degrades to
-    # the old behavior (no reviewer appended).
-    reviewer = args.reviewer
-    from_git = False
-    if not reviewer:
-        reviewer = _git(store.root, "config", "user.name").stdout.strip()
-        from_git = bool(reviewer)
-    # #295 gave promoted_by_source two values; #308 splits the git-config one,
-    # because "the name came from git config" answered the wrong question. The
-    # question lint actually asks is whether a PERSON vouched, and a human
-    # running promote at a terminal is a person whether or not they retyped
-    # their own name. stdin only, deliberately: `scar promote x > log` is still
-    # a human at a keyboard, so a redirected stdout must not read as unattended.
-    if reviewer and from_git:
-        reviewer_source = ("git-config-interactive" if _stdin_is_a_terminal()
-                           else "git-config")
-    else:
-        reviewer_source = "explicit" if reviewer else None
+    # Who vouches is resolved in one place (_resolve_actor), the same one every
+    # other lifecycle write uses to say who did it (#442).
+    actor = _resolve_actor(store, args.reviewer)
+    reviewer, from_git, reviewer_source = actor.name, actor.from_git, actor.source
     if org is not None:
         # Nothing that can be refused without a person is left for mid-batch.
         try:
@@ -1507,8 +1507,8 @@ def _archive_candidate(args) -> int:
         print(err)
         return 1
     try:
-        store.archive_candidate(path, reason=args.reason,
-                                date=clock.today())
+        store.archive_candidate(path, reason=args.reason, date=clock.today(),
+                                actor=_resolve_actor(store, getattr(args, "reviewer", "")))
     except ValueError as exc:
         print(str(exc))
         return 1
@@ -1570,7 +1570,8 @@ def _cmd_transition(args, new_status: str) -> int:
         return 1
     try:
         path = store.transition(args.id, new_status, reason=args.reason,
-                                date=clock.today())
+                                date=clock.today(),
+                                actor=_resolve_actor(store, getattr(args, "reviewer", "")))
     except ValueError as exc:
         print(str(exc))
         return 1
@@ -1715,6 +1716,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
     signed_targets: dict[int, _SignTarget] = {}
     renamed_of: dict[int, dict[str, str]] = {}
     fix_date = clock.today()
+    actor = _resolve_actor(store, getattr(args, "reviewer", ""))
     for of in findings:
         path = id_to_path.get(of.scar_id)
         if not of.renamed or path is None:
@@ -1724,7 +1726,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
         scar = id_to_scar[of.scar_id]
         if signedpromote.is_signed(scar):
             original = read_scar_text(path, keep_newlines=True)
-            new_text = anchor_rewrites_text(original, rename_rewrites(of.renamed, fix_date))
+            new_text = anchor_rewrites_text(original, rename_rewrites(of.renamed, fix_date), actor)
             if new_text == original:
                 skipped.append(of.scar_id)
             else:
@@ -1732,7 +1734,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
                 renamed_of[of.scar_id] = of.renamed
             continue
         try:
-            changed = apply_rename_fix(path, of.renamed, fix_date)
+            changed = apply_rename_fix(path, of.renamed, fix_date, actor)
         except SignedRecordWouldChange as exc:
             refused.append((of.scar_id, str(exc), False))
             continue
@@ -1760,9 +1762,10 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
 
 def _cmd_orphan(args) -> int:
     """List firing scars whose every anchor is dead. Read-only by default;
-    --apply persists status: orphaned via store.transition() (human-only);
-    --fix-renames rewrites dead-but-renamed anchor lines (also human-only,
-    also opt-in — #109)."""
+    --apply persists status: orphaned via store.transition(), recording the
+    actor; --fix-renames rewrites dead-but-renamed anchor lines (also opt-in,
+    also recording the actor, #109). Neither is gated on a person: only a
+    signed scar needs a presence touch, and CI is simply not given the flag."""
     store = _require_store(json_flag=getattr(args, "json", False))
     if store is None:
         return 1
@@ -1806,7 +1809,7 @@ def _cmd_orphan(args) -> int:
                       tty=lambda: _orphan_rich(findings, partial), plain=plain)
         return 0
 
-    # --apply: persist. Human-only (never wire into CI/lint).
+    # --apply: persist. Records the actor; never wire into CI/lint (advisory).
     if args.id is None:
         return _refuse(args, "--apply requires --id N (persist one reviewed orphan at a time)")
     target = next((of for of in findings if of.scar_id == args.id), None)
@@ -1815,8 +1818,8 @@ def _cmd_orphan(args) -> int:
         return _refuse(args, f"scar #{args.id} is not orphan-detected; detected ids: {ids}")
     note = f"{args.reason} [orphan: {_orphan_reason(target)}]"
     try:
-        path = store.transition(args.id, "orphaned", reason=note,
-                                date=clock.today())
+        path = store.transition(args.id, "orphaned", reason=note, date=clock.today(),
+                                actor=_resolve_actor(store, getattr(args, "reviewer", "")))
     except ValueError as exc:
         return _refuse(args, str(exc))
     rel = path.relative_to(store.root)
@@ -2006,6 +2009,7 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
     # touched so the confidence tier is read off the proposal, not re-derived.
     rewrites: list[tuple[str, str, str, str]] = []
     apply_date = clock.today()
+    actor = _resolve_actor(store, getattr(args, "reviewer", ""))
     for kind, dead in dead_anchors:
         plist = groups.get((kind, dead), [])
         if not plist:
@@ -2032,7 +2036,7 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
     signed = False
     if fixed and signedpromote.is_signed(scar):
         original = read_scar_text(scar_file, keep_newlines=True)
-        new_text = anchor_rewrites_text(original, rewrites)
+        new_text = anchor_rewrites_text(original, rewrites, actor)
         signed_ids, signed_refused = _sign_in_place(
             store, [_SignTarget(scar, scar_file, original, new_text)])
         signed = bool(signed_ids)
@@ -2043,7 +2047,7 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
         try:
             # Anchors and their notes in one write, the same text the signed
             # branch builds, so no anchor change ever lands without its note.
-            apply_anchor_rewrites(scar_file, rewrites)
+            apply_anchor_rewrites(scar_file, rewrites, actor)
         except SignedRecordWouldChange as exc:
             refusal = str(exc)
             fixed = []
@@ -2065,7 +2069,7 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
 def _cmd_reanchor(args) -> int:
     """List (default) or apply (--apply --id N) reanchor proposals for
     orphaned/partial-rot scars — orphan recovery v1 (#111). Read-only by
-    default; --apply is human-only, one reviewed scar at a time, and never
+    default; --apply records the actor, rewrites one reviewed scar at a time, and never
     touches status (same posture as `orphan --fix-renames`)."""
     store = _require_store(json_flag=getattr(args, "json", False))
     if store is None:
@@ -3858,6 +3862,14 @@ def build_parser() -> argparse.ArgumentParser:
     one place instead of repeating it per command.
     """
 
+    def _add_reviewer(p) -> None:
+        """The one --reviewer flag every lifecycle write takes (#442): promote
+        records it as promoted_by, the others stamp it into the note they
+        append."""
+        p.add_argument("--reviewer", default="",
+                       help="who is making this change, recorded in the evidence "
+                            "note (default: git config user.name)")
+
     def _add(subparsers, name, func, **kw):
         # set_defaults(func=...) is the dispatch mechanism (#180): keying on
         # args.command let any flag whose dest resolved to "command" shadow
@@ -3902,7 +3914,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="candidate filename (or unique substring); several are "
                         "validated together and promoted all-or-nothing")
     p.add_argument("--reviewer", default="",
-                   help="the human vouching for this scar, recorded as promoted_by "
+                   help="who vouches for this scar, recorded as promoted_by "
                         "(default: git config user.name)")
 
     p = _add(sub, "resign", _cmd_resign,
@@ -3963,20 +3975,25 @@ def build_parser() -> argparse.ArgumentParser:
     p = _add(sub, "challenge", _cmd_challenge, help="dispute a scar (still fires, marked challenged)")
     p.add_argument("id", type=int)
     p.add_argument("--reason", required=True, help="why the scar may no longer hold")
+    _add_reviewer(p)
 
     p = _add(sub, "reactivate", _cmd_reactivate,
              help="return a challenged or orphaned scar to active (fires again)")
     p.add_argument("id", type=int)
     p.add_argument("--reason", required=True,
                    help="why the scar holds again (e.g. challenge resolved, anchors back)")
+    _add_reviewer(p)
 
     p = _add(sub, "archive", _cmd_archive, help="retire a scar or a candidate (never fires; history kept)")
     p.add_argument("id", help="scar id, or a candidate file/name to archive in place")
     p.add_argument("--reason", required=True, help="why it is retired (e.g. expiry condition met)")
+    _add_reviewer(p)
 
     p = _add(sub, "orphan", _cmd_orphan, help="list scars whose anchors all went dead")
     p.add_argument("--apply", action="store_true",
-                   help="persist status: orphaned (human review only — never CI)")
+                   help="persist status: orphaned (records who ran it; advisory, "
+                        "only a signed scar needs a presence touch)")
+    _add_reviewer(p)
     p.add_argument("--id", type=int, default=None,
                    help="with --apply: the detected scar id to persist")
     p.add_argument("--reason", default="anchors no longer resolve",
@@ -3994,7 +4011,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --apply: the scar id whose eligible anchors to rewrite")
     p.add_argument("--apply", action="store_true",
                    help="rewrite ONE scar's single-high-confidence dead anchors "
-                        "(human review only — never CI; never flips status)")
+                        "(records who ran it; never flips status)")
+    _add_reviewer(p)
     p.add_argument("--json", action="store_true",
                    help="emit machine-readable JSON (list and --apply; a refusal is "
                         "{\"error\": ...})")

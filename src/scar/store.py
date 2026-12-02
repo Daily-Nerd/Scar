@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import presence
+from .actor import Actor, has_stamp, stamp_note
 from .atomic import atomic_write_text
 from .lint import lint_text
 from .model import (LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError, Scar,
@@ -133,14 +134,14 @@ class SignedRecordWouldChange(ValueError):
 class UnrecordedRewrite(Exception):
     """A write would change a scar's record or status and add no evidence note
     (#311). Every tool that rewrites what a scar says leaves a dated note
-    saying so; this is raised for a code path that forgot, so it is a bug in
+    saying so and who did it (#442); this is raised for a code path that forgot, so it is a bug in
     Scar, not a refusal a person acts on. Nothing is written."""
 
     def __init__(self, scar_id: int | None):
         self.scar_id = scar_id
         super().__init__(
             f"scar {scar_id}: this rewrite changes the record or status and appends "
-            "no evidence note, so nothing was written")
+            "no evidence note naming who did it, so nothing was written")
 
 
 def _noted_state(scar: Scar) -> tuple[str | None, str]:
@@ -151,9 +152,11 @@ def _noted_state(scar: Scar) -> tuple[str | None, str]:
 
 def _appends_evidence(old: Scar, new: Scar) -> bool:
     """True when *new* keeps every evidence entry of *old*, in order, and adds
-    at least one."""
+    at least one that names who did it (#442): an entry carrying the actor
+    stamp. A note with no actor is not a record of the write."""
     kept = len(old.evidence)
-    return len(new.evidence) > kept and new.evidence[:kept] == old.evidence
+    return (len(new.evidence) > kept and new.evidence[:kept] == old.evidence
+            and any(has_stamp(e) for e in new.evidence[kept:]))
 
 
 def act_matches_record(scar: Scar) -> bool | None:
@@ -168,10 +171,11 @@ def act_matches_record(scar: Scar) -> bool | None:
     return signed == record_hash(scar)
 
 
-def with_evidence_note(text: str, note: str) -> str:
+def with_evidence_note(text: str, note: str, actor: Actor) -> str:
     """`text` with *note* appended as a new evidence entry, built in memory
-    and written nowhere (#434). The one owner of how a note is added: parse,
-    append, reserialize through Scar.to_text(), so an existing evidence: list
+    and written nowhere (#434). The one owner of how a note is added: stamp it
+    with the actor (#442), parse, append, reserialize through Scar.to_text(),
+    so an existing evidence: list
     keeps its entries and a scar with none gets one. append_evidence_note
     writes this text; a tool that signs the scar builds it first and writes
     once, last. The line ending of the file is kept, as with_act keeps it: a
@@ -179,7 +183,7 @@ def with_evidence_note(text: str, note: str) -> str:
     for text that is not a scar."""
     crlf = text.startswith("---\r\n")
     scar = parse_scar_text(text.replace("\r\n", "\n") if crlf else text)
-    scar.evidence.append(note)
+    scar.evidence.append(stamp_note(note, actor))
     out = scar.to_text()
     return out.replace("\n", "\r\n") if crlf else out
 
@@ -529,7 +533,8 @@ class ScarStore:
                 out.append(p)
         return out
 
-    def archive_candidate(self, candidate: Path, reason: str, date: str) -> Path:
+    def archive_candidate(self, candidate: Path, reason: str, date: str,
+                          actor: Actor) -> Path:
         """Retire a candidate in place: same file, same name, status archived,
         reason recorded as an evidence note (as transition() does for numbered
         scars). It stays in candidates/ so its history sits next to its
@@ -538,7 +543,7 @@ class ScarStore:
         scar = self._parse_candidate_file(candidate)
         _check_transition(scar.status, "archived")
         scar.status = "archived"
-        scar.evidence.append(f"note: archived {date}: {reason}")
+        scar.evidence.append(stamp_note(f"note: archived {date}: {reason}", actor))
         candidate.write_text(scar.to_text(), encoding="utf-8")
         return candidate
 
@@ -585,9 +590,10 @@ class ScarStore:
                 if any(rel.startswith(p.rstrip("/")) or p.rstrip("/").startswith(rel)
                        for p in s.path_anchors)]
 
-    def transition(self, scar_id: int, new_status: str, reason: str, date: str) -> Path:
+    def transition(self, scar_id: int, new_status: str, reason: str, date: str,
+                   *, actor: Actor) -> Path:
         """Flip a scar's status in place, appending the reason as an evidence
-        note. The file keeps its name and id — archived/challenged scars stay
+        note stamped with who did it (#442). The file keeps its name and id: archived/challenged scars stay
         findable (`scar why`); orphaned != deleted, ever."""
         for f, s in self.parsed():
             if s.id == scar_id:
@@ -598,12 +604,12 @@ class ScarStore:
                 except ValueError as exc:
                     raise ValueError(f"scar #{scar_id}: {exc}") from None
                 s.status = new_status
-                s.evidence.append(f"note: {new_status} {date}: {reason}")
+                s.evidence.append(stamp_note(f"note: {new_status} {date}: {reason}", actor))
                 write_active_scar(f, s.to_text())
                 return f
         raise ValueError(f"no scar with id {scar_id}")
 
-    def append_evidence_note(self, scar_id: int, note: str) -> Path:
+    def append_evidence_note(self, scar_id: int, note: str, actor: Actor) -> Path:
         """Append *note* as a new evidence entry on a scar, leaving status
         and every other field untouched. Same parse -> append -> reserialize
         mechanism transition() uses for its own note (#296): an existing
@@ -612,7 +618,7 @@ class ScarStore:
         rendering (nothing here special-cases either shape)."""
         for f, s in self.parsed():
             if s.id == scar_id:
-                write_active_scar(f, with_evidence_note(read_scar_text(f), note))
+                write_active_scar(f, with_evidence_note(read_scar_text(f), note, actor))
                 return f
         raise ValueError(f"no scar with id {scar_id}")
 

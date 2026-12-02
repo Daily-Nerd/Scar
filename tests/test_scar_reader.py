@@ -5,6 +5,7 @@ dropped without a word and never a crash. A file that is not valid UTF-8 is an
 unparseable scar, the same as one with no frontmatter.
 """
 import ast
+from scar.actor import Actor
 import json
 import subprocess
 from pathlib import Path
@@ -146,7 +147,7 @@ def test_write_gate_overwrites_an_undecodable_file_like_an_unparseable_one(repo)
 def test_apply_anchor_rewrites_on_an_undecodable_file_raises_parse_error(repo):
     bad = _bad(repo, "0001-bad.fence.md")
     with pytest.raises(ParseError):
-        renames.apply_anchor_rewrites(bad, [("path", "a", "b", "note: x")])
+        renames.apply_anchor_rewrites(bad, [("path", "a", "b", "note: x")], Actor("t", "explicit"))
 
 
 # ---------------------------------------------------------------------------

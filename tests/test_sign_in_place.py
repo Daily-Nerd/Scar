@@ -4,6 +4,7 @@ Everything runs against the strict fake signer and checker from test_resign.
 The real programs are never run.
 """
 import base64
+from scar.actor import Actor, has_stamp
 import json
 
 import pytest
@@ -318,8 +319,10 @@ def test_fix_renames_note_is_written_with_the_new_act_and_shown_to_the_signer(
     note = (f'note: fix-renames {clock.today()}: path '
             'src/old_home.py -> src/new_home.py (git -M)')
     for sid in (9, 10, 11):
-        assert parse_scar_text(renamed[sid].read_text()).evidence[-1] == note
-    assert parse_scar_text(renamed[10].read_text()).evidence == before + [note]
+        last = parse_scar_text(renamed[sid].read_text()).evidence[-1]
+        assert last.startswith(note + " (by ") and has_stamp(last)
+    after = parse_scar_text(renamed[10].read_text()).evidence
+    assert after[:-1] == before and after[-1].startswith(note + " (by ")
     assert act_matches(renamed[10]) and act_matches(renamed[11])
     assert [o for o in order if isinstance(o, tuple)].count(("write", renamed[10].name)) == 1
     shown = [base64.b64decode(c["stdin_json"]["attachments"]["decision_b64"])
@@ -479,7 +482,7 @@ def test_fix_renames_config_problem_refuses_signed_and_fixes_unsigned(renamed, f
 def test_fix_renames_a_signed_scar_whose_anchor_line_does_not_change_is_left_unfixed(
         renamed, fakes, monkeypatch, capsys):
     signer, _ = fakes
-    monkeypatch.setattr(cli, "anchor_rewrites_text", lambda text, rewrites: text)
+    monkeypatch.setattr(cli, "anchor_rewrites_text", lambda text, rewrites, actor: text)
     before = {sid: renamed[sid].read_bytes() for sid in (10, 11)}
     assert main(["orphan", "--fix-renames", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
@@ -546,9 +549,9 @@ def test_with_evidence_note_matches_what_append_evidence_note_writes(tmp_path):
                  "created: 2026-11-01\nauthors: [\"claude-code\"]\nanchors:\n  - path: src/x.py\n"
                  "evidence:\n  - issue: 5\nstatus: active\n---\n\nBody.\n")
     before = f.read_text()
-    built = with_evidence_note(before, "note: pinned")
+    built = with_evidence_note(before, "note: pinned", Actor("t", "explicit"))
     assert f.read_text() == before
-    ScarStore(tmp_path, tmp_path / ".scars").append_evidence_note(1, "note: pinned")
+    ScarStore(tmp_path, tmp_path / ".scars").append_evidence_note(1, "note: pinned", Actor("t", "explicit"))
     assert f.read_text() == built
     assert "note: pinned" in built and "issue: 5" in built
 

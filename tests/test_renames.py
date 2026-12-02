@@ -7,6 +7,7 @@ silently dropped expires/evidence on a full reserialize).
 """
 
 from __future__ import annotations
+from scar.actor import Actor
 
 import subprocess
 from pathlib import Path
@@ -265,14 +266,14 @@ def test_apply_rename_fix_rewrites_the_anchor_and_records_a_fix_renames_note(tmp
 
     f = tmp_path / "scar.md"
     f.write_text(_SCAR_TEXT)
-    assert apply_rename_fix(f, {"src/old.py": "src/new.py"}, "2026-09-04") is True
+    assert apply_rename_fix(f, {"src/old.py": "src/new.py"}, "2026-09-04", Actor("t", "explicit")) is True
 
     after = parse_scar_text(f.read_text())
     assert after.path_anchors == ["src/new.py"]
     assert after.symbol_anchors == ["old_helper"]
     assert after.evidence == [
         "commit: abc1234",
-        'note: fix-renames 2026-09-04: path src/old.py -> src/new.py (git -M)']
+        'note: fix-renames 2026-09-04: path src/old.py -> src/new.py (git -M) (by t, explicit)']
     _unchanged_but_anchors_and_evidence(_SCAR_TEXT, f.read_text())
 
 
@@ -281,7 +282,7 @@ def test_apply_rename_fix_no_match_returns_false_and_writes_nothing(tmp_path):
 
     f = tmp_path / "scar.md"
     f.write_text(_SCAR_TEXT)
-    assert apply_rename_fix(f, {"src/nonexistent.py": "src/new.py"}, "2026-09-04") is False
+    assert apply_rename_fix(f, {"src/nonexistent.py": "src/new.py"}, "2026-09-04", Actor("t", "explicit")) is False
     assert f.read_text() == _SCAR_TEXT
 
 
@@ -293,19 +294,19 @@ def test_anchor_rewrites_text_notes_only_the_rewrites_that_changed_a_line():
         ("symbol", "old_helper", "new_helper", "note: sym"),
         ("path", "src/gone.py", "src/elsewhere.py", "note: never"),
         ("symbol", "src/old.py", "src/new.py", "note: wrong kind"),
-    ])
+    ], Actor("t", "explicit"))
     scar = parse_scar_text(out)
     assert scar.symbol_anchors == ["new_helper"]
     assert scar.path_anchors == ["src/old.py"]
-    assert scar.evidence == ["commit: abc1234", "note: sym"]
+    assert scar.evidence == ["commit: abc1234", "note: sym (by t, explicit)"]
     _unchanged_but_anchors_and_evidence(_SCAR_TEXT, out)
 
 
 def test_anchor_rewrites_text_returns_the_text_itself_when_nothing_changes():
     from scar.renames import anchor_rewrites_text
-    assert anchor_rewrites_text(_SCAR_TEXT, [("pattern", "src/old.py", "x", "note: n")]) \
+    assert anchor_rewrites_text(_SCAR_TEXT, [("pattern", "src/old.py", "x", "note: n")], Actor("t", "explicit")) \
         is _SCAR_TEXT
-    assert anchor_rewrites_text(_SCAR_TEXT, []) is _SCAR_TEXT
+    assert anchor_rewrites_text(_SCAR_TEXT, [], Actor("t", "explicit")) is _SCAR_TEXT
 
 
 def test_apply_anchor_rewrites_writes_anchors_and_notes_in_one_write(tmp_path, monkeypatch):
@@ -323,7 +324,7 @@ def test_apply_anchor_rewrites_writes_anchors_and_notes_in_one_write(tmp_path, m
     f.write_text(_SCAR_TEXT)
     assert renames_mod.apply_anchor_rewrites(f, [
         ("path", "src/old.py", "src/new.py", "note: p"),
-        ("symbol", "old_helper", "new_helper", "note: s")]) is True
+        ("symbol", "old_helper", "new_helper", "note: s")], Actor("t", "explicit")) is True
     assert len(writes) == 1
     assert "note: p" in writes[0] and "note: s" in writes[0]
     assert "- path: src/new.py" in writes[0] and "- symbol: new_helper" in writes[0]

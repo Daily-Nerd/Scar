@@ -1,6 +1,7 @@
 """ScarStore: discovery, listing, id assignment, promote, init."""
 
 from pathlib import Path
+from scar.actor import Actor
 
 import pytest
 
@@ -229,7 +230,7 @@ def test_template_documents_revives_if():
 
 
 # --- append_evidence_note (#296): reanchor --apply's write path, reusing
-# transition()'s parse -> append -> reserialize mechanism instead of a
+# transition(, actor=Actor("t", "explicit"))'s parse -> append -> reserialize mechanism instead of a
 # second YAML splicer. ---
 
 WITH_EVIDENCE = """\
@@ -274,35 +275,35 @@ _NOTE = 'note: "reanchored 2026-09-02: path a -> b (tier: high)"'
 def test_append_evidence_note_keeps_existing_entries(repo):
     (repo / ".scars" / "0001-x.deadend.md").write_text(WITH_EVIDENCE)
     store = ScarStore.discover(repo)
-    path = store.append_evidence_note(1, _NOTE)
+    path = store.append_evidence_note(1, _NOTE, Actor("t", "explicit"))
     text = path.read_text()
     assert "  - commit: abc1234" in text
-    assert f"  - {_NOTE}" in text
+    assert f"  - {_NOTE[:-1]} (by t, explicit)\"" in text
 
 
 def test_append_evidence_note_creates_evidence_block_when_absent(repo):
     (repo / ".scars" / "0002-y.deadend.md").write_text(NO_EVIDENCE)
     store = ScarStore.discover(repo)
-    path = store.append_evidence_note(2, _NOTE)
+    path = store.append_evidence_note(2, _NOTE, Actor("t", "explicit"))
     text = path.read_text()
     assert "evidence:" in text
-    assert f"  - {_NOTE}" in text
+    assert f"  - {_NOTE[:-1]} (by t, explicit)\"" in text
 
 
 def test_append_evidence_note_survives_parse_round_trip(repo):
     (repo / ".scars" / "0002-y.deadend.md").write_text(NO_EVIDENCE)
-    ScarStore.discover(repo).append_evidence_note(2, _NOTE)
+    ScarStore.discover(repo).append_evidence_note(2, _NOTE, Actor("t", "explicit"))
     reparsed = ScarStore.discover(repo)
     _, scar = next((f, s) for f, s in reparsed.parsed() if s.id == 2)
     # parse_scar_text unquotes evidence values the same way it does for
     # every other quoted field (pattern/violation/url): the wrapper is a
     # serialization detail, the note text itself is what must survive.
-    assert 'note: reanchored 2026-09-02: path a -> b (tier: high)' in scar.evidence
+    assert 'note: reanchored 2026-09-02: path a -> b (tier: high) (by t, explicit)' in scar.evidence
 
 
 def test_append_evidence_note_unknown_id_raises(repo):
     with pytest.raises(ValueError):
-        ScarStore.discover(repo).append_evidence_note(99, _NOTE)
+        ScarStore.discover(repo).append_evidence_note(99, _NOTE, Actor("t", "explicit"))
 
 
 # --- #352: one canonical active filename -----------------------------------
@@ -483,7 +484,7 @@ def test_transition_rejects_a_move_the_table_does_not_allow(repo):
     store = ScarStore.discover(repo)
     before = f.read_bytes()
     with pytest.raises(ValueError, match="archived"):
-        store.transition(1, "challenged", reason="r", date="2026-06-12")
+        store.transition(1, "challenged", reason="r", date="2026-06-12", actor=Actor("t", "explicit"))
     assert f.read_bytes() == before
 
 
@@ -497,7 +498,7 @@ def test_archive_candidate_keeps_file_records_reason_and_blocks_promote(repo):
     cand = repo / ".scars" / "candidates" / "tried-x.md"
     cand.write_text(CANDIDATE)
     store = ScarStore.discover(repo)
-    path = store.archive_candidate(cand, reason="obsolete", date="2026-06-12")
+    path = store.archive_candidate(cand, reason="obsolete", date="2026-06-12", actor=Actor("t", "explicit"))
     assert path == cand and cand.exists()
     text = cand.read_text()
     assert "status: archived" in text and "archived 2026-06-12: obsolete" in text

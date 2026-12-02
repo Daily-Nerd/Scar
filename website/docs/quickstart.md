@@ -73,7 +73,7 @@ For every other runtime — MCP hosts, Codex, Cursor, opencode, plain git — se
 
 ## Knowledge lifecycle
 
-Nothing expires automatically; retiring knowledge is a human decision with the same governance as promotion:
+Nothing expires automatically; retiring knowledge is a decision someone makes with a command, and each one records who ran it in the scar's evidence note (`--reviewer`, else your git user name). That record is advisory: only a signed scar needs a presence touch.
 
 ```bash
 scar challenge 3 --reason "vendor fixed the rate limiter"   # dispute: still fires, marked disputed

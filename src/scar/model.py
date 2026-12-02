@@ -180,7 +180,7 @@ class Scar:
         lines += [f"  - command: {_quote(c)}" for c in self.command_anchors]
         if self.evidence:
             lines.append("evidence:")
-            lines += [f"  - {e}" for e in self.evidence]
+            lines += [f"  - {_evidence_line(e)}" for e in self.evidence]
         if (self.expires_condition or self.review_after
                 or self.review_after_firings is not None):
             lines.append("expires:")
@@ -236,6 +236,19 @@ def _strip_inline_comment(value: str) -> str:
     if '"' not in value and "'" not in value:
         value = re.sub(r"\s+#.*$", "", value).rstrip()
     return value
+
+
+def _evidence_line(entry: str) -> str:
+    """An evidence entry as written. One that parsing would cut at a ' #' (the
+    inline-comment strip) is wrapped in the one quote pair, so it reads back
+    whole: a note recording "module deleted in #99" kept only "module deleted
+    in" the next time the file was read, and with it the actor stamp #442 puts
+    at the note's end. Entries with quotes already are left as they are: the
+    strip skips them."""
+    kind, sep, value = entry.partition(": ")
+    if sep and '"' not in value and "'" not in value and _strip_inline_comment(value) != value:
+        return f"{kind}: {_quote(value)}"
+    return entry
 
 
 def _field(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:

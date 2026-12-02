@@ -1,5 +1,6 @@
 """One write gate for active scar files (#412)."""
 import ast
+from scar.actor import Actor
 import base64
 import json
 import shutil
@@ -40,9 +41,9 @@ def test_transition_and_note_leave_the_record_of_every_real_scar_unchanged(
     path = root / ".scars" / name
     before = record_hash(parse_scar_text(path.read_text(encoding="utf-8")))
     store = ScarStore(root, root / ".scars")
-    store.append_evidence_note(scar_id, "note: pinned 2026-11-20: check")
+    store.append_evidence_note(scar_id, "note: pinned 2026-11-20: check", Actor("t", "explicit"))
     assert record_hash(parse_scar_text(path.read_text(encoding="utf-8"))) == before
-    store.transition(scar_id, "challenged", "pin", "2026-11-20")
+    store.transition(scar_id, "challenged", "pin", "2026-11-20", actor=Actor("t", "explicit"))
     assert record_hash(parse_scar_text(path.read_text(encoding="utf-8"))) == before
 
 
@@ -97,7 +98,7 @@ def test_signed_scar_anchor_rewrite_is_refused_and_leaves_bytes_alone(repo):
     p = write_scar(repo, 7)
     before = p.read_bytes()
     with pytest.raises(SignedRecordWouldChange) as exc:
-        renames.apply_anchor_rewrites(p, _REWRITE)
+        renames.apply_anchor_rewrites(p, _REWRITE, Actor("t", "explicit"))
     assert exc.value.scar_id == 7
     assert "scar 7" in str(exc.value) and "signed" in str(exc.value)
     assert p.read_bytes() == before
@@ -105,7 +106,7 @@ def test_signed_scar_anchor_rewrite_is_refused_and_leaves_bytes_alone(repo):
 
 def test_unsigned_scar_anchor_rewrite_is_written(repo):
     p = write_scar(repo, 1, act=None)
-    assert renames.apply_anchor_rewrites(p, _REWRITE) is True
+    assert renames.apply_anchor_rewrites(p, _REWRITE, Actor("t", "explicit")) is True
     assert "- path: src/y.py" in p.read_text()
 
 
@@ -135,14 +136,14 @@ def test_a_status_change_with_no_new_evidence_note_is_refused(repo):
 
 def test_an_anchor_change_that_appends_a_note_is_written(repo):
     p = write_scar(repo, 5, act=None)
-    new_text = with_evidence_note(_moved_anchor_text(p), 'note: "moved 2026-11-20"')
+    new_text = with_evidence_note(_moved_anchor_text(p), 'note: "moved 2026-11-20"', Actor("t", "explicit"))
     write_active_scar(p, new_text)
     assert p.read_text() == new_text
 
 
 def test_an_anchor_change_that_swaps_a_note_instead_of_adding_one_is_refused(repo):
     p = write_scar(repo, 5, act=None)
-    ScarStore(repo, repo / ".scars").append_evidence_note(5, "note: first")
+    ScarStore(repo, repo / ".scars").append_evidence_note(5, "note: first", Actor("t", "explicit"))
     before = p.read_bytes()
     swapped = _moved_anchor_text(p).replace("note: first", "note: second")
     with pytest.raises(UnrecordedRewrite):
@@ -153,11 +154,11 @@ def test_an_anchor_change_that_swaps_a_note_instead_of_adding_one_is_refused(rep
 def test_an_anchor_change_that_adds_a_note_but_drops_an_old_one_is_refused(repo):
     p = write_scar(repo, 5, act=None)
     store = ScarStore(repo, repo / ".scars")
-    store.append_evidence_note(5, "note: first")
-    store.append_evidence_note(5, "note: second")
+    store.append_evidence_note(5, "note: first", Actor("t", "explicit"))
+    store.append_evidence_note(5, "note: second", Actor("t", "explicit"))
     before = p.read_bytes()
     dropped = _moved_anchor_text(p).replace("note: first", "note: third")
-    dropped = with_evidence_note(dropped.replace("  - note: second\n", ""), "note: fourth")
+    dropped = with_evidence_note(dropped.replace("  - note: second\n", ""), "note: fourth", Actor("t", "explicit"))
     with pytest.raises(UnrecordedRewrite):
         write_active_scar(p, dropped)
     assert p.read_bytes() == before
@@ -166,9 +167,9 @@ def test_an_anchor_change_that_adds_a_note_but_drops_an_old_one_is_refused(repo)
 def test_with_evidence_note_keeps_a_crlf_file_all_crlf(repo):
     p = write_scar(repo, 5, act=None)
     crlf = p.read_text().replace("\n", "\r\n")
-    out = with_evidence_note(crlf, "note: n")
+    out = with_evidence_note(crlf, "note: n", Actor("t", "explicit"))
     assert "\n" not in out.replace("\r\n", "")
-    assert parse_scar_text(out).evidence == ["note: n"]
+    assert parse_scar_text(out).evidence == ["note: n (by t, explicit)"]
 
 
 def test_a_rewrite_outside_record_and_status_needs_no_note(repo):
@@ -180,8 +181,8 @@ def test_a_rewrite_outside_record_and_status_needs_no_note(repo):
 def test_signed_scar_transition_and_note_are_written_and_act_still_matches(repo):
     p = write_scar(repo, 1)
     store = ScarStore(repo, repo / ".scars")
-    store.append_evidence_note(1, "note: a")
-    store.transition(1, "challenged", "why", "2026-11-20")
+    store.append_evidence_note(1, "note: a", Actor("t", "explicit"))
+    store.transition(1, "challenged", "why", "2026-11-20", actor=Actor("t", "explicit"))
     scar = parse_scar_text(p.read_text())
     assert scar.status == "challenged"
     assert scar.promotion_act
@@ -192,14 +193,14 @@ def test_signed_scar_transition_and_note_are_written_and_act_still_matches(repo)
 @pytest.mark.parametrize("act", ["stale", "not-a-jws"])
 def test_already_stale_or_malformed_act_scar_stays_archivable(repo, act):
     p = write_scar(repo, 1, act=act)
-    ScarStore(repo, repo / ".scars").transition(1, "archived", "done", "2026-11-20")
+    ScarStore(repo, repo / ".scars").transition(1, "archived", "done", "2026-11-20", actor=Actor("t", "explicit"))
     assert parse_scar_text(p.read_text()).status == "archived"
 
 
 @pytest.mark.parametrize("act", ["stale", "not-a-jws"])
 def test_already_stale_or_malformed_act_scar_anchor_rewrite_still_writes(repo, act):
     p = write_scar(repo, 1, act=act)
-    assert renames.apply_anchor_rewrites(p, _REWRITE) is True
+    assert renames.apply_anchor_rewrites(p, _REWRITE, Actor("t", "explicit")) is True
 
 
 def test_dropping_the_act_line_while_the_record_is_unchanged_is_refused(repo):
@@ -236,7 +237,7 @@ def _with_act_line(text, act):
 
 def test_changed_record_with_a_new_act_made_for_it_is_written(repo):
     p = write_scar(repo, 4)
-    moved = with_evidence_note(_moved_anchor_text(p), 'note: "moved 2026-11-20"')
+    moved = with_evidence_note(_moved_anchor_text(p), 'note: "moved 2026-11-20"', Actor("t", "explicit"))
     new_text = _with_act_line(moved, _act_for(moved))
     write_active_scar(p, new_text)
     assert p.read_text() == new_text

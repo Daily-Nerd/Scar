@@ -1,0 +1,78 @@
+"""Who did it (#442). One place decides who the actor of a lifecycle write is,
+and one place says how that is written into an evidence note.
+
+Promote records `promoted_by` and `promoted_by_source`. Every other write that
+changes a scar's status or record (challenge, reactivate, archive, orphan
+--apply, reanchor --apply, orphan --fix-renames) records the same two facts in
+the evidence note it already appends, as a trailing stamp:
+
+    (by <name>, <source>)
+
+`source` is one of the values promoted_by_source has: `explicit` (the name was
+typed with --reviewer), `git-config-interactive` (read from git config while
+stdin is a terminal) or `git-config` (read from git config with no terminal,
+which may be an unattended run), plus `unresolved` when no name could be had.
+The stamp is a record, not a check: only a signed scar needs a presence touch.
+
+Stdlib only: the parser and the hooks import the store, which imports this.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+SOURCES = ("explicit", "git-config-interactive", "git-config", "unresolved")
+
+# A stamp as written: "(by <name>, <source>)" at the end of the note text, or
+# just before the closing quote of a quoted note.
+STAMP_RE = re.compile(r"\(by [^()]+, (?:" + "|".join(SOURCES) + r")\)\"?\s*$")
+
+
+@dataclass(frozen=True)
+class Actor:
+    """Who a write is attributed to. `name` is "" and `source` None when
+    neither --reviewer nor git config gave a name (promote's old behavior:
+    no reviewer recorded); a note still stamps that case, as unresolved."""
+    name: str = ""
+    source: str | None = None
+
+    @property
+    def from_git(self) -> bool:
+        return self.source in ("git-config", "git-config-interactive")
+
+    @property
+    def label(self) -> str:
+        """The text inside the stamp. A name is flattened to one line with
+        nothing in it that the note's own syntax would read: quotes, a
+        comment marker, parentheses."""
+        name = " ".join(self.name.replace('"', "'").replace("#", "").split())
+        name = name.translate({ord("("): "[", ord(")"): "]"}).strip(", ")
+        return f"by {name or 'unknown'}, {self.source or 'unresolved'}"
+
+
+def resolve_actor(explicit: str, git_name: str, *, interactive: bool) -> Actor:
+    """The one rule for "who": the explicit name if given, else the git
+    identity (git-config-interactive when a person is at a terminal,
+    git-config otherwise), else nobody. The caller reads git and the terminal;
+    this only decides."""
+    if explicit:
+        return Actor(explicit, "explicit")
+    if git_name:
+        return Actor(git_name, "git-config-interactive" if interactive else "git-config")
+    return Actor()
+
+
+def stamp_note(note: str, actor: Actor) -> str:
+    """*note* with the actor stamp at its end. A quoted note keeps its closing
+    quote last, so `note: "x"` becomes `note: "x (by A, explicit)"`. A note that
+    already ends in a stamp is returned as it is, so stamping twice is not a
+    second claim."""
+    if STAMP_RE.search(note):
+        return note
+    if note.endswith('"') and note.count('"') >= 2:
+        return f'{note[:-1]} ({actor.label})"'
+    return f"{note} ({actor.label})"
+
+
+def has_stamp(entry: str) -> bool:
+    return STAMP_RE.search(entry) is not None
