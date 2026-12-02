@@ -215,6 +215,7 @@ The workflow checks out your repository with `fetch-depth: 0` (evidence reachabi
 | `sweep` | boolean | `false` | Also run `scar sweep --exit-code`: every armed `violation:` pattern over the whole tree. Runs even when lint failed. |
 | `review-queue` | boolean | `false` | Keep one rolling issue in sync with `scar lint --review-queue` (see [Review queue](#review-queue)). The calling job must grant `issues: write`. |
 | `timezone` | string | empty (UTC) | `TZ` used to compare `review_after` dates. |
+| `runs-on` | string (JSON) | `'"ubuntu-latest"'` | Runner for every job, as a JSON value: one label or a list. For a self-hosted runner pass `runs-on: '["self-hosted", "linux"]'`. |
 
 A called workflow can never have more token permissions than its caller grants. The lint job asks only for `contents: read`. The review queue job asks for nothing and uses the calling job's token as given, so a caller that never enables the queue never has to grant `issues: write`.
 
