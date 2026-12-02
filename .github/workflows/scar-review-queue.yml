@@ -17,5 +17,5 @@ jobs:
       # No release-managed default exists (GITHUB_TOKEN cannot write workflow
       # files), so this pin is bumped by hand with each release. The workflow
       # installs from PyPI, so it cannot run the checkout's own code.
-      scar-version: '0.35.0'
+      scar-version: '0.36.0'
       review-queue: true
