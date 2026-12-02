@@ -2472,7 +2472,7 @@ def test_reanchor_apply_note_uses_symbol_anchor_kind_word(tmp_path, monkeypatch,
     after = f.read_text()
     assert "  - symbol: src/mod.py::new_helper" in after
     note = ('  - note: "reanchored 2026-09-02: symbol old_helper -> '
-            'src/mod.py::new_helper (tier: high)"')
+            'src/mod.py::new_helper (tier: high) (by t, git-config)"')
     assert note in after
 
 
