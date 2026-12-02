@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.37.1](https://github.com/Daily-Nerd/Scar/compare/v0.37.0...v0.37.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **store:** every scar rewrite keeps the file's line endings ([#466](https://github.com/Daily-Nerd/Scar/issues/466)) ([6d2c635](https://github.com/Daily-Nerd/Scar/commit/6d2c635b311a1767ba381a4181e380438ff4f541)), closes [#464](https://github.com/Daily-Nerd/Scar/issues/464)
+* **text:** no em-dashes in shipped text, and the name written as Scar ([#475](https://github.com/Daily-Nerd/Scar/issues/475)) ([ad51713](https://github.com/Daily-Nerd/Scar/commit/ad51713f70424369754169b2d64ed50d1f3ca362))
+
+
+### Documentation
+
+* call it Scar and use one tagline everywhere ([#474](https://github.com/Daily-Nerd/Scar/issues/474)) ([fb9a3a5](https://github.com/Daily-Nerd/Scar/commit/fb9a3a544b49f43fd8f032f370b13389d7ae2318))
+* **site:** a designed front page, visual system and README ([#470](https://github.com/Daily-Nerd/Scar/issues/470)) ([613b909](https://github.com/Daily-Nerd/Scar/commit/613b9091e5112529d6ab1f53edf0fda8c702ad93))
+
 ## [0.37.0](https://github.com/Daily-Nerd/Scar/compare/v0.36.0...v0.37.0) (2026-12-02)
 
 

@@ -1,6 +1,6 @@
 [project]
 name = "scar-cli"
-version = "0.37.0"
+version = "0.37.1"
 description = "Pin what went wrong to the code it went wrong in: deadends, fences and landmines, anchored to the code they protect"
 readme = "README.md"
 requires-python = ">=3.10"
