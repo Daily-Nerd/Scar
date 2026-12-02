@@ -497,13 +497,21 @@ EM_DASH = "—"
 SITE = ROOT / "website"
 
 
+# Written at build time from other files (gitignored). Their sources are
+# checked instead: CHANGELOG.md history is release-please's and stays verbatim,
+# and the front page's scars are checked in test_front_page_scars_show_no_em_dash.
+GENERATED = [SITE / "docs" / "changelog.md", SITE / "src" / "generated"]
+
+
 def _public_copy() -> list[Path]:
     """README and every source file of the docs site that a reader sees."""
     files = [ROOT / "README.md", STATIC / "llms.txt"]
     for folder in (SITE / "docs", SITE / "src"):
         files += sorted(
             p for p in folder.rglob("*")
-            if p.is_file() and p.suffix in {".md", ".mdx", ".tsx", ".ts", ".css", ".json"}
+            if p.is_file()
+            and p.suffix in {".md", ".mdx", ".tsx", ".ts", ".css", ".json"}
+            and not any(p == g or g in p.parents for g in GENERATED)
         )
     return files
 
@@ -517,3 +525,45 @@ def test_public_copy_has_no_em_dash():
     ]
     assert not offenders, "em-dash in public copy:\n" + "\n".join(offenders)
 
+
+# --- #469: one install sequence ----------------------------------------------
+#
+# The install steps were typed by hand in three places and drifted: the
+# quickstart never mentioned `scar skill install`. The front page renders
+# website/src/data/install-steps.json; the two Markdown copies are held to it.
+
+INSTALL_STEPS = SITE / "src" / "data" / "install-steps.json"
+FRONT_PAGE_SOURCES = [SITE / "src" / "pages" / "index.tsx", *sorted((SITE / "src" / "components").rglob("*.tsx"))]
+
+
+def _install_commands() -> list[str]:
+    data = json.loads(INSTALL_STEPS.read_text(encoding="utf-8"))
+    return [command for group in data["groups"] for step in group for command in step["run"]]
+
+
+def _missing_in_order(text: str, commands: list[str]) -> list[str]:
+    """Commands that do not appear in ``text`` in the given order."""
+    missing, cursor = [], 0
+    for command in commands:
+        found = text.find(command, cursor)
+        if found == -1:
+            missing.append(command)
+        else:
+            cursor = found + len(command)
+    return missing
+
+
+def test_install_sequence_wires_hooks_and_the_authoring_skill():
+    commands = _install_commands()
+    assert "scar hook install" in commands
+    assert "scar skill install" in commands
+
+
+def test_readme_and_quickstart_follow_the_install_sequence():
+    commands = _install_commands()
+    for path in (ROOT / "README.md", SITE / "docs" / "quickstart.md"):
+        missing = _missing_in_order(path.read_text(encoding="utf-8"), commands)
+        assert not missing, (
+            f"{path.relative_to(ROOT)} lacks, or reorders, install steps {missing}; "
+            "website/src/data/install-steps.json is the sequence"
+        )

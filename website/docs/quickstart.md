@@ -63,6 +63,14 @@ scar hook status
 
 Hooks are advisory, never blocking, and installed only by this explicit command. `scar hook uninstall` stops all automatic injection while keeping `.scars/` intact.
 
+Then give the agent the authoring skill, so the scars it drafts arrive as well-formed candidates:
+
+```bash
+scar skill install
+```
+
+It writes the scar-authoring skill (when a lesson deserves a scar, the candidates-only write path, the frontmatter and regex rules that silently break a scar) to the skills directory of each host it detects, asking which ones first. The Claude Code plugin already ships the skill, so the command skips Claude when the plugin is present. See [where it writes](./agents.md#where-scar-skill-install-writes) for which hosts are confirmed to load it, and re-run it after an upgrade: the installed skill is a static copy.
+
 Windsurf gets the same push injection through Cascade hooks, with one bounced action per firing, since Cascade has no non-blocking channel into the model:
 
 ```bash
