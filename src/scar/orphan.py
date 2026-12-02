@@ -81,9 +81,9 @@ class SymbolDriftFinding:
 class RevivalFinding:
     """An ARCHIVED scar whose revives_if predicate matches the tree again (#205).
 
-    Advisory and human-gated by construction: the hazard's precondition came
-    back, so the scar is surfaced for re-promotion. Never auto-rearms — the
-    same rule that keeps promotion human keeps resurrection human.
+    Advisory by construction: the hazard's precondition came back, so the
+    scar is surfaced for re-promotion. Never auto-rearms: resurrection goes
+    through a new candidate and `scar promote`, which records who promoted it.
     """
     scar_id: int | None
     predicate: str

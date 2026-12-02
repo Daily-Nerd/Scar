@@ -6,7 +6,7 @@ fact: the guarded code is not being protected, it is being stepped around.
 count into a flag on the scar itself, where a maintainer actually looks.
 
 Scope, deliberately narrow: this reports. It never archives, challenges or
-rewrites a scar — ADR-4 keeps lifecycle transitions human.
+rewrites a scar, and never moves a status (ADR-4).
 """
 
 from __future__ import annotations

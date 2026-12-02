@@ -1,0 +1,249 @@
+"""Every write that changes a scar's status or record says who did it (#442).
+
+One module decides who "who" is (scar.actor); the store's write path refuses a
+status or record change whose note carries no actor stamp; and a table over
+every lifecycle edge and every command that rewrites a scar proves a new
+command cannot skip it.
+"""
+import subprocess
+
+import pytest
+
+from scar.actor import Actor, has_stamp, resolve_actor, stamp_note
+from scar.cli import main
+from scar.lint import lint_text
+from scar.model import LIFECYCLE_TRANSITIONS, STATUSES, Scar, parse_scar_text
+from scar.store import (PROMOTE_ONLY, ScarStore, UnrecordedRewrite, init_scars,
+                        with_evidence_note, write_active_scar)
+from test_cli import (CANDIDATE, ORPHAN_SCAR, _git_repo_with_renamed_anchor, _init_bare_git,
+                      _pad, _reanchor_scar)
+from test_cli import _git as git
+
+ANA = Actor("Ana", "explicit")
+
+
+# --- the one place that decides who -------------------------------------------
+
+def test_explicit_name_wins_over_git():
+    assert resolve_actor("Ana", "gitname", interactive=True) == Actor("Ana", "explicit")
+
+
+def test_git_name_is_interactive_only_with_a_terminal():
+    assert resolve_actor("", "g", interactive=True) == Actor("g", "git-config-interactive")
+    assert resolve_actor("", "g", interactive=False) == Actor("g", "git-config")
+
+
+def test_nobody_resolves_to_the_empty_actor():
+    assert resolve_actor("", "", interactive=True) == Actor()
+    assert Actor().from_git is False
+
+
+def test_stamp_plain_and_quoted_notes():
+    assert stamp_note("note: active 2026-12-01: why", ANA) == \
+        "note: active 2026-12-01: why (by Ana, explicit)"
+    assert stamp_note('note: "reanchored 2026-12-01: path a -> b (tier: high)"', ANA) == \
+        'note: "reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)"'
+
+
+def test_stamp_is_idempotent_and_detectable():
+    once = stamp_note("note: x", ANA)
+    assert stamp_note(once, Actor("Bob", "explicit")) == once
+    assert has_stamp(once) and not has_stamp("note: x")
+
+
+def test_unresolved_actor_is_still_stamped():
+    assert stamp_note("note: x", Actor()) == "note: x (by unknown, unresolved)"
+
+
+def test_hostile_name_cannot_break_the_note():
+    out = stamp_note("note: x", Actor('A "b" (c) # d\ne', "explicit"))
+    assert "\n" not in out and has_stamp(out)
+    assert parse_scar_text(Scar(id=1, evidence=[out]).to_text()).evidence == [out]
+
+
+# --- the write path -----------------------------------------------------------
+
+def _store(tmp_path, monkeypatch, text=None):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    init_scars(tmp_path)
+    (tmp_path / ".scars" / "0001-a.deadend.md").write_text(text or ORPHAN_SCAR, encoding="utf-8")
+    return ScarStore.discover(tmp_path)
+
+
+def test_gate_refuses_a_status_change_with_an_unstamped_note(tmp_path, monkeypatch):
+    _store(tmp_path, monkeypatch)
+    path = tmp_path / ".scars" / "0001-a.deadend.md"
+    scar = parse_scar_text(path.read_text())
+    scar.status = "challenged"
+    scar.evidence.append("note: challenged 2026-12-01: why")
+    before = path.read_text()
+    with pytest.raises(UnrecordedRewrite):
+        write_active_scar(path, scar.to_text())
+    assert path.read_text() == before
+
+
+def test_gate_refuses_a_record_change_with_an_unstamped_note(tmp_path, monkeypatch):
+    _store(tmp_path, monkeypatch)
+    path = tmp_path / ".scars" / "0001-a.deadend.md"
+    scar = parse_scar_text(path.read_text())
+    scar.path_anchors = ["src/else.py"]
+    scar.evidence.append('note: "moved"')
+    with pytest.raises(UnrecordedRewrite):
+        write_active_scar(path, scar.to_text())
+
+
+def test_with_evidence_note_stamps_what_it_appends():
+    out = with_evidence_note(ORPHAN_SCAR, "note: n", ANA)
+    assert parse_scar_text(out).evidence[-1] == "note: n (by Ana, explicit)"
+
+
+def _edges():
+    return [(old, new) for old, moves in LIFECYCLE_TRANSITIONS.items() for new in moves
+            if (old, new) not in PROMOTE_ONLY and old != "candidate"]
+
+
+@pytest.mark.parametrize("old,new", _edges())
+def test_transition_stamps_the_actor_on_every_lifecycle_edge(tmp_path, monkeypatch, old, new):
+    assert old in STATUSES
+    store = _store(tmp_path, monkeypatch,
+                   ORPHAN_SCAR.replace("status: active", f"status: {old}"))
+    store.transition(1, new, "because", "2026-12-01", actor=ANA)
+    scar = parse_scar_text((tmp_path / ".scars" / "0001-a.deadend.md").read_text())
+    assert scar.status == new
+    assert scar.evidence[-1] == f"note: {new} 2026-12-01: because (by Ana, explicit)"
+
+
+def test_transition_requires_an_actor(tmp_path, monkeypatch):
+    store = _store(tmp_path, monkeypatch)
+    with pytest.raises(TypeError):
+        store.transition(1, "challenged", "why", "2026-12-01")
+
+
+def test_archive_candidate_stamps_the_actor(tmp_path, monkeypatch):
+    store = _store(tmp_path, monkeypatch)
+    cand = tmp_path / ".scars" / "candidates" / "c.md"
+    cand.write_text(CANDIDATE, encoding="utf-8")
+    store.archive_candidate(cand, "no longer true", "2026-12-01", actor=ANA)
+    assert parse_scar_text(cand.read_text()).evidence[-1] == \
+        "note: archived 2026-12-01: no longer true (by Ana, explicit)"
+
+
+def test_old_notes_without_an_actor_still_parse_and_lint_clean():
+    text = ORPHAN_SCAR.replace("  - commit: abc1234\n",
+                               "  - commit: abc1234\n  - note: active 2026-01-01: old\n")
+    assert parse_scar_text(text).evidence[-1] == "note: active 2026-01-01: old"
+    assert [f for f in lint_text(text) if f.level == "error"] == []
+
+
+# --- every command that rewrites a scar ----------------------------------------
+
+def _note_of(path):
+    return parse_scar_text(path.read_text()).evidence[-1]
+
+
+def _setup_active(tmp_path, monkeypatch):
+    _store(tmp_path, monkeypatch)
+    return tmp_path / ".scars" / "0001-a.deadend.md"
+
+
+def _setup_challenged(tmp_path, monkeypatch):
+    p = _setup_active(tmp_path, monkeypatch)
+    p.write_text(ORPHAN_SCAR.replace("status: active", "status: challenged"), encoding="utf-8")
+    return p
+
+
+def _setup_candidate(tmp_path, monkeypatch):
+    _store(tmp_path, monkeypatch)
+    p = tmp_path / ".scars" / "candidates" / "c.md"
+    p.write_text(CANDIDATE, encoding="utf-8")
+    return p
+
+
+def _setup_fix_renames(tmp_path, monkeypatch):
+    _git_repo_with_renamed_anchor(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path / ".scars" / "0009-renamed.deadend.md"
+
+
+def _setup_reanchor(tmp_path, monkeypatch):
+    _init_bare_git(tmp_path)
+    init_scars(tmp_path)
+    content = ("def hello():\n    return 'world from old module'\n\n"
+               "def helper():\n    return 42\n")
+    (tmp_path / "src").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "src" / "old_module.py").write_text(content)
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "add old_module")
+    (tmp_path / "src" / "old_module.py").unlink()
+    (tmp_path / "src" / "new_module.py").write_text(content + _pad("b"))
+    f = tmp_path / ".scars" / "0024-moved.deadend.md"
+    f.write_text(_reanchor_scar(id=24, path_anchors=["src/old_module.py"]))
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "move + scar")
+    monkeypatch.chdir(tmp_path)
+    return f
+
+
+# (name, setup, argv)
+COMMANDS = [
+    ("challenge", _setup_active, ["challenge", "1", "--reason", "r"]),
+    ("reactivate", _setup_challenged, ["reactivate", "1", "--reason", "r"]),
+    ("archive-id", _setup_active, ["archive", "1", "--reason", "r"]),
+    ("archive-candidate", _setup_candidate, ["archive", "c.md", "--reason", "r"]),
+    ("orphan-apply", _setup_active, ["orphan", "--apply", "--id", "1", "--reason", "r"]),
+    ("orphan-fix-renames", _setup_fix_renames, ["orphan", "--fix-renames"]),
+    ("reanchor-apply", _setup_reanchor, ["reanchor", "--apply", "--id", "24"]),
+]
+
+
+@pytest.mark.parametrize("name,setup,argv", COMMANDS, ids=[c[0] for c in COMMANDS])
+def test_every_command_stamps_the_explicit_reviewer(tmp_path, monkeypatch, capsys,
+                                                    name, setup, argv):
+    path = setup(tmp_path, monkeypatch)
+    assert main(argv + ["--reviewer", "Ana"]) == 0, capsys.readouterr().out
+    assert _note_of(path).endswith("(by Ana, explicit)") or \
+        _note_of(path).endswith('(by Ana, explicit)"')
+
+
+@pytest.mark.parametrize("name,setup,argv", COMMANDS, ids=[c[0] for c in COMMANDS])
+def test_every_command_falls_back_to_the_git_identity(tmp_path, monkeypatch, capsys,
+                                                      name, setup, argv):
+    path = setup(tmp_path, monkeypatch)
+    git(tmp_path, "config", "user.name", "Gitty")
+    monkeypatch.setattr("scar.cli._stdin_is_a_terminal", lambda: False)
+    assert main(argv) == 0, capsys.readouterr().out
+    assert has_stamp(_note_of(path))
+    assert "(by Gitty, git-config)" in _note_of(path)
+
+
+def test_a_terminal_marks_the_git_identity_interactive(tmp_path, monkeypatch, capsys):
+    path = _setup_active(tmp_path, monkeypatch)
+    git(tmp_path, "config", "user.name", "Gitty")
+    monkeypatch.setattr("scar.cli._stdin_is_a_terminal", lambda: True)
+    assert main(["challenge", "1", "--reason", "r"]) == 0
+    assert "(by Gitty, git-config-interactive)" in _note_of(path)
+
+
+def test_promote_and_notes_resolve_the_actor_the_same_way(tmp_path, monkeypatch, capsys):
+    """One helper: the name and source promote records are the ones a note gets."""
+    _store(tmp_path, monkeypatch)
+    cand = tmp_path / ".scars" / "candidates" / "c.md"
+    cand.write_text(CANDIDATE, encoding="utf-8")
+    git(tmp_path, "config", "user.name", "Gitty")
+    monkeypatch.setattr("scar.cli._stdin_is_a_terminal", lambda: True)
+    assert main(["promote", "c.md"]) == 0
+    promoted = next((tmp_path / ".scars").glob("0002-*"))
+    scar = parse_scar_text(promoted.read_text())
+    assert (scar.promoted_by, scar.promoted_by_source) == ("Gitty", "git-config-interactive")
+    assert main(["challenge", "2", "--reason", "r"]) == 0
+    assert "(by Gitty, git-config-interactive)" in _note_of(promoted)
+
+
+
+def test_a_note_with_an_issue_ref_survives_a_reparse():
+    """' #99' reads as an inline comment; the note, and the stamp at its end,
+    must not be cut off the next time the file is read."""
+    note = stamp_note("note: orphaned 2026-12-01: module deleted in #99 [x]", ANA)
+    back = parse_scar_text(Scar(id=1, evidence=[note]).to_text()).evidence
+    assert back == [note] and has_stamp(back[0])

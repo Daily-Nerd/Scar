@@ -6,6 +6,7 @@ org from the config so promote stops asking for one, or dropping an act from a
 scar. Both are structural facts a lint can see.
 """
 import base64
+from scar.actor import Actor
 import json
 import subprocess
 
@@ -250,8 +251,8 @@ def test_editing_a_signed_field_makes_the_act_stale(repo, capsys, old, new):
 def test_transition_and_evidence_notes_do_not_stale_the_act(repo, capsys):
     p = signed_repo(repo)
     store = ScarStore.discover(repo)
-    store.append_evidence_note(1, "note: seen again")
-    store.transition(1, "challenged", "looked odd", "2026-11-02")
+    store.append_evidence_note(1, "note: seen again", Actor("t", "explicit"))
+    store.transition(1, "challenged", "looked odd", "2026-11-02", actor=Actor("t", "explicit"))
     assert "challenged" in p.read_text()
     rc, out = lint(capsys)
     assert rc == 0, out

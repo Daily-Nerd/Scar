@@ -144,14 +144,40 @@ any status but archived ──archive──▶ archived   (terminal)
 | challenged, orphaned | active | `scar reactivate` (an orphaned scar needs a live anchor) |
 | candidate, active, challenged, orphaned | archived | `scar archive` |
 
-Each move writes a dated evidence note. `archived` is terminal. The legal
+Each move writes a dated evidence note that names who made it (see
+"Who did it" below). `archived` is terminal. The legal
 moves, and for each status whether it fires, can be signed and has its act
 judged by lint, are one table (`LIFECYCLE` in `model.py`, read through the
 store). `reanchor --apply` rewrites anchors and never changes a status.
 
+**Who did it.** Every write that changes a scar's status or record (`challenge`,
+`reactivate`, `archive`, `orphan --apply`, `orphan --fix-renames`,
+`reanchor --apply`) ends the evidence note it appends with an actor stamp:
+
+```
+note: challenged 2026-12-01: vendor fixed it (by Ana, explicit)
+note: "reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)"
+```
+
+The stamp is `(by <name>, <source>)`, last in the note, inside the closing
+quote of a quoted note. The name is resolved the way `scar promote` resolves
+`promoted_by`: `--reviewer` if given (source `explicit`), else `git config
+user.name` (source `git-config-interactive` when stdin is a terminal,
+`git-config` otherwise, the same two values as `promoted_by_source`). With
+neither, the note says `(by unknown, unresolved)`. One helper decides this for
+promote and for every note. The store's write gate refuses a status or record
+change whose added notes carry no stamp (`UnrecordedRewrite`), so a new command
+cannot skip it. Notes written before this existed have no stamp and still parse
+and lint clean.
+
+This is a record, not a check. What is enforced is narrow: a signed scar needs a
+presence touch to be rewritten. Everything else records the actor and is
+advisory; nothing verifies that the name is a person, and CI is kept away from
+these commands by not passing them, not by a gate.
+
 - Confidence is a static, human-authored ranking weight (0..1); the tool does not currently mutate it. Dynamic confidence — decay toward a floor without confirmations, an uphold bump on a survived challenge, and an explicit `scar confirm <id>` — is deferred until scar volume and confirmation data can calibrate a decay policy without unvalidated constants (issue #95).
 - `review_after` forces periodic human contact with old scars; CI can warn on overdue reviews.
-- `review_after_firings` is the count-based sibling of `review_after`: once a scar has fired N times *since the last commit that touched its file*, `scar status` and `scar lint` escalate it from an ambient warning to an explicit review flag. Revising the scar re-affirms it and restarts the count; archiving it silences the flag because archived scars do not fire. Absent ⇒ per-type default (`landmine` 10, `fence` 15, `deadend` disabled); `0` ⇒ never escalate. Advisory by default — `scar lint --fail-firing-review` opts into a non-zero exit. Escalation reports only; it never archives or challenges a scar (ADR-4 keeps lifecycle transitions human).
+- `review_after_firings` is the count-based sibling of `review_after`: once a scar has fired N times *since the last commit that touched its file*, `scar status` and `scar lint` escalate it from an ambient warning to an explicit review flag. Revising the scar re-affirms it and restarts the count; archiving it silences the flag because archived scars do not fire. Absent ⇒ per-type default (`landmine` 10, `fence` 15, `deadend` disabled); `0` ⇒ never escalate. Advisory by default: `scar lint --fail-firing-review` opts into a non-zero exit. Escalation reports only; it never archives or challenges a scar (ADR-4: escalation reports, it does not move a scar's status).
 - Partial rot (a dead anchor on a scar whose other anchors still live) is advisory by default. `scar lint --fail-partial-rot` opts into a non-zero exit when any is found, and the GitHub Action exposes it as the `fail-partial-rot` input (default `false`). It is independent of `--fail-orphans`: neither implies the other. Partial rot is computed from git, so when git is unavailable the list is empty and the gate passes, matching `--fail-orphans` (#91).
 - When the reset point cannot be determined (untracked scar file, or no git history), the count reported is a **lifetime** count and says so. A since-revision count and a lifetime count are different quantities and must never share one label.
 - Archive keeps everything: SCAR's own history is negative knowledge.
@@ -411,8 +437,9 @@ verdict", never as a parse error. When it does emit, `message` is present only
 on `triggered: true`; there is no message to carry otherwise.
 
 `reanchor --json` lists proposals; `reanchor --apply --id N --json` emits the
-result of the apply (`fixed`, `skipped`, `refused`). `--apply` is
-human-review-only and never CI. `orphan --json` covers the list, `--apply` and
+result of the apply (`fixed`, `skipped`, `refused`). `--apply` records
+who ran it and is advisory: only a signed scar needs a presence touch, and
+CI is simply not given the flag. `orphan --json` covers the list, `--apply` and
 `--fix-renames`: `orphan --apply --id N --json` emits `orphaned` (true),
 `scar_id`, `path` and `reason`.
 
@@ -823,7 +850,9 @@ A second rule holds for every numbered scar, signed or not: a write that
 changes the record or the status keeps every evidence entry, in order, and
 appends at least one. That entry is the dated note saying what the tool did
 (`reanchored ... (tier: high)`, `fix-renames ... (git -M)`, `challenged ...`).
-A write that does not raises `UnrecordedRewrite` and leaves the file untouched.
+That entry names who did it (see "Who did it" below); a note with no actor
+stamp does not count. A write that does not raises `UnrecordedRewrite` and
+leaves the file untouched.
 It is raised only for a code path that forgot its note, so it is a bug in Scar,
 not a refusal. A file that does not parse, before or after, has no record to
 compare and is not judged by this rule.

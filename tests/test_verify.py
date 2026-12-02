@@ -1,6 +1,7 @@
 """--verify-promotion: each active scar's promotion act, checked by the fixed
 external verifier (#386). The verifier is a fake script at a test-only path."""
 import base64
+from scar.actor import Actor
 import json
 import subprocess
 import sys
@@ -241,7 +242,7 @@ def test_promotion_act_parsed_and_excluded_from_record():
 def test_promotion_act_survives_lifecycle_transition(repo):
     p = write_scar(repo)
     act = parse_scar_text(p.read_text()).promotion_act
-    ScarStore.discover(repo).transition(1, "challenged", "why", "2026-11-15")
+    ScarStore.discover(repo).transition(1, "challenged", "why", "2026-11-15", actor=Actor("t", "explicit"))
     assert parse_scar_text(p.read_text()).promotion_act == act != ""
 
 

@@ -238,7 +238,7 @@ def test_reactivate_returns_a_scar_to_active_with_a_note(repo, old, capsys, monk
     assert main(["reactivate", "1", "--reason", "anchors back after revert"]) == 0
     scar = read_scar(f)
     assert scar.status == "active"
-    assert scar.evidence[-1] == "note: active 2026-12-01: anchors back after revert"
+    assert scar.evidence[-1].startswith("note: active 2026-12-01: anchors back after revert (by ")
     out = capsys.readouterr().out
     assert "active ->" in out and "fires again" in out
     assert "resign" not in out

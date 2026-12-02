@@ -32,6 +32,7 @@ from pathlib import Path
 
 from .evidence import _git, _is_shallow
 from .model import _strip_inline_comment, _unquote
+from .actor import Actor
 from .store import read_scar_text, with_evidence_note, write_active_scar
 
 # Directory anchors (trailing '/') and glob-shaped anchors are out of scope —
@@ -226,7 +227,7 @@ def rename_rewrites(renamed: dict[str, str], date: str) -> list[RenameRewrite]:
             for old, new in renamed.items()]
 
 
-def anchor_rewrites_text(text: str, rewrites: list[RenameRewrite]) -> str:
+def anchor_rewrites_text(text: str, rewrites: list[RenameRewrite], actor: Actor) -> str:
     """The scar file *text* with each rewrite applied, written nowhere. The
     anchor lines change in place (anchor_rewrite_text); then the note of every
     rewrite that changed a line is appended through store.with_evidence_note,
@@ -242,25 +243,25 @@ def anchor_rewrites_text(text: str, rewrites: list[RenameRewrite]) -> str:
             notes.append(note)
             new = step
     for note in notes:
-        new = with_evidence_note(new, note)
+        new = with_evidence_note(new, note, actor)
     return new
 
 
-def apply_anchor_rewrites(path: Path, rewrites: list[RenameRewrite]) -> bool:
+def apply_anchor_rewrites(path: Path, rewrites: list[RenameRewrite], actor: Actor) -> bool:
     """Apply *rewrites* to the scar file at *path* in one write through the
     store's write gate, which refuses a record change that adds no note.
     Returns True iff an anchor line changed; False leaves the file
     byte-identical and unwritten."""
     text = read_scar_text(path)
-    new_text = anchor_rewrites_text(text, rewrites)
+    new_text = anchor_rewrites_text(text, rewrites, actor)
     if new_text is text:
         return False
     write_active_scar(path, new_text)
     return True
 
 
-def apply_rename_fix(path: Path, renamed: dict[str, str], date: str) -> bool:
+def apply_rename_fix(path: Path, renamed: dict[str, str], date: str, actor: Actor) -> bool:
     """`orphan --fix-renames` on one unsigned scar: rewrite each `- path: <old>`
     anchor line to `<new>` and record a dated fix-renames note for each (#109,
     #311)."""
-    return apply_anchor_rewrites(path, rename_rewrites(renamed, date))
+    return apply_anchor_rewrites(path, rename_rewrites(renamed, date), actor)

@@ -1094,7 +1094,7 @@ def test_orphan_fix_renames_rewrites_anchor_line_and_unorphans(tmp_path, monkeyp
     # move and that git, not a heuristic, claimed it.
     today = clock.today()
     assert new.evidence == old.evidence + [
-        f'note: fix-renames {today}: path src/old_home.py -> src/new_home.py (git -M)']
+        f'note: fix-renames {today}: path src/old_home.py -> src/new_home.py (git -M) (by t, git-config)']
     assert (new.title, new.status, new.body) == (old.title, old.status, old.body)
 
     # Re-run: the scar is no longer orphan-detected now that its anchor
@@ -2364,7 +2364,7 @@ def test_reanchor_apply_rewrites_exactly_one_line(tmp_path, monkeypatch, capsys)
     assert diffs[0] == ("  - path: src/old_module.py", "  - path: src/new_module.py")
     assert "status: active" in after  # no status flip
     note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high)"')
+            'src/new_module.py (tier: high) (by t, git-config)"')
     assert note in after
     assert "  - commit: abc1234" in after  # existing evidence entry kept
 
@@ -2404,7 +2404,7 @@ def test_reanchor_apply_multi_anchor_partial(tmp_path, monkeypatch, capsys):
     assert diffs[0] == ("  - path: src/old_module.py", "  - path: src/new_module.py")
     assert "  - path: src/gone.py" in after_lines  # untouched, no candidate found
     note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high)"')
+            'src/new_module.py (tier: high) (by t, git-config)"')
     assert note in after
 
 
@@ -2511,7 +2511,7 @@ def test_reanchor_apply_note_created_when_scar_has_no_evidence_block(tmp_path, m
     after = f.read_text()
     assert "evidence:" in after
     note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high)"')
+            'src/new_module.py (tier: high) (by t, git-config)"')
     assert note in after
 
 
@@ -2538,7 +2538,7 @@ def test_reanchor_apply_note_survives_parse_round_trip(tmp_path, monkeypatch, ca
     scar = parse_scar_text(f.read_text())
     # parse_scar_text unquotes evidence values (same as pattern/violation/url):
     # the wrapper is a serialization detail, the note text is what survives.
-    note = "note: reanchored 2026-09-02: path src/old_module.py -> src/new_module.py (tier: high)"
+    note = "note: reanchored 2026-09-02: path src/old_module.py -> src/new_module.py (tier: high) (by t, git-config)"
     assert note in scar.evidence
     assert scar.path_anchors == ["src/new_module.py"]
 
