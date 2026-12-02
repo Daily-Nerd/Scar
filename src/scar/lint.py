@@ -18,13 +18,13 @@ from .record import MAX_RECORD_BYTES, MAX_RECORD_LINES, RenderFit, record_hash
 # A valid regex can still be a ReDoS weapon. re.compile accepts it (the syntax
 # is fine) so a plain compile-check lets it through; search() then hangs on
 # adversarial input on the read hot path. Two catastrophic families are gated
-# here (#184 — the old single-regex check missed both beyond one nesting level):
+# here (#184, the old single-regex check missed both beyond one nesting level):
 #   1. A quantified group whose INTERIOR contains a quantifier at any depth:
 #      (a+)+, ((a+))+, (x(y+)z)*, ([a-z]+)*.
 #   2. A quantified alternation with identical or prefix-overlapping branches:
 #      (a|a)*, (x|xy)*, (?:foo|foobar)+.
 # Deliberately over-broad on family 1 (e.g. (ab+c)* is flagged even when the
-# surrounding literals make it deterministic) — this is a promote/CI gate with
+# surrounding literals make it deterministic), this is a promote/CI gate with
 # a human in the loop, and the pre-#184 gate had the same conservatism one
 # level shallower. Escapes and character classes are skipped, so redis\.get\(
 # and [+*]+ never trip it.
@@ -237,17 +237,17 @@ def _regex_field_findings(label: str, value: str) -> tuple[list[Finding], re.Pat
     if _is_redos_prone(value):
         findings.append(Finding(
             "error", f"pathological {label} /{value}/: nested quantifier "
-            "risks catastrophic backtracking (ReDoS) — simplify the regex"))
+            "risks catastrophic backtracking (ReDoS), simplify the regex"))
     return findings, rx
 
 
 # The model extracts `path`/`pattern`/`symbol` anchors; any other anchor key is
 # silently dropped, so a SPEC-following author who writes `- touch:` or
 # `- breaks:` gets false protection (the scar never fires on that anchor).
-# Scan the raw frontmatter and warn — but only warn, never error: flagging these
+# Scan the raw frontmatter and warn, but only warn, never error: flagging these
 # as errors would break existing repos that already carry such anchors.
 # `symbol:` anchors ARE parsed into Scar.symbol_anchors and, when the
-# [symbols] extra is installed, ARE enforced by the matcher — see the
+# [symbols] extra is installed, ARE enforced by the matcher, see the
 # availability-aware warning below, which is separate from this
 # unsupported-anchor warning.
 # #344: widened from touch/breaks to any kind the parser does not read, but only
@@ -400,7 +400,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
     try:
         scar = parse_scar_text(text)
     except ParseError:
-        return [Finding("error", "missing YAML frontmatter — this scar can NEVER fire")]
+        return [Finding("error", "missing YAML frontmatter, this scar can NEVER fire")]
     today = today or clock.today()
 
     findings = []
@@ -410,7 +410,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
         findings.append(Finding("error", "missing title"))
     elif _MARKDOWN_IN_TITLE.search(scar.title):
         findings.append(Finding(
-            "warning", "title carries a markdown link or bare URL — harvester "
+            "warning", "title carries a markdown link or bare URL, harvester "
             "leakage, not prose; sanitize the title (and slug) before writing"))
     if scar.severity not in SEVERITIES:
         findings.append(Finding("error", f"invalid severity '{scar.severity}'"))
@@ -418,10 +418,10 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
         findings.append(Finding("error", f"invalid status '{scar.status}'"))
     elif not re.search(r"^\s*status:", text.split("\n---", 1)[0], re.MULTILINE):
         # #199: parse defaults an absent status to 'active', so a scar written
-        # without the field is armed immediately with no reviewer recorded —
+        # without the field is armed immediately with no reviewer recorded,
         # the promotion gate bypassed by omission. Presence is mandatory.
         findings.append(Finding(
-            "error", "missing status field — an omitted status silently "
+            "error", "missing status field, an omitted status silently "
             "defaults to active, bypassing human promotion; write "
             "status: candidate (or the intended status) explicitly"))
     if scar.status == "candidate" and scar.promoted_by:
@@ -430,11 +430,11 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
         # write any name). Promote overwrites it regardless; this just makes
         # the pre-seeding visible instead of silent.
         findings.append(Finding(
-            "warning", f"candidate carries promoted_by: {scar.promoted_by} — "
+            "warning", f"candidate carries promoted_by: {scar.promoted_by}, "
             "only promote writes this field; nobody has vouched for a candidate"))
     if scar.status == "candidate" and scar.promoted_from:
         findings.append(Finding(
-            "warning", f"candidate carries promoted_from: {scar.promoted_from} — "
+            "warning", f"candidate carries promoted_from: {scar.promoted_from}, "
             "only promote writes this field; a candidate has not been promoted"))
     if scar.promoted_by_source == "git-config":
         # #295: git-config is a computed identity, not a typed vouch: an
@@ -457,7 +457,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
             "rewrite it as a block list"))
     elif (not scar.path_anchors and not scar.pattern_anchors
             and not scar.symbol_anchors and not scar.command_anchors):
-        findings.append(Finding("error", "no anchors — scar protects nothing"))
+        findings.append(Finding("error", "no anchors, scar protects nothing"))
     # Scan the anchors block for kinds the parser does not read.
     block = _ANCHORS_BLOCK.search(front)
     kinds = (m.group(1) for m in _ANCHOR_KIND_LINE.finditer(block.group(1))) if block else ()
@@ -468,7 +468,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
             "pattern, symbol and command"))
     if scar.symbol_anchors and not symbols.symbols_available():
         findings.append(Finding(
-            "warning", "symbol anchors need the [symbols] extra to resolve — "
+            "warning", "symbol anchors need the [symbols] extra to resolve, "
             "install scar-cli[symbols], or keep a path/pattern anchor as backup"))
     for pat in scar.pattern_anchors:
         findings.extend(_regex_field_findings("pattern anchor", pat)[0])
@@ -477,14 +477,14 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
         findings.extend(cmd_findings)
         if rx is not None and rx.search(""):
             findings.append(Finding(
-                "error", f"command anchor /{cmd}/ matches the empty string — it "
+                "error", f"command anchor /{cmd}/ matches the empty string, it "
                 "would fire on every command; anchor a concrete command shape"))
     if scar.violation:
         findings.extend(_regex_field_findings("violation", scar.violation)[0])
     # revives_if (#205): compiled and matched against tracked content on every
     # liveness pass, so it carries the same gates as violation. NOT checked for
     # liveness: a revival predicate matching nothing is the HEALTHY state (the
-    # hazard has not returned) — the #156 reintroduction-guard distinction.
+    # hazard has not returned), the #156 reintroduction-guard distinction.
     if scar.revives_if:
         findings.extend(_regex_field_findings("revives_if", scar.revives_if)[0])
     for name in scar.unreadable_fields:
@@ -494,7 +494,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
     if scar.status == "candidate":
         findings.extend(_candidate_author_findings(scar.authors))
     # Author identity drift (#182): one handle, two casings = one human
-    # credited twice. Warning, never error — two genuinely distinct people
+    # credited twice. Warning, never error, two genuinely distinct people
     # whose handles differ only by case is possible, so report, don't break.
     folds: dict[str, set[str]] = {}
     for author in scar.authors:
@@ -504,21 +504,21 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
             findings.append(Finding(
                 "warning", "authors differ only by case: "
                 + ", ".join(sorted(spellings))
-                + " — one human, two spellings; keep one"))
+                + ", one human, two spellings; keep one"))
     if not scar.evidence:
-        findings.append(Finding("warning", "no evidence links — challengeable on sight"))
+        findings.append(Finding("warning", "no evidence links, challengeable on sight"))
     for e in scar.evidence:
         if e.startswith("url:") and not is_valid_url(e[len("url:"):]):
             value = e[len("url:"):].strip()
             findings.append(Finding(
                 "warning", f"url evidence not a valid http(s) link: '{value}'"))
-    # ISO dates compare correctly as strings; never an error — a human
+    # ISO dates compare correctly as strings; never an error, a human
     # decides whether to archive (ADR-4), lint only surfaces the due date
     if (policy(scar.status).fires and scar.review_after
             and scar.review_after < today):
         findings.append(Finding(
-            "warning", f"review_after {scar.review_after} is past — re-verify "
+            "warning", f"review_after {scar.review_after} is past, re-verify "
             "the scar still holds, then update the date or archive it"))
     if not scar.body:
-        findings.append(Finding("warning", "empty body — future readers get no why"))
+        findings.append(Finding("warning", "empty body, future readers get no why"))
     return findings

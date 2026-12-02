@@ -577,7 +577,7 @@ def test_agent_doctor_reports_plugin_resolution_when_found(tmp_path, monkeypatch
 def test_agent_doctor_reports_plugin_unresolvable(tmp_path, monkeypatch):
     import scar.agent as agent
     monkeypatch.setattr(agent, "plugin_resolve", lambda: None)
-    assert any("plugin PATH resolution: not resolvable — plugin hooks will no-op" in ln
+    assert any("plugin PATH resolution: not resolvable, plugin hooks will no-op" in ln
                for ln in agent.doctor(tmp_path))
 
 

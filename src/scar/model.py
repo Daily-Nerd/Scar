@@ -1,8 +1,8 @@
-"""The scar model — the ONE parser/serializer for the whole system.
+"""The scar model: the ONE parser/serializer for the whole system.
 
 Frontmatter is a constrained YAML subset parsed line-wise on purpose: zero
 dependencies keeps hook startup ~20ms, and the format is ours to constrain.
-Anything this module can't parse, no SCAR tool fires on — so every consumer
+Anything this module can't parse, no Scar tool fires on, so every consumer
 must go through here (hooks included, eventually) to prevent parser drift.
 """
 
@@ -205,13 +205,13 @@ def _quote(value: str) -> str:
     # The ONE emission policy for quoted fields: exactly one double-quote
     # pair, no wrapper flip, no escaping. Released parsers only remove
     # double-quote wrappers, and _unquote's pair removal recovers any
-    # single-line interior — including embedded/edge quotes — so this is
+    # single-line interior, including embedded/edge quotes, so this is
     # the exact inverse of parse (#203).
     return f'"{value}"'
 
 
 def _unquote(value: str) -> str:
-    # Remove exactly ONE matching wrapper-quote pair — never edge quote
+    # Remove exactly ONE matching wrapper-quote pair, never edge quote
     # characters that are part of the value (#202: to_text always adds one
     # double-quote pair, so pair-removal is the exact inverse; char-wise
     # .strip('"') corrupted regexes with edge/embedded quotes). A trailing
@@ -230,7 +230,7 @@ def _unquote(value: str) -> str:
 def _strip_inline_comment(value: str) -> str:
     # Strip an unquoted inline comment (YAML: a '#' after whitespace starts a
     # comment). The template ships '# ...' on every field; a copied-but-uncleaned
-    # comment otherwise lands in the value — silently for confidence/severity,
+    # comment otherwise lands in the value, silently for confidence/severity,
     # loudly for type. Quoted values are left intact so a '#' inside a quoted
     # scalar (title, condition) stays data. See issue #69.
     if '"' not in value and "'" not in value:
@@ -349,7 +349,7 @@ def _int_or_none(raw: str) -> int | None:
 def parse_scar_text(text: str) -> Scar:
     m = _FRONTMATTER_RE.match(text)
     if not m:
-        raise ParseError("no YAML frontmatter (--- block) — scar can never fire")
+        raise ParseError("no YAML frontmatter (--- block), scar can never fire")
     front, body = m.groups()
 
     try:

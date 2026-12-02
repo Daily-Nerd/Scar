@@ -2,7 +2,7 @@
 
 Each read command builds a structured data object, then routes it here:
 
-1. ``--json``           → ``json.dumps(data, indent=2)`` — the stable machine contract.
+1. ``--json``           → ``json.dumps(data, indent=2)``, the stable machine contract.
 2. ``sys.stdout.isatty()`` → the Rich renderer (Table/Panel/colour). Pretty path.
 3. otherwise (piped / captured / non-tty) → the legacy plain ``print()`` output,
    byte-for-byte unchanged.
@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from rich.console import Console
 
-# One shared console for every Rich-rendered surface — keeps width/colour policy
+# One shared console for every Rich-rendered surface, keeps width/colour policy
 # in a single place. ``file`` is resolved lazily by Rich at print time, so tests
 # that swap sys.stdout (capsys) still capture output.
 console = Console()

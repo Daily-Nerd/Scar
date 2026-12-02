@@ -1,9 +1,9 @@
 """Machine-state garbage collection (#115).
 
 Posture is the feature: machine state (``~/.claude/scar-state/``, or
-``SCAR_STATE_DIR`` — regenerable, one process's local bookkeeping) is
+``SCAR_STATE_DIR``, regenerable, one process's local bookkeeping) is
 something gc ACTS on. Repo state (``.scars/``, human-gated knowledge) is
-something gc REPORTS on and never touches — same ethos as promote/reanchor:
+something gc REPORTS on and never touches, same ethos as promote/reanchor:
 only humans mutate ``.scars/``. Every function below that reads ``.scars/``
 opens files with ``read_text`` / ``stat`` only; the structural guarantee test
 (``test_gc_never_mutates_scars_dir`` in ``tests/test_gc.py``) hashes the
@@ -12,7 +12,7 @@ directory before and after every entry point runs and asserts nothing moved.
 Callers resolve the state dir / firing-log / fp-log paths via
 ``hooks._state_dir()`` / ``hooks.firing_log_path()`` /
 ``hooks.fp_log_path()`` (the ``SCAR_STATE_DIR`` override lives there,
-once, module docstring's contract) and pass plain ``Path``s in here — this
+once, module docstring's contract) and pass plain ``Path``s in here, this
 module has no opinion on where state lives, only on what to do with it.
 """
 
@@ -31,7 +31,7 @@ SECONDS_PER_DAY = 86400
 def prune_markers(state_dir: Path, days: int, *, dry_run: bool = False) -> list[Path]:
     """Delete stop-drafter ``drafted-<session>`` markers (hooks.py ~194/208)
     whose mtime is older than ``days``. A marker exactly ``days`` old is kept
-    — "older than N days" is exclusive, matching the issue wording. Missing
+    ("older than N days" is exclusive, matching the issue wording). Missing
     state dir is a no-op. ``dry_run`` computes the same removal set without
     deleting anything.
     """
@@ -57,7 +57,7 @@ def prune_markers(state_dir: Path, days: int, *, dry_run: bool = False) -> list[
 def truncate_firing_log(path: Path, max_entries: int, *, dry_run: bool = False) -> int:
     """Keep only the newest ``max_entries`` lines of the firing log (#106),
     dropping the rest. Returns the number of lines dropped (0 if the log is
-    absent or already at/under ``max_entries`` — pure no-op, nothing is
+    absent or already at/under ``max_entries``, pure no-op, nothing is
     opened for writing in that case).
 
     Tail-by-line, not tail-by-record: lines are never JSON-parsed here, so a
@@ -84,7 +84,7 @@ def truncate_firing_log(path: Path, max_entries: int, *, dry_run: bool = False) 
 
 def candidate_ages(store: ScarStore) -> list[dict]:
     """Candidate funnel report: name + age in days (from file mtime),
-    oldest-first. STRICTLY read-only — never writes to ``.scars/``."""
+    oldest-first. STRICTLY read-only, never writes to ``.scars/``."""
     now = time.time()
     entries = []
     for p in store.pending_candidates():

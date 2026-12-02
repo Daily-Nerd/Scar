@@ -1,7 +1,7 @@
-"""Agent hook handlers — harness payload on stdin, hook JSON on stdout.
+"""Agent hook handlers: harness payload on stdin, hook JSON on stdout.
 
 One library code path replaces three standalone scripts (which drifted within
-two days of birth — gate 0.4 findings). Contract per handler: silent no-op on
+two days of birth, gate 0.4 findings). Contract per handler: silent no-op on
 any problem; a hook must NEVER fail or delay the user's action.
 
 State (drafter markers, firing log, per-repo fp-log) lives in ~/.claude/scar-state/, overridable
@@ -189,7 +189,7 @@ def fp_log_path(store: ScarStore) -> Path:
 
 
 def firing_log_path() -> Path:
-    """Path to the firing-observability log (#106) — same state dir/override
+    """Path to the firing-observability log (#106), same state dir/override
     (SCAR_STATE_DIR) as the drafter markers, so there is one knob for all
     hook state, not two."""
     return _state_dir() / "firing-log.jsonl"
@@ -295,12 +295,12 @@ def hook_failure_summary() -> list[str]:
     return lines
 
 
-COOLDOWN_SECONDS = 4 * 3600  # fixed constant — deliberately not a config knob
+COOLDOWN_SECONDS = 4 * 3600  # fixed constant, deliberately not a config knob
 
 
 def _recently_fired(repo: str, target: str) -> set[int]:
     """Scar ids shown FULL-BODY for this repo+target within the cooldown.
-    One-liner (demoted) showings don't count — a later content-signal match
+    One-liner (demoted) showings don't count, a later content-signal match
     still deserves the full body. Best-effort: any failure returns empty set
     (module contract: never fail or delay the edit)."""
     # 200-line tail cap is LINE-COUNT-based, not time-based: on a busy log
@@ -329,7 +329,7 @@ _TTY_HINT = ("scar hook expects a hook payload on stdin (it is run by the "
 
 
 def _read_payload(hint: str = _TTY_HINT) -> dict | None:
-    """Hook payload from stdin; None means 'tty — hint printed, do nothing'."""
+    """Hook payload from stdin; None means 'tty, hint printed, do nothing'."""
     if sys.stdin.isatty():
         # interactive invocation: never hang waiting for a payload that
         # only a hook harness would pipe in, and never mix the human hint
@@ -346,12 +346,12 @@ def _extract_edit_content(tool_input: dict) -> str:
     """Best-effort join of all edit content in a tool_input payload.
 
     Covers Write/Edit (top-level `content`/`new_string`/`new_source`) AND
-    MultiEdit, whose payload carries no top-level `new_string` at all — it
+    MultiEdit, whose payload carries no top-level `new_string` at all, it
     sends `edits: [{old_string, new_string}, ...]` instead. Reading only the
     top-level keys meant MultiEdit content was always empty, so injections
     and violations silently never fired for it. Blanket-tolerant: a
     malformed `edits` (not a list, or elements that aren't dicts) is skipped
-    rather than raised — this helper must never fail the caller (module
+    rather than raised, this helper must never fail the caller (module
     contract: a hook must NEVER fail or delay the user's action)."""
     parts = [str(tool_input.get(k, ""))
              for k in ("content", "new_string", "new_source")]
@@ -373,7 +373,7 @@ def _zero_hit_logging() -> bool:
 
     Off by default because it is one log line per edit on the hot path, plus
     gc pressure on the state dir. Turning it on buys the retrieval
-    DENOMINATOR — 'edits the hook saw' — without which the retrieval number
+    DENOMINATOR, 'edits the hook saw', without which the retrieval number
     can only ever be a floor.
     """
     return os.environ.get("SCAR_LOG_ZERO_HITS", "").strip() not in ("", "0")
@@ -401,7 +401,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
     Best-effort only: this is a hot path (#91) and must NEVER raise or delay
     the caller, so any failure (permissions, disk full, bad SCAR_STATE_DIR,
     whatever) is swallowed here rather than propagated. Scope: FIRING COUNTS
-    only — this cannot and does not know whether the agent honored the
+    only, this cannot and does not know whether the agent honored the
     injected scar, only that it was shown to it.
 
     `runtime` attributes the firing to the surface that produced it (#197):
@@ -420,7 +420,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             # (#266). A scar without one cannot ever be recorded as violated, so
             # a compliance denominator counting its firings pads the numerator
             # with events incapable of failing. The hook already loaded the scar
-            # to inject it, so this is free here and unrecoverable later —
+            # to inject it, so this is free here and unrecoverable later,
             # arming dates are only reconstructible from git history.
             #
             # ALWAYS present, even empty: `[]` means "none of these were armed",
@@ -434,7 +434,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             # #284: WHY each of those was demoted, by str(id). Same absence
             # convention as armed_ids: `{}` means nothing was demoted, a
             # MISSING key means the row predates the field, and a reader must
-            # count those as UNKNOWN reason — never as path-only.
+            # count those as UNKNOWN reason, never as path-only.
             "demotion_reasons": demotion_reasons or {},
             "runtime": runtime,
             # Could THIS firing have refused the action (#278)? Written here,
@@ -453,7 +453,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             "block_capable": bool(block_capable),
         }
         # Correlation key (#217), omitted rather than nulled when the harness
-        # does not supply one — ts is second-resolution and cannot order a
+        # does not supply one, ts is second-resolution and cannot order a
         # same-second precheck/posttool pair on its own.
         if signals.edit_id:
             record["edit_id"] = signals.edit_id
@@ -509,7 +509,7 @@ def _log_violation_firing(store: ScarStore, target: str, violations: list,
                           signals: CallSignals,
                           armed_ids: list | None = None) -> None:
     """Append one line to the firing log when posttool RUNS on a path where a
-    violation was possible — whether or not one was found (#277).
+    violation was possible, whether or not one was found (#277).
 
     Before #277 this was only called when violations existed, so a clean edit
     left no trace at all. That made a dead posttool hook and genuine total
@@ -583,7 +583,7 @@ def posttool() -> int:
         if violations:
             lines = [
                 f"[{v.scar.id}] {v.scar.title}: this file now contains code "
-                "matching this scar's violation pattern — reconsider before "
+                "matching this scar's violation pattern, reconsider before "
                 f"proceeding; run `scar why {v.path}` for the full record"
                 for v in violations
             ]
@@ -595,7 +595,7 @@ def posttool() -> int:
                               signals=CallSignals.from_payload(payload))
     except Exception as exc:
         # Contract (module docstring): a hook must NEVER fail or delay the
-        # user's action. Fail OPEN on any unexpected error — emit nothing
+        # user's action. Fail OPEN on any unexpected error, emit nothing
         # rather than raise. Recorded, never discarded (#420).
         record_hook_failure("posttool", exc)
         return 0
@@ -646,7 +646,7 @@ def precheck() -> int:
                         anchor_kind="edit")
     except Exception as exc:
         # Contract (module docstring): a hook must NEVER fail or delay the user's
-        # edit. Fail OPEN on any unexpected error — inject nothing rather than
+        # edit. Fail OPEN on any unexpected error, inject nothing rather than
         # raise (#91). Scoped to the ranking/render path, not the whole handler.
         # Recorded, never discarded (#420).
         record_hook_failure("precheck", exc)
@@ -716,10 +716,10 @@ def _session_notice_payload(payload: dict, verify_claude_hook: bool = True) -> i
         return 0
     active, broken, cands = store.active(), store.broken(), store.pending_candidates()
     state = (f"{len(active)} active scar(s)" if active
-             else "0 scars yet — the convention is live, be the first to record one")
+             else "0 scars yet, the convention is live, be the first to record one")
     pending = f", {len(cands)} candidate(s) pending review" if cands else ""
     warn = (f" WARNING: {len(broken)} unparseable scar file(s) that can never "
-            f"fire: {', '.join(b.name for b in broken)} — fix their frontmatter."
+            f"fire: {', '.join(b.name for b in broken)}, fix their frontmatter."
             if broken else "")
     # #237: the Claude notice promises pre-edit injection, so verify its
     # user-settings hook. A Codex notice only runs after the plugin hook itself
@@ -728,19 +728,19 @@ def _session_notice_payload(payload: dict, verify_claude_hook: bool = True) -> i
         from .installer import precheck_installed
         if precheck_installed() is False:
             warn += (" WARNING: the scar precheck hook is NOT installed, so NO "
-                     "scar will be injected before an edit in this session — the "
+                     "scar will be injected before an edit in this session, the "
                      "automatic injection described below is not actually running. "
                      "Run `scar hook install` to restore it.")
     _emit("SessionStart", (
-        f"SCAR: this repository records negative knowledge in {store.scars_dir} "
+        f"Scar: this repository records negative knowledge in {store.scars_dir} "
         f"({state}{pending}).{warn} Relevant scars are injected automatically "
-        "before you edit anchored code — honor them unless the user overrides. "
+        "before you edit anchored code, honor them unless the user overrides. "
         "Reciprocal duty: when you abandon an approach (deadend), keep "
         "intentional-looking weirdness (fence), or discover non-obvious coupling "
         f"(landmine), record it. Contract: COPY {store.scars_dir}/template.md "
-        "(YAML frontmatter is mandatory — scars without it never fire), write to "
+        "(YAML frontmatter is mandatory, scars without it never fire), write to "
         f"{store.scars_dir}/candidates/<slug>.md with status: candidate, and "
-        "never write directly into .scars/ — only a human reviewer promotes."))
+        "never write directly into .scars/, only a human reviewer promotes."))
     return 0
 
 
@@ -821,15 +821,15 @@ def stop_drafter() -> int:
                              "signals": signals}) + "\n")
     candidates = store.scars_dir / "candidates"
     print(json.dumps({"decision": "block", "reason": (
-        "SCAR auto-authorship check: this session shows abandonment signals "
+        "Scar auto-authorship check: this session shows abandonment signals "
         f"({', '.join(f'{k}={v}' for k, v in signals.items() if v)}). "
         "Before finishing: review the session. "
         f"(1) If an approach was genuinely tried and abandoned, write a short "
-        f"candidate scar (<=15 lines) to {candidates}/<slug>.md — COPY the "
+        f"candidate scar (<=15 lines) to {candidates}/<slug>.md, COPY the "
         f"format from {store.scars_dir}/template.md (YAML frontmatter "
         "mandatory, status: candidate); it stays a candidate until a human "
         "reviews it. (2) If nothing was actually abandoned (false trigger), "
-        f"append one line — date + one-phrase reason — to "
+        f"append one line, date + one-phrase reason, to "
         f"{fp_log_path(store)}. Then finish normally. Do exactly one of "
         "the two; do not ask the user.")}))
     return 0

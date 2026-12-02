@@ -1,8 +1,8 @@
-"""Tree-sitter symbol resolution — the ONLY module that imports tree-sitter.
+"""Tree-sitter symbol resolution: the ONLY module that imports tree-sitter.
 
 Gated behind the optional `scar-cli[symbols]` extra so the core parser and the
 read hot path stay stdlib-only (see #90). Every public function degrades to a
-no-op (`None` / `False`) when the dependency is absent — it must NEVER raise on
+no-op (`None` / `False`) when the dependency is absent, it must NEVER raise on
 the hot path.
 """
 
@@ -11,7 +11,7 @@ from __future__ import annotations
 import functools
 
 # Extension -> grammar module name. Long-tail languages are intentionally
-# absent — they degrade to path/pattern anchors.
+# absent, they degrade to path/pattern anchors.
 _LANGS = {
     ".py": "tree_sitter_python",
     ".ts": "tree_sitter_typescript",
@@ -65,7 +65,7 @@ def _named_defs(node):
 
     Most def nodes carry the name on a direct `name` field. TS/JS variable
     declarations (`const Foo = () => {}`, `let a = 1, b = 2`) instead nest the
-    name on one-or-more `variable_declarator` children — descend into those.
+    name on one-or-more `variable_declarator` children, descend into those.
     Destructuring patterns (`const {x} = ...`) have no plain identifier name and
     are skipped. The yielded node is the declarator (so its fingerprint captures
     the initializer/body), or the def node itself for direct-name defs.
@@ -92,7 +92,7 @@ def _walk_defs(node):
 
 def _resolve_all(root_node, anchor: str, rel_path: str) -> list:
     """EVERY node a symbol anchor could mean. The old dict(_walk_defs()) form
-    silently kept the LAST same-named definition (#187 last-wins collision) —
+    silently kept the LAST same-named definition (#187 last-wins collision),
     a bare anchor `foo` in a file with A.foo and B.foo pointed at B's body
     with no signal. Dotted parts filter at each level."""
     name = anchor
@@ -109,7 +109,7 @@ def _resolve_all(root_node, anchor: str, rel_path: str) -> list:
 
 
 def _resolve_node(root_node, anchor: str, rel_path: str):
-    """The UNIQUE node for a symbol anchor, or None — including None when the
+    """The UNIQUE node for a symbol anchor, or None, including None when the
     anchor is ambiguous (#187). Shape-sensitive consumers (fingerprint, drift,
     reanchor) must never silently pick one of several same-named definitions;
     refusing is honest, guessing points the scar at the wrong symbol. Matcher
@@ -119,7 +119,7 @@ def _resolve_node(root_node, anchor: str, rel_path: str):
 
 
 def _resolve_in_tree(root_node, anchor: str, rel_path: str) -> tuple[int, int] | None:
-    # Matcher semantics: the anchor names a symbol that EXISTS here — with two
+    # Matcher semantics: the anchor names a symbol that EXISTS here, with two
     # same-named definitions, an edit to this file is relevant to either, so
     # any match counts (ambiguity must not stop a scar from firing).
     nodes = _resolve_all(root_node, anchor, rel_path)
@@ -135,7 +135,7 @@ _TOKEN_CAP = 32
 def _type_sequence(node) -> list[str]:
     """Pre-order node types, with LEAF tokens carrying their text (#187).
     Type-only sequences made semantically unrelated functions with the same
-    control-flow shape fingerprint-identical (measured jaccard 1.0) —
+    control-flow shape fingerprint-identical (measured jaccard 1.0),
     defeating exactly the generic-name disambiguation the anchor-survival
     experiment prescribed fingerprints for. Leaves whose text just repeats
     their type (punctuation: '(', ':') stay bare. Comments skipped as before."""
@@ -154,7 +154,7 @@ def _type_sequence(node) -> list[str]:
 
 def fingerprint_node(node) -> frozenset[str]:
     """Fingerprint an already-resolved definition node (#186): callers that
-    hold the node from _walk_defs must not re-resolve by name — that re-parses
+    hold the node from _walk_defs must not re-resolve by name, that re-parses
     the file per definition AND collapses same-named definitions onto the
     last one (the _resolve_node last-wins collision)."""
     seq = _type_sequence(node)
@@ -184,7 +184,7 @@ def jaccard(a: frozenset[str], b: frozenset[str]) -> float:
 def _parse(rel_path: str, source: str):
     """Parse source for rel_path's language; None if unavailable/unknown ext.
     lru_cache'd (#186): one hook invocation resolves symbol anchors for every
-    symbol-anchored scar against the SAME edited file — uncached, that was one
+    symbol-anchored scar against the SAME edited file, uncached, that was one
     full tree-sitter parse per scar. Keyed on (rel_path, source); a re-passed
     identical source string hits the str's cached hash, so the key cost is
     one hash of the source on first sight, not per call."""

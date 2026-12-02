@@ -1,4 +1,4 @@
-"""Codex hook adapter — native payloads in, advisory SCAR context out.
+"""Codex hook adapter: native payloads in, advisory Scar context out.
 
 Codex exposes file edits as one apply_patch program in `tool_input.command`,
 not as Claude Code's structured `file_path` and replacement fields. This
@@ -57,7 +57,7 @@ class PatchTarget:
 def parse_apply_patch(command: str) -> list[PatchTarget]:
     """Parse Codex's apply_patch program into touched path/content pairs.
 
-    Only added lines are content signals, matching SCAR's unified-diff path.
+    Only added lines are content signals, matching Scar's unified-diff path.
     Deletes still return their path so path/symbol anchors can surface. A move
     touches both names. Unknown directives fail closed *inside the parser*;
     the hook then fails open by emitting no context.
@@ -271,7 +271,7 @@ def posttool() -> int:
         if violations:
             lines = [
                 f"[{v.scar.id}] {v.scar.title}: {v.path} now contains code "
-                "matching this scar's violation pattern — reconsider before "
+                "matching this scar's violation pattern, reconsider before "
                 f"proceeding; run `scar why {v.path}` for the full record"
                 for v in violations
             ]

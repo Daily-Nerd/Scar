@@ -8,7 +8,7 @@ dead, and `scar orphan --fix-renames` can repair the anchor mechanically.
 
 Off the hot path, by construction: nothing here is imported by match.py or
 hooks.py. Detection runs ONLY from explicit commands (`scar orphan`, `scar
-lint`, `scar status`), and only for path anchors already found dead — so the
+lint`, `scar status`), and only for path anchors already found dead, so the
 one whole-history `git log` walk this module performs is bounded to firing
 scans that already have a dead anchor to investigate, never the edit-time hot
 path (#109 AC: "no git invocation added to match.py/hooks.py").
@@ -35,7 +35,7 @@ from .model import _strip_inline_comment, _unquote
 from .actor import Actor
 from .store import read_scar_text, with_evidence_note, write_active_scar
 
-# Directory anchors (trailing '/') and glob-shaped anchors are out of scope —
+# Directory anchors (trailing '/') and glob-shaped anchors are out of scope,
 # renames apply to concrete tracked files only (#109 design).
 _GLOB_CHARS = ("*", "?", "[")
 
@@ -52,7 +52,7 @@ def build_rename_map(repo: Path) -> dict[str, list[str]] | None:
     """Whole-history old-path -> [new-path, ...] rename map, one `git log`
     walk over the full history (`-M`, `--diff-filter=R`). `--reverse` orders
     entries oldest-first so a chain (A->B->C) resolves in the order it
-    actually happened, though resolve_rename() itself is order-independent —
+    actually happened, though resolve_rename() itself is order-independent,
     it just follows the graph.
 
     Returns None (never {}) when detection cannot be trusted: not a git repo,
@@ -68,7 +68,7 @@ def build_rename_map(repo: Path) -> dict[str, list[str]] | None:
         proc = _git(repo, "log", "--diff-filter=R", "-M", "--name-status",
                     "--format=", "--reverse")
     except OSError:
-        return None  # git binary missing — degrade to "no finding", never raise
+        return None  # git binary missing, degrade to "no finding", never raise
     if proc.returncode != 0:
         return None  # not a git repo / git failed
 
@@ -91,7 +91,7 @@ def resolve_rename(rename_map: dict[str, list[str]], start: str,
     one recorded target) and the terminal name is currently tracked.
 
     None when: no rename was ever recorded from *start* (deleted, not
-    renamed); any hop has more than one distinct recorded target (ambiguous —
+    renamed); any hop has more than one distinct recorded target (ambiguous,
     refuse to guess); a cycle is detected; or the terminal name is not in
     *tracked* (renamed, but the destination is itself gone now).
     """
@@ -119,7 +119,7 @@ class RenameResolver:
     """Lazy, cached wrapper around build_rename_map/resolve_rename for a scan
     over many scars: the whole-history walk runs at most ONCE per detection
     run (on first dead concrete path anchor encountered), not once per anchor
-    or per scar — bounded cost (#109)."""
+    or per scar, bounded cost (#109)."""
 
     def __init__(self, repo: Path | None):
         self._repo = repo
@@ -162,9 +162,9 @@ _PATH_ANCHOR_LINE_RE = re.compile(r"^\s*-\s*path:\s*(.+?)\s*$")
 _SYMBOL_ANCHOR_LINE_RE = re.compile(r"^\s*-\s*symbol:\s*(.+?)\s*$")
 
 # Kind-aware line matchers for anchor_rewrite_text. Only anchor kinds the
-# model actually parses (path/pattern/symbol — see lint.py's
+# model actually parses (path/pattern/symbol, see lint.py's
 # _UNSUPPORTED_ANCHOR) are meaningful rewrite targets; "pattern" is
-# deliberately absent — pattern regeneration is a v1 cut (#111 design), so
+# deliberately absent, pattern regeneration is a v1 cut (#111 design), so
 # there is no writer for it yet, and an unrecognized kind here is a no-op,
 # never a guess.
 _ANCHOR_LINE_RE = {

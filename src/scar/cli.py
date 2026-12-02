@@ -1,4 +1,4 @@
-"""scar — the CLI. Thin argparse layer; all logic lives in the library.
+"""scar: the CLI. Thin argparse layer; all logic lives in the library.
 
 Adding a command = one _cmd_* function + one subparser block. Commands that
 read scars resolve the store once via _require_store; commands return exit
@@ -87,7 +87,7 @@ def _require_store(start: Path | None = None, *, json_flag: bool = False) -> Sca
 
 def _has_git_history(repo: Path) -> bool:
     """True iff the repo has at least one commit. `git rev-parse --verify HEAD`
-    fails both outside git and in a zero-commit repo — either way there is
+    fails both outside git and in a zero-commit repo, either way there is
     nothing for harvest to mine, so init keeps its legacy two-line output."""
     import subprocess
     try:
@@ -101,7 +101,7 @@ def _cmd_init(args) -> int:
     from .store import EXAMPLE_SEED, EXAMPLE_SEED_NAME
     fresh = not (Path.cwd() / ".scars").is_dir()
     scars = init_scars(Path.cwd())
-    # Example seed (#136 item 3): FRESH init only — the user deleting it is a
+    # Example seed (#136 item 3): FRESH init only, the user deleting it is a
     # decision, not damage, so re-running init never resurrects it.
     seeded = False
     if fresh and not getattr(args, "no_seed", False):
@@ -131,7 +131,7 @@ def _cmd_init(args) -> int:
 
 
 def _dead_path_text(finding, anchor: str) -> str:
-    """One dead path anchor's display text — 'renamed: old -> new' when git
+    """One dead path anchor's display text, 'renamed: old -> new' when git
     resolved an unambiguous, currently-tracked rename target (#109), else the
     bare anchor (plain dead, e.g. deleted-not-renamed)."""
     target = finding.renamed.get(anchor)
@@ -139,7 +139,7 @@ def _dead_path_text(finding, anchor: str) -> str:
 
 
 def _dead_anchor_summary(finding) -> str:
-    """Shared rendering of a finding's dead anchors — used by both orphan and
+    """Shared rendering of a finding's dead anchors, used by both orphan and
     partial-rot surfaces so the two never drift on how a dead anchor reads."""
     dead = []
     if finding.dead_path_anchors:
@@ -153,7 +153,7 @@ def _dead_anchor_summary(finding) -> str:
         dead.append("symbols: " + ", ".join(
             f"{s} no longer resolves" for s in dead_symbols))
     # Dead top-level alternation branches (#213). getattr: OrphanFinding has no
-    # such field — an all-dead scar's branches are moot, and the summary is
+    # such field, an all-dead scar's branches are moot, and the summary is
     # shared with the orphan surface.
     branches = getattr(finding, "dead_pattern_branches", None)
     if branches:
@@ -163,30 +163,30 @@ def _dead_anchor_summary(finding) -> str:
 
 def _violation_migration_hint(finding) -> str:
     """Appended when a finding's dead anchors include a pattern (#156): a
-    zero-match pattern is ALWAYS reported as rot — never silently 'armed' —
+    zero-match pattern is ALWAYS reported as rot, never silently 'armed',
     but a pattern meant to guard against REINTRODUCTION (healthy when absent)
     has a proper home in the violation: field, where re-adding the forbidden
     shape is logged instead of the anchor reading dead."""
     if not finding.dead_pattern_anchors:
         return ""
-    return (" — hint: a pattern that guards against reintroduction (healthy "
+    return (", hint: a pattern that guards against reintroduction (healthy "
             "when absent) belongs in violation:, not anchors")
 
 
 def _orphan_reason(finding) -> str:
-    """Human description of why a finding is an orphan — distinguishes a scar
+    """Human description of why a finding is an orphan, distinguishes a scar
     with NO anchors (protects nothing) from one whose every anchor went dead."""
     if (not finding.dead_path_anchors and not finding.dead_pattern_anchors
             and not finding.dead_symbol_anchors):
-        return "no anchors — scar protects nothing"
+        return "no anchors, scar protects nothing"
     return ("all anchors dead (" + _dead_anchor_summary(finding) + ")"
             + _violation_migration_hint(finding))
 
 
 def _partial_rot_reason(finding) -> str:
-    """Human description of partial rot — which specific anchors went dead while
+    """Human description of partial rot, which specific anchors went dead while
     the scar keeps firing on its survivors (#35)."""
-    return ("partial rot — dead anchor(s) (" + _dead_anchor_summary(finding) + ")"
+    return ("partial rot, dead anchor(s) (" + _dead_anchor_summary(finding) + ")"
             + _violation_migration_hint(finding))
 
 
@@ -200,14 +200,14 @@ def _symbols_unchecked_text(ids) -> str:
 
 
 def _symbol_drift_reason(finding) -> str:
-    """Human description of symbol drift — a symbol anchor that still resolves
+    """Human description of symbol drift, a symbol anchor that still resolves
     by name but whose body shape changed since the scar's evidence commit."""
     pct = round(finding.similarity * 100)
     return f"{finding.symbol} ~{pct}% similar since {finding.sha[:7]}"
 
 
 # ---------------------------------------------------------------------------
-# Rich renderers (Issue #78). These run ONLY on a real tty — never under capsys
+# Rich renderers (Issue #78). These run ONLY on a real tty, never under capsys
 # or when piped, where the legacy plain output is the byte-preserved contract.
 # They consume the same structured data the --json branch emits (or, for check/
 # why, the parsed Scar objects) so the three surfaces never drift in substance.
@@ -327,7 +327,7 @@ def _promote_rich(data: dict) -> None:
 
 
 def _harvest_rich(repo_name: str, total: int, result: dict) -> None:
-    # Text (not markup) for candidate lines — they carry literal [brackets]
+    # Text (not markup) for candidate lines, they carry literal [brackets]
     # that rich markup would eat (same trap the recall lines hit in daimon).
     from rich.text import Text
     fmt = output.fmt
@@ -560,7 +560,7 @@ def _stats_rich(data: dict) -> None:
         output.say(fmt("[red]{}[/]", line) if data["instrument_disconnected"]
                    else output.plain(line))
     # The three measurement stages (#214). These must stay in step with the
-    # plain renderer — shipping them to one branch only is how #225 happened.
+    # plain renderer, shipping them to one branch only is how #225 happened.
     for line in _stage_lines(data, data["per_scar"], data["total_firings"]):
         output.say(output.plain(line))
     for adv in data.get("advisories", []):
@@ -668,7 +668,7 @@ def _orphan_rich(findings, partial) -> None:
 def _repo_context(store):
     """Tracked-file context for orphan detection, or None when git is unavailable
     (not a repo / git failed). Callers skip orphan detection on None rather than
-    treating an absent tree as 'every scar orphaned' — a false CI gate (#91)."""
+    treating an absent tree as 'every scar orphaned', a false CI gate (#91)."""
     try:
         return build_repo_context(store.root)
     except GitError:
@@ -894,7 +894,7 @@ def _cmd_lint(args) -> int:
                 for sp, rels in sorted(spellings.items()))
             first = min(r for rels in spellings.values() for r in rels)
             findings_by_file.append((first, [Finding(
-                "warning", "author identity drift across the store — "
+                "warning", "author identity drift across the store, "
                 f"spellings differing only by case: {detail}")]))
 
     ctx = _repo_context(store)
@@ -915,12 +915,12 @@ def _cmd_lint(args) -> int:
         drift = detect_symbol_drift(store, store.root)
 
     # Over-broad path anchors (#189): an anchor covering a large share of
-    # tracked files carries almost no information about edit relevance —
+    # tracked files carries almost no information about edit relevance,
     # field-measured driver of one-liner noise (75% of demoted showings)
     # and of F-inflation in the compliance metric (daimon #5: 97% of window
     # F from one whole-repo anchor). Warn at >=25% coverage: every measured
     # field offender (29-58%) trips it while deliberate guard anchors like
-    # this repo's own `.scars/` (13%) stay quiet. Warning only — breadth is
+    # this repo's own `.scars/` (13%) stay quiet. Warning only, breadth is
     # sometimes intentional. Uses the SAME shared predicate as injection.
     # Floor: below ~20 tracked files a single file already exceeds 5%, so the
     # share is quantization noise, not breadth signal (the predicted
@@ -938,8 +938,8 @@ def _cmd_lint(args) -> int:
                 if share >= 0.25:
                     findings_by_file.append((rel, [Finding(
                         "warning", f"path anchor '{anchor}' matches "
-                        f"{share:.0%} of tracked files ({covered}/{n_tracked}) "
-                        "— too broad to discriminate; narrow it to the "
+                        f"{share:.0%} of tracked files ({covered}/{n_tracked}): "
+                        "too broad to discriminate; narrow it to the "
                         "files the scar actually protects")]))
 
     # Three dead shapes (#325), all warnings: each is sometimes deliberate,
@@ -1030,7 +1030,7 @@ def _cmd_lint(args) -> int:
                             "narrow it to what the scar actually guards")]))
 
     # Firing-count review (#274): a scar that keeps firing without being
-    # revised. Advisory like every other lifecycle signal here — only the
+    # revised. Advisory like every other lifecycle signal here, only the
     # opt-in --fail-firing-review turns it into an exit code.
     reviews = _firing_reviews(store)
     review_due = _review_due(store)
@@ -1103,7 +1103,7 @@ def _cmd_status(args) -> int:
     challenged = [(f, s) for f, s in store.parsed() if s.status == "challenged"]
     due = _review_due(store)
 
-    # Orphans: detected (firing scars whose anchors all died — not yet persisted)
+    # Orphans: detected (firing scars whose anchors all died, not yet persisted)
     # and persisted (already flipped to status: orphaned, invisible until now).
     ctx = _repo_context(store)
     if ctx is None:
@@ -1277,14 +1277,14 @@ def _promote_one(store: ScarStore, target: Path, args, reviewer: str,
         print(str(exc))
         return 1
     # Non-blocking advisory: a freshly promoted scar whose anchors already
-    # resolve to nothing is born orphan-detected. Promote still succeeds — the
+    # resolve to nothing is born orphan-detected. Promote still succeeds, the
     # reviewer may anchor to code that does not exist yet on purpose.
     promoted = read_scar(new_path)
     ctx = _repo_context(store)
     born_orphan = ctx is not None and anchors_all_dead(promoted, ctx)
     rel = new_path.relative_to(store.root)
     # Explicit --reviewer differing from the git identity only by case is the
-    # exact keystroke behind the field drift in #182 — warn, don't block.
+    # exact keystroke behind the field drift in #182, warn, don't block.
     git_name = _git(store.root, "config", "user.name").stdout.strip()
     case_warning = (args.reviewer and git_name and git_name != args.reviewer
                     and git_name.casefold() == args.reviewer.casefold())
@@ -1401,7 +1401,7 @@ def _cmd_check(args) -> int:
                    "body": s.body[:200]} for s in hits],
     }
     if diff_text is not None:
-        # --diff mode only: violations is ALWAYS present ([] when none) — a
+        # --diff mode only: violations is ALWAYS present ([] when none), a
         # separate, stronger signal from the ranked "scars" list (a scar can
         # fire on path-anchor proximity alone without its violation regex
         # ever matching the added content).
@@ -1692,7 +1692,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
     """`scar orphan --fix-renames`: surgically rewrite the anchor line for
     every dead path anchor that resolved to an unambiguous, currently-tracked
     git rename target (#109). Read-only stays the default; this is explicit
-    opt-in and touches ONLY orphan-detected scars — never partial-rot (the
+    opt-in and touches ONLY orphan-detected scars, never partial-rot (the
     fix there is re-anchoring, same posture as everywhere else partial-rot is
     handled).
 
@@ -1795,14 +1795,14 @@ def _cmd_orphan(args) -> int:
             else:
                 for of in findings:
                     print(f"orphan-detected [#{of.scar_id}] {_orphan_reason(of)}")
-                print(f"{len(findings)} orphan(s) detected — review, then "
+                print(f"{len(findings)} orphan(s) detected, review, then "
                       "`scar orphan --apply --id N --reason ...` to persist")
-            # Partial rot is advisory and surfaced separately — never persisted as
+            # Partial rot is advisory and surfaced separately, never persisted as
             # orphaned (the fix is re-anchoring, not a status transition). #35.
             for pr in partial:
                 print(f"partial-rot [#{pr.scar_id}] {_partial_rot_reason(pr)}")
             if partial:
-                print(f"{len(partial)} partial-rot — advisory; re-anchor the dead "
+                print(f"{len(partial)} partial-rot, advisory; re-anchor the dead "
                       "anchor(s). Not an orphan (still firing on survivors).")
 
         output.render(data=data, json_flag=getattr(args, "json", False),
@@ -1835,27 +1835,27 @@ def _cmd_orphan(args) -> int:
 
 
 # ---------------------------------------------------------------------------
-# scar reanchor (#111) — orphan recovery v1: propose new anchors for
+# scar reanchor (#111), orphan recovery v1: propose new anchors for
 # orphaned/partial-rot scars. Consumes BOTH detect_orphans and
 # detect_partial_rot findings for the path side, plus its own symbol-liveness
-# scan (orphan.py never tracked symbol anchors — #90 stdlib-only core), plus
+# scan (orphan.py never tracked symbol anchors, #90 stdlib-only core), plus
 # a diagnostic-only surface for dead pattern anchors (never an applyable
-# proposal — regenerating a regex is a v1 cut, #54 discipline).
+# proposal, regenerating a regex is a v1 cut, #54 discipline).
 # ---------------------------------------------------------------------------
 
 def _pattern_diagnostic(repo: Path, scar_id: int | None, pattern: str) -> dict:
     """One dead pattern anchor's diagnostic line: 'last matched at <sha7>'
     from a single bounded `git log -G -n 1`, or a skip note. Never an
-    applyable proposal — pattern regeneration is an explicit v1 cut.
+    applyable proposal, pattern regeneration is an explicit v1 cut.
 
     Landmine #6 (single-escape / ReDoS anchors): reuse lint's own
     `_is_redos_prone` guard before ever handing a user-authored pattern to
-    git's `-G` regex engine — a pathological pattern must never run, even in
+    git's `-G` regex engine, a pathological pattern must never run, even in
     a read-only diagnostic.
     """
     if _is_redos_prone(pattern):
         return {"scar_id": scar_id, "dead_anchor": pattern,
-                "diagnostic": "skipped — pathological pattern (ReDoS risk)"}
+                "diagnostic": "skipped, pathological pattern (ReDoS risk)"}
     try:
         proc = _git(repo, "log", "-G", pattern, "-n", "1", "--format=%H")
     except OSError:
@@ -1869,7 +1869,7 @@ def _pattern_diagnostic(repo: Path, scar_id: int | None, pattern: str) -> dict:
 def _reanchor_collect(store: ScarStore, ctx, repo: Path):
     """Every reanchor proposal + pattern diagnostic across the repo.
     Read-only. Path proposals skip any dead anchor #109's rename-follower
-    already resolved (`finding.renamed`) — reanchor is the residue rename-
+    already resolved (`finding.renamed`), reanchor is the residue rename-
     following doesn't cover, not a second opinion on the same anchor."""
     tracked = set(ctx.tracked_paths)
     orphans = detect_orphans(store, ctx, repo=repo)
@@ -1969,8 +1969,8 @@ def _reanchor_apply_rich(data: dict, scar_id: int) -> None:
 def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
     """`scar reanchor --apply --id N`: rewrite ONLY the dead anchors on scar
     #N that have exactly one high-confidence candidate (target is already
-    guaranteed tracked — every proposal's candidate comes from the tracked
-    set). A dead anchor with zero candidates, or two-or-more (any tier —
+    guaranteed tracked, every proposal's candidate comes from the tracked
+    set). A dead anchor with zero candidates, or two-or-more (any tier,
     ambiguity is the signal itself), is reported but left untouched: partial
     re-anchoring on a multi-anchor scar is expected, not an error. Never
     flips status: the anchors-live-again hint on the next `scar lint` is how
@@ -2016,11 +2016,11 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
             skipped.append((kind, dead, "no candidate found"))
             continue
         if len(plist) > 1:
-            skipped.append((kind, dead, f"ambiguous — {len(plist)} candidates"))
+            skipped.append((kind, dead, f"ambiguous, {len(plist)} candidates"))
             continue
         only = plist[0]
         if only.confidence != "high":
-            skipped.append((kind, dead, "low confidence — needs human review"))
+            skipped.append((kind, dead, "low confidence, needs human review"))
             continue
         fixed.append((kind, dead, only.proposed_anchor))
         rewrites.append((kind, dead, only.proposed_anchor, format_reanchor_note(
@@ -2068,7 +2068,7 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
 
 def _cmd_reanchor(args) -> int:
     """List (default) or apply (--apply --id N) reanchor proposals for
-    orphaned/partial-rot scars — orphan recovery v1 (#111). Read-only by
+    orphaned/partial-rot scars, orphan recovery v1 (#111). Read-only by
     default; --apply records the actor, rewrites one reviewed scar at a time, and never
     touches status (same posture as `orphan --fix-renames`)."""
     store = _require_store(json_flag=getattr(args, "json", False))
@@ -2098,7 +2098,7 @@ SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 def _cmd_brief(args) -> int:
     """Paste-ready scar block for sub-agent launch prompts (#176). Plain text
-    only, on tty and non-tty alike — the output IS the machine artifact
+    only, on tty and non-tty alike, the output IS the machine artifact
     (scar #8: never rich on a machine path), so no rendering layer here."""
     store = ScarStore.discover(Path.cwd())
     if store is None:
@@ -2125,21 +2125,21 @@ def _cmd_brief(args) -> int:
                                  -s.confidence, s.id or 0))
     if not selected:
         return 0
-    header = (f"Repo negative knowledge ({len(selected)} scar(s)) — do not "
+    header = (f"Repo negative knowledge ({len(selected)} scar(s)), do not "
               "repeat these recorded mistakes:")
     lines, omitted = [header], 0
     budget = max(args.max_chars - len(header), 0)
     for scar in selected:
         sid = f"#{scar.id}" if scar.id is not None else "cand"
         entry = (f"- [{scar.type} {sid} | {scar.severity}] {scar.title}"
-                 f" — {rule_line(scar.body)}")
+                 f", {rule_line(scar.body)}")
         if len(entry) + 1 > budget:
             omitted += 1
             continue
         budget -= len(entry) + 1
         lines.append(entry)
     if omitted:
-        lines.append(f"(+{omitted} more scar(s) omitted by --max-chars — "
+        lines.append(f"(+{omitted} more scar(s) omitted by --max-chars, "
                      "run `scar status` for the full set)")
     print("\n".join(lines))
     return 0
@@ -2181,7 +2181,7 @@ def _dedup_key(rec: dict) -> tuple | None:
     two racing processes; collapsing on read also repairs data already on
     disk.
 
-    `ts` is deliberately NOT in the key — the two channels can land in
+    `ts` is deliberately NOT in the key, the two channels can land in
     different seconds. The id lists ARE, so a PreToolUse firing and its
     PostToolUse violation row (same edit_id, different ids) stay distinct.
 
@@ -2211,7 +2211,7 @@ def _read_firing_log(log_path: Path) -> list[dict]:
     hooks calls too. Do not re-add a local copy here; two copies drifting is
     what the landmine records.
 
-    Rows describing the same tool call are collapsed (#250) — see _dedup_key.
+    Rows describing the same tool call are collapsed (#250), see _dedup_key.
     """
     records = []
     seen: set[tuple] = set()
@@ -2248,7 +2248,7 @@ def _filter_window(records: list[dict], lo, hi) -> tuple[list[dict], int]:
 
     Returns (kept, excluded_undated). A record whose `ts` is missing, not a
     string, unparseable, or not comparable to the bounds (naive vs aware) is
-    EXCLUDED and counted — never silently kept, and never silently dropped
+    EXCLUDED and counted, never silently kept, and never silently dropped
     either: the caller reports the count so a window states what it could not
     place. Per landmine #12 every line is guarded blanket-style, because the
     log is written best-effort and any shape can appear.
@@ -2279,7 +2279,7 @@ def _filter_window(records: list[dict], lo, hi) -> tuple[list[dict], int]:
 
 
 # The measurement stages (#214). ONE definition, so a new stage or a new
-# surface cannot silently reach only some of them — that has now happened
+# surface cannot silently reach only some of them, that has now happened
 # twice (#225 Rich, #227 --all-repos). tests/test_cli.py asserts every stats
 # surface exposes exactly these keys.
 STAGE_KEYS = frozenset({"retrieval_misses", "demotions",
@@ -2303,7 +2303,7 @@ def _stage_block(agg: dict) -> dict:
 
 # Instrument health (#237). Separate from STAGE_KEYS on purpose: the stages
 # are measurements, these say whether the measurements can be believed at
-# all. Same parity discipline — one definition, every surface.
+# all. Same parity discipline, one definition, every surface.
 HEALTH_KEYS = frozenset({"instrument_disconnected", "last_fired_age_days",
                          "posttool_silent", "verdicts_expected",
                          "verdicts_observed", "verdicts_unresolved",
@@ -2316,7 +2316,7 @@ def _health_block(agg: dict) -> dict:
 
 
 INSTRUMENT_WARNING = (
-    "WARNING: violations recorded but NO precheck records — the precheck hook "
+    "WARNING: violations recorded but NO precheck records, the precheck hook "
     "is almost certainly not installed, so no scar can ever have fired. This "
     "is a broken install, not a measurement. Run `scar hook install`, then "
     "`scar hook status` to confirm all hooks are present."
@@ -2324,7 +2324,7 @@ INSTRUMENT_WARNING = (
 
 
 POSTTOOL_SILENT_WARNING = (
-    "WARNING: armed scars fired but NO posttool verdict was ever recorded — "
+    "WARNING: armed scars fired but NO posttool verdict was ever recorded, "
     "the posttool hook is almost certainly not installed, so a violation "
     "could not have been recorded even if one occurred. Zero violations in "
     "this window is a broken install, not compliance. Run `scar hook "
@@ -2347,7 +2347,7 @@ def _health_lines(block: dict) -> list[str]:
         lines.append(POSTTOOL_SILENT_WARNING)
     unresolved = block.get("verdicts_unresolved") or 0
     if unresolved and not block.get("posttool_silent"):
-        lines.append(f"{unresolved} armed firing(s) have no posttool verdict — "
+        lines.append(f"{unresolved} armed firing(s) have no posttool verdict, "
                      "unresolved, NOT clean")
     age = block["last_fired_age_days"]
     if age is not None:
@@ -2363,15 +2363,15 @@ def _stage_lines(block: dict, per_scar: list[dict], total_firings: int) -> list[
     misses = block["retrieval_misses"]
     if misses is None:
         # Refused, not zero. Every violation in a disconnected window looks
-        # like a retrieval miss by construction (#236) — reporting the count
+        # like a retrieval miss by construction (#236), reporting the count
         # would publish an artifact of the broken install as a finding.
-        retrieval = ("retrieval: SUPPRESSED — the instrument is disconnected, "
+        retrieval = ("retrieval: SUPPRESSED, the instrument is disconnected, "
                      "so this window cannot measure retrieval")
     elif rate is not None:
         retrieval = (f"retrieval: {rate:.1%} of {block['edits_observed']} observed "
                      f"edit(s) injected a scar; {misses} missed firing(s)")
     else:
-        retrieval = f"retrieval: {misses} missed firing(s) — LOWER BOUND"
+        retrieval = f"retrieval: {misses} missed firing(s), LOWER BOUND"
     # #294: what the retrieval line LEFT OUT. "of N observed edit(s)" is only
     # true because command firings and rows that predate `anchor_kind` are
     # excluded from N, and an exclusion nobody can see reads as an absence.
@@ -2403,7 +2403,7 @@ def _stage_lines(block: dict, per_scar: list[dict], total_firings: int) -> list[
     advisory = block.get("firings_advisory") or 0
     cap_unknown = block.get("firings_block_unknown") or 0
     if block.get("all_firings_advisory"):
-        enforcement += ("; every firing was ADVISORY — nothing here could "
+        enforcement += ("; every firing was ADVISORY, nothing here could "
                         "refuse an action, so this measures what the agent "
                         "did, never what it was prevented from doing")
     elif capable:
@@ -2463,7 +2463,7 @@ def _stage_lines(block: dict, per_scar: list[dict], total_firings: int) -> list[
 
 
 RETRIEVAL_FLOOR_NOTE = (
-    "note: retrieval is a LOWER BOUND, not a rate — it counts only violations "
+    "note: retrieval is a LOWER BOUND, not a rate, it counts only violations "
     "with no prior firing on that target. Misses on scars with no violation: "
     "pattern are not observable from this log."
 )
@@ -2477,7 +2477,7 @@ _CONTEXT_BYTES_KEY = "context_bytes"
 
 def _aggregate_firings(records: list[dict]) -> dict:
     """Aggregate firing-log records into per-scar counts. Callers must pass
-    records from ONE repo only — scar ids are per-repo sequential ints, so
+    records from ONE repo only, scar ids are per-repo sequential ints, so
     aggregating across repos sums different scars under one id (#137)."""
     from .hooks import DEMOTED_COOLDOWN, DEMOTED_PATH_ONLY  # one spelling, both sides
     counts: dict[int, int] = {}
@@ -2491,7 +2491,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
     # #284: WHY. path-only is the weak signal (file in scope, edit matched
     # nothing), cooldown is the strong one (content matched, suppressed to
     # avoid repeating). A row that predates `demotion_reasons` is UNKNOWN,
-    # never folded into path-only — that is the flattering reading.
+    # never folded into path-only, that is the flattering reading.
     demotions_path_only = 0
     demotions_cooldown = 0
     demotions_reason_unknown = 0
@@ -2515,7 +2515,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
     firings_kind_unknown = 0
     # #266: firings on scars that carried a violation: tripwire, and firings we
     # cannot place because the row predates the field. NEVER inferred from
-    # today's .scars/ — a scar armed last week was not armed last month.
+    # today's .scars/, a scar armed last week was not armed last month.
     armed_firings = 0
     armed_unknown = 0
     # #373: the same armed count, split per scar, and the first armed firing of
@@ -2621,7 +2621,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
                         verdicts_unplaceable += 1
             else:
                 # Missing or malformed: unplaceable, not unarmed. Blanket
-                # tolerance per landmine #12 — any shape appears in this log.
+                # tolerance per landmine #12, any shape appears in this log.
                 armed_unknown += sum(1 for x in sids if isinstance(x, int))
                 # Predates armed_ids, so whether a verdict was owed is
                 # unknowable. Counting it unresolved would make every
@@ -2644,7 +2644,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
             elif capable is False:
                 firings_advisory += n
             else:
-                # Missing or malformed: unknown. NOT advisory — a row that
+                # Missing or malformed: unknown. NOT advisory, a row that
                 # predates the field says nothing about capability, and
                 # reading it as "could not block" would understate a host
                 # that could (landmine #12 tolerance, #266 convention).
@@ -2662,8 +2662,8 @@ def _aggregate_firings(records: list[dict]) -> dict:
                     continue
                 demotions += 1
                 # str(id) keys: JSON has no int keys. A missing dict OR a
-                # missing key is the same fact — this demotion's reason was
-                # never recorded — and both land in unknown.
+                # missing key is the same fact, this demotion's reason was
+                # never recorded, and both land in unknown.
                 reason = reasons.get(str(d)) if isinstance(reasons, dict) else None
                 if reason == DEMOTED_PATH_ONLY:
                     demotions_path_only += 1
@@ -2678,7 +2678,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
                     pending_violations.append((vid, target, ts_rec))
         if isinstance(vids, list):
             evidence = rec.get("violation_evidence")
-            # Guard: violation_ids might be garbage in corrupted records —
+            # Guard: violation_ids might be garbage in corrupted records,
             # skip the whole record unless it's a list, and skip any
             # non-int element within it, rather than coercing or crashing.
             for vid in vids:
@@ -2690,7 +2690,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
                     else:
                         violation_evidence_unknown += 1
         # `last_fired` means LAST FIRED. Only records where a scar actually
-        # fired may move it — not posttool violation records, not zero-hit
+        # fired may move it, not posttool violation records, not zero-hit
         # precheck passes. Otherwise a repo with zero firings still reports a
         # "last fired" date, and #237's age line contradicts the count above
         # it on the very output that is meant to expose a dead instrument.
@@ -2700,7 +2700,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
             last_fired = ts_rec
     # A violation whose scar never fired on that target BEFORE the violation
     # was recorded is a RETRIEVAL miss: the hazard was hit but the scar was
-    # never surfaced for that file. Deliberately window-free — "any earlier
+    # never surfaced for that file. Deliberately window-free, "any earlier
     # firing on this target" needs no lookback constant, so no unvalidated
     # fitted parameter enters the metric (#54/#95 discipline). This is a
     # FLOOR, not a rate: misses on scars carrying no violation: pattern are
@@ -2730,12 +2730,12 @@ def _aggregate_firings(records: list[dict]) -> dict:
                       key=lambda e: (-e["count"], e["id"]))
     # A rate is only defensible once zero-hit passes are being logged. Without
     # them the log contains ONLY edits that matched, so firings/edits is 100%
-    # by construction — a flattering number that measures nothing (#217).
+    # by construction, a flattering number that measures nothing (#217).
     injection_rate = (round((edits_observed - zero_hit_edits) / edits_observed, 3)
                       if zero_hit_edits and edits_observed else None)
 
     # #237: posttool recording violations while precheck records NOTHING is
-    # impossible in a healthy install — a scar cannot be violated on a file
+    # impossible in a healthy install, a scar cannot be violated on a file
     # without having been matchable on that same file a moment earlier. When
     # we see it, the instrument is disconnected (#236 held this state for a
     # month). This reports an OBSERVED impossibility; it is never a clean
@@ -2792,7 +2792,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
             "violation_evidence_summarized": violation_evidence_summarized,
             "violation_evidence_unknown": violation_evidence_unknown,
             # #277: the posttool half's own liveness. `posttool_silent` is
-            # ONE-DIRECTIONAL like every other health field here — it can show
+            # ONE-DIRECTIONAL like every other health field here, it can show
             # the half is dead, and observing a verdict never certifies it
             # healthy, it only withdraws the alarm.
             "verdicts_expected": len(verdict_expected_ids),
@@ -2897,7 +2897,7 @@ def _cmd_stats(args) -> int:
     and which currently-firing scars have never fired. The log is
     machine-global but scar ids are per-repo, so the default view is scoped
     to the current repo's records (#137); --all-repos shows every repo,
-    grouped, never merging ids across repos. FIRING COUNTS only — this cannot
+    grouped, never merging ids across repos. FIRING COUNTS only, this cannot
     report whether the agent honored an injected scar, only that it was shown
     to it (unobservable from inside the hook)."""
     from .hooks import firing_log_path
@@ -2907,7 +2907,7 @@ def _cmd_stats(args) -> int:
 
     # Window BEFORE any metric runs, so injection_rate and retrieval_misses are
     # computed by the same code that computes them unwindowed (#258). A bad
-    # bound is an error, never a silently ignored filter — a typo'd date that
+    # bound is an error, never a silently ignored filter, a typo'd date that
     # quietly widened the window would corrupt a pre-registered measurement.
     lo = hi = None
     since, until = getattr(args, "since", None), getattr(args, "until", None)
@@ -2942,7 +2942,7 @@ def _cmd_stats(args) -> int:
 
     # Scope to this repo: the hook stamps each record with str(store.root)
     # (resolved), so exact string match is the same resolution on both sides.
-    # Records missing the field can't be attributed — excluded, not guessed.
+    # Records missing the field can't be attributed, excluded, not guessed.
     repo_key = str(store.root)
     agg = _aggregate_firings([r for r in records if r.get("repo") == repo_key])
     counts, per_scar, last_fired = agg["counts"], agg["per_scar"], agg["last_fired"]
@@ -2956,7 +2956,7 @@ def _cmd_stats(args) -> int:
     total = sum(counts.values())
     advisories = [
         {"id": e["id"], "share": round(e["count"] / total, 2),
-         "note": ("likely over-broad — narrow the path anchor or rely on a "
+         "note": ("likely over-broad, narrow the path anchor or rely on a "
                   "pattern/symbol anchor so it fires on relevant edits only")}
         for e in per_scar
         if total > ADVISORY_MIN_TOTAL and e["count"] / total > ADVISORY_SHARE
@@ -3003,9 +3003,9 @@ def _cmd_stats(args) -> int:
             print(f"  {line}")
         for adv in data["advisories"]:
             print(f"  advisory: #{adv['id']} = {int(adv['share'] * 100)}% of "
-                  f"firings — {adv['note']}")
+                  f"firings, {adv['note']}")
         print(f"  {RETRIEVAL_FLOOR_NOTE}")
-        print("  note: firing + violation counts — whether the agent honored an "
+        print("  note: firing + violation counts, whether the agent honored an "
               "injected scar is unobservable from inside the hook")
 
     output.render(data=data, json_flag=getattr(args, "json", False),
@@ -3016,7 +3016,7 @@ def _cmd_stats(args) -> int:
 def _stats_all_repos(records: list[dict], log_path: Path, args,
                      window: dict | None = None) -> int:
     """Machine-global stats view (#137): one group per repo recorded in the
-    log, each aggregated independently. Ids are NEVER merged across repos —
+    log, each aggregated independently. Ids are NEVER merged across repos,
     a foreign repo's #1 is a different scar than this repo's #1. Repo-local
     surfaces (never-fired, advisories, most-fired) don't apply here; they
     need a .scars/ store to mean anything."""
@@ -3057,7 +3057,7 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
                 print(f"    {line}")
             for line in _stage_lines(g, g["per_scar"], g["total_firings"]):
                 print(f"    {line}")
-        print("  note: ids are per-repo — the same number in two repos is "
+        print("  note: ids are per-repo, the same number in two repos is "
               "two different scars")
         print(f"  {RETRIEVAL_FLOOR_NOTE}")
 
@@ -3165,7 +3165,7 @@ def _cmd_gc(args) -> int:
               f"(kept newest {args.max_firings})")
         print(f"  {len(candidates)} candidate(s) pending review")
         for c in candidates:
-            print(f"    {c['name']} — {c['age_days']}d old")
+            print(f"    {c['name']}, {c['age_days']}d old")
         if candidates:
             print("    review with `scar promote <path>` or delete rejected files")
         for line in _fp_log_lines(fp_log):
@@ -3181,7 +3181,7 @@ def _cmd_gc(args) -> int:
 def _cmd_draft_check(args) -> int:
     """Universal authoring trigger (#117): transcript-free abandonment
     detection from git evidence, for any runtime (not just Claude Code's
-    stop_drafter). Advisory only — ALWAYS returns 0, whatever happens; a
+    stop_drafter). Advisory only, ALWAYS returns 0, whatever happens; a
     hook can't gate a commit that already landed, and a direct human
     invocation should never fail a shell script that chains it."""
     from . import draftcheck
@@ -3196,7 +3196,7 @@ def _cmd_draft_check(args) -> int:
 
         result = draftcheck.analyze(state_dir, repo)
         if result is None:
-            return 0  # not a git repo (or git unusable here) — silent, never a crash
+            return 0  # not a git repo (or git unusable here), silent, never a crash
 
         data = {"triggered": result.triggered, **result.signal_counts()}
 
@@ -3207,7 +3207,7 @@ def _cmd_draft_check(args) -> int:
 
         store = ScarStore.discover(repo)
         if store is None:
-            return 0  # nowhere to write a candidate — same posture as the other hooks
+            return 0  # nowhere to write a candidate, same posture as the other hooks
 
         text = draftcheck.contract_text(store, result)
         data["message"] = text
@@ -3226,7 +3226,7 @@ def _cmd_draft_check(args) -> int:
     except Exception as exc:
         # Contract (issue #117): advisory only, ALWAYS exit 0. A hook can't
         # gate a commit that already landed, and no internal failure here
-        # (bad SCAR_STATE_DIR, git surprises, whatever) may propagate — same
+        # (bad SCAR_STATE_DIR, git surprises, whatever) may propagate, same
         # fail-open posture as hooks.py's precheck (#91). Recorded, never
         # discarded (#420); a human at a terminal also gets one stderr line,
         # the hook gets none so it never pollutes a commit.
@@ -3245,7 +3245,7 @@ def _cmd_inject(args) -> int:
     if store is None:
         return 0  # hooks must never fail the edit
     # Max 3 injected is a format-level guarantee (SPEC/ROADMAP), not a tuning
-    # knob — clamp so no caller can widen the fatigue budget (#91).
+    # knob, clamp so no caller can widen the fatigue budget (#91).
     top_k = min(args.top_k, 3)
     # Pre-cut total for the header (#321). None where no honest count exists.
     matched_total: int | None = None
@@ -3254,7 +3254,7 @@ def _cmd_inject(args) -> int:
             diff_text = Path(args.diff).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError, ValueError):
             # ValueError covers NUL-byte paths; a hook must never crash on
-            # whatever lands in --diff — fall back to treating it as text
+            # whatever lands in --diff, fall back to treating it as text
             diff_text = args.diff
         matches, matched_total = rank_diff_with_total(store, diff_text, top_k=top_k)
     elif getattr(args, "shell_command", None):
@@ -3284,13 +3284,13 @@ def _cmd_inject(args) -> int:
 # adds those uniformly so both the sectioned and --top-k views match.
 _HARVEST_SECTIONS = [
     ("reverts", "Revert-shaped commits (deadend candidates)",
-     lambda c: f"`{c['commit']}` {c['date']} — {c['subject']}"),
+     lambda c: f"`{c['commit']}` {c['date']}, {c['subject']}"),
     ("deleted_components", "Components tried then deleted (deadend candidates)",
      lambda c: f"**{c['component']}** died {c['died']} (`{c['death_commit']}` {c['death_subject']})"),
     ("flapping", "Flapping values A->B->A (fence candidates)",
      lambda c: f"`{c['file']}` **{c['key']}**: {c['sequence']}"),
     ("comments", "Comment archaeology (fence candidates)",
-     lambda c: f"`{c['location']}` — {c['text']}"),
+     lambda c: f"`{c['location']}`, {c['text']}"),
 ]
 _HARVEST_FMT = {key: fmt for key, _title, fmt in _HARVEST_SECTIONS}
 
@@ -3303,7 +3303,7 @@ def _harvest_line(section_key: str, c: dict) -> str:
 
 # Labels JSONL lives under the harvested repo at .scars/harvest-labels.jsonl.
 # It used to default to experiments/harvest/labels.jsonl, which leaked an
-# untracked experiments/ directory into every adopter's working tree (#106) —
+# untracked experiments/ directory into every adopter's working tree (#106),
 # .scars/ is already the repo-owned, human-gated home for scar data. Tests set
 # LABELS_PATH_OVERRIDE to a tmp path so they never touch the real file.
 LABELS_PATH_OVERRIDE: Path | None = None
@@ -3314,7 +3314,7 @@ _VALID_LABELS = ("keep", "discard")
 def _labels_path(repo: Path) -> Path:
     """Resolve where NEW label judgements are appended. Override wins (tests);
     otherwise .scars/harvest-labels.jsonl under the harvested repo root. Never
-    writes to the pre-#106 location — see _labels_read_path for the read-side
+    writes to the pre-#106 location, see _labels_read_path for the read-side
     fallback that keeps existing local label sets from being orphaned."""
     if LABELS_PATH_OVERRIDE is not None:
         return LABELS_PATH_OVERRIDE
@@ -3324,7 +3324,7 @@ def _labels_path(repo: Path) -> Path:
 def _labels_read_path(repo: Path) -> Path:
     """Resolve where labels are READ from. Same as _labels_path, except: if
     the new path doesn't exist yet but the old (pre-#106) path does, read the
-    old path — so a local label set recorded before this change still counts
+    old path, so a local label set recorded before this change still counts
     instead of silently reporting 'no labels'."""
     if LABELS_PATH_OVERRIDE is not None:
         return LABELS_PATH_OVERRIDE
@@ -3336,7 +3336,7 @@ def _labels_read_path(repo: Path) -> Path:
 
 
 def _harvest_candidate_ids(repo: Path) -> set[str]:
-    """All candidate ids the current harvest of `repo` produces — the valid set
+    """All candidate ids the current harvest of `repo` produces, the valid set
     --label may reference (mirrors orphan --apply validating --id)."""
     from .harvest import harvest
     result = harvest(repo)
@@ -3347,10 +3347,10 @@ def _harvest_label(repo: Path, args) -> int:
     cid, label = args.label
     if label not in _VALID_LABELS:
         print(f"invalid label '{label}'; use one of: {', '.join(_VALID_LABELS)} "
-              "(precision@N counts only keep/discard — a third value corrupts it)")
+              "(precision@N counts only keep/discard, a third value corrupts it)")
         return 1
     if cid not in _harvest_candidate_ids(repo):
-        print(f"id '{cid}' is not a harvest candidate of {repo.name} — "
+        print(f"id '{cid}' is not a harvest candidate of {repo.name}, "
               "run `scar harvest` to list valid ids; nothing recorded")
         return 1
     record = {
@@ -3369,14 +3369,14 @@ def _harvest_label(repo: Path, args) -> int:
 
 
 # Below this many labels the heuristic weights are still intuition (see the
-# tuning note in harvest.py) — precision@N is reported but flagged as unstable.
+# tuning note in harvest.py), precision@N is reported but flagged as unstable.
 _CALIBRATION_THRESHOLD = 50
 _DEFAULT_PRECISION_NS = [5, 10, 20]
 
 
 def _load_labels(path: Path) -> dict[str, str]:
     """Read labels.jsonl into {id: label}; last write wins (a re-label supersedes).
-    Missing file or malformed lines are skipped — reporting must never crash."""
+    Missing file or malformed lines are skipped, reporting must never crash."""
     labels: dict[str, str] = {}
     if not path.exists():
         return labels
@@ -3412,13 +3412,13 @@ def _harvest_precision(repo: Path, args) -> int:
 
     labels = _load_labels(_labels_read_path(repo))
     if not labels:
-        print(f"no labels yet for {repo.name} — run "
+        print(f"no labels yet for {repo.name}, run "
               f"`scar harvest --label <id> keep|discard` to start "
               f"({_labels_path(repo)})")
         return 0
 
     rep = precision_report(flat, labels, _parse_at(args.at))
-    print(f"# Harvest precision — {repo.name} "
+    print(f"# Harvest precision, {repo.name} "
           f"({rep['total']} candidates, {rep['labeled']} labeled)")
     print(f"base rate (all labeled): {rep['base_rate']:.2f}")
     for e in rep["at"]:
@@ -3426,7 +3426,7 @@ def _harvest_precision(repo: Path, args) -> int:
         print(f"precision@{e['n']}: {e['precision']:.2f}  "
               f"(lift {sign}{e['lift']:.2f}, {e['labeled_in_top']}/{e['n']} labeled)")
     if rep["labeled"] < _CALIBRATION_THRESHOLD:
-        print(f"note: {rep['labeled']} labels — weights uncalibrated until "
+        print(f"note: {rep['labeled']} labels, weights uncalibrated until "
               f"~{_CALIBRATION_THRESHOLD}; precision unstable, treat lift as directional")
     return 0
 
@@ -3448,7 +3448,7 @@ def _write_slug(title: str) -> str:
 
 
 def _write_anchors(repo: Path, section: str, c: dict, tracked: set[str]) -> list[str]:
-    """Live tracked paths this candidate can anchor to — empty list means the
+    """Live tracked paths this candidate can anchor to, empty list means the
     candidate would be an orphan at birth (dead anchors) and must be skipped.
     Reverts carry no path themselves; pull the reverted commit's files."""
     from .harvest import _git as _hgit
@@ -3487,13 +3487,13 @@ def _write_evidence(section: str, c: dict) -> str:
 def _harvest_write(repo: Path, args) -> int:
     """Render the top-N live-anchored harvest candidates as reviewable
     candidate files in .scars/candidates/ (#136). Drafts only: status
-    candidate, low confidence, provenance in the body — the human promotes or
+    candidate, low confidence, provenance in the body, the human promotes or
     deletes. Never writes into .scars/ root; never overwrites; skips (and
     reports) candidates whose paths are gone from the tree."""
     from .harvest import _git as _hgit, harvest
     n = args.write
     if n < 1 or n > _WRITE_CAP:
-        print(f"harvest --write: N must be 1..{_WRITE_CAP} — mined candidates "
+        print(f"harvest --write: N must be 1..{_WRITE_CAP}, mined candidates "
               "run ~13% precision, more drafts than that buries the reviewer")
         return 1
     scars_dir = repo / ".scars"
@@ -3528,11 +3528,11 @@ def _harvest_write(repo: Path, args) -> int:
             taken += 1
             continue
         body = (
-            f"Mined by `scar harvest` from git history — UNVERIFIED draft "
+            f"Mined by `scar harvest` from git history, UNVERIFIED draft "
             f"(~13% precision expected).\n"
             f"Signal: {_HARVEST_FMT[section](c)}\n\n"
             f"A human must review this: confirm the constraint is real, rewrite "
-            f"this body with\nthe actual why, then `scar promote {name}` — or "
+            f"this body with\nthe actual why, then `scar promote {name}`, or "
             f"delete the file if the signal\nis noise.")
         scar = Scar(type=_WRITE_SCAR_TYPES[section], title=title, severity="low",
                     confidence=0.3, created=today, authors=["scar-harvest"],
@@ -3551,10 +3551,10 @@ def _harvest_write(repo: Path, args) -> int:
         print(f"  skipped {len(skipped_dead)} candidate(s) with no live tracked "
               f"path (would be orphans at birth): {', '.join(skipped_dead)}")
     if skipped_existing:
-        print(f"  skipped {len(skipped_existing)} — file(s) already exist: "
+        print(f"  skipped {len(skipped_existing)}, file(s) already exist: "
               f"{', '.join(sorted(set(skipped_existing)))}")
     if written:
-        print("  next: review each draft, then `scar promote` it — or delete it")
+        print("  next: review each draft, then `scar promote` it, or delete it")
     return 0
 
 
@@ -3590,7 +3590,7 @@ def _cmd_harvest(args) -> int:
         top = flat[:args.top_k]
 
         def plain_top():
-            print(f"# Harvest top {len(top)} — {repo.name} "
+            print(f"# Harvest top {len(top)}, {repo.name} "
                   f"(of {total} raw, cross-section by raw score; "
                   "curation required, expect ~13% precision)\n")
             for key, c in top:
@@ -3603,7 +3603,7 @@ def _cmd_harvest(args) -> int:
         return 0
 
     def plain_all():
-        print(f"# Harvest candidates — {repo.name} "
+        print(f"# Harvest candidates, {repo.name} "
               f"({total} raw; curation required, expect ~13% precision)\n")
         for key, title, _fmt in _HARVEST_SECTIONS:
             print(f"## {title} ({len(result[key])})")
@@ -3658,7 +3658,7 @@ def _cmd_hook(args) -> int:
 
 def _cmd_cascade_hook(args) -> int:
     """Windsurf/Cascade entrypoint (#197): Cascade JSON on stdin, exit code
-    out. Returns cascade.BLOCK_EXIT to bounce the action once — never 2
+    out. Returns cascade.BLOCK_EXIT to bounce the action once, never 2
     directly; see cascade.py for why the installed command does that mapping."""
     from .cascade import cascade_hook  # hot path: imports nothing beyond library
     from .hooks import run_fail_open
@@ -3879,10 +3879,10 @@ def build_parser() -> argparse.ArgumentParser:
         return p
 
     parser = argparse.ArgumentParser(prog="scar",
-                                     description="version control for negative knowledge",
+                                     description="pin what went wrong to the code it went wrong in",
                                      formatter_class=RichHelpFormatter)
     # argparse's version action prints and exits during optional parsing, before
-    # the required-subcommand check below — so `scar --version` needs no command.
+    # the required-subcommand check below, so `scar --version` needs no command.
     parser.add_argument("--version", action="version", version=f"scar {_scar_version()}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -3925,7 +3925,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = _add(sub, "check", _cmd_check, help="scars anchored to a path (CI gate with --exit-code)")
     p.add_argument("path", nargs="*", default=[], help="path(s) to check")
     p.add_argument("--content", default="", help="new code to test pattern anchors against")
-    p.add_argument("--diff", help="unified diff text, or path to a diff file — gates on "
+    p.add_argument("--diff", help="unified diff text, or path to a diff file, gates on "
                                   "the union of changed files, like `inject --diff`")
     p.add_argument("--top-k", type=int, default=10)
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -4001,7 +4001,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fix-renames", action="store_true",
                    help="rewrite dead path anchors to their unambiguous, currently-"
                         "tracked git rename target (surgical single-line edit; "
-                        "explicit opt-in, never the default — #109)")
+                        "explicit opt-in, never the default, #109)")
     p.add_argument("--json", action="store_true",
                    help="emit machine-readable JSON (list, --apply and --fix-renames; a refusal "
                         "is {\"error\": ...})")
@@ -4036,7 +4036,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--at", default=None,
                    help="with --precision: comma-separated N values (default 5,10,20)")
 
-    p = _add(sub, "draft-check", _cmd_draft_check, help="git-native abandonment nudge — universal "
+    p = _add(sub, "draft-check", _cmd_draft_check, help="git-native abandonment nudge, universal "
                                       "authoring trigger for any runtime (#117)")
     p.add_argument("--from-hook", action="store_true",
                    help="invoked by the post-commit git hook; adds a 1h throttle "
@@ -4068,7 +4068,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "Omitted: detect installed hosts and ask (install), or "
                              "show every host's channel (status); uninstall still "
                              "targets claude. "
-                             "codex writes ~/.codex/hooks.json — shared with other "
+                             "codex writes ~/.codex/hooks.json, shared with other "
                              "tools, so merged, and inactive until you trust the "
                              "entries in Codex's `/hooks` (#246); "
                              "windsurf writes this repo's committed "
@@ -4110,7 +4110,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --runtime claude: install even though the scar plugin "
                         "already ships the skill")
 
-    _add(sub, "mcp", _cmd_mcp, help="run the SCAR MCP stdio server")
+    _add(sub, "mcp", _cmd_mcp, help="run the Scar MCP stdio server")
 
     p = _add(sub, "agent", _cmd_agent, help="agent integration helpers")
     agent_sub = p.add_subparsers(dest="agent_command", required=True)
@@ -4120,7 +4120,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add(agent_sub, "skill", _cmd_agent, help="print the scar-authoring skill body")
 
     p = _add(sub, "brief", _cmd_brief, help="paste-ready scar block for sub-agent launch "
-                                "prompts (#176) — plain text, byte-capped")
+                                "prompts (#176), plain text, byte-capped")
     p.add_argument("--compact", action="store_true", default=True,
                    help="compact one-line-per-scar format (the only mode today)")
     p.add_argument("--paths", nargs="*", default=[],
@@ -4133,9 +4133,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = _add(sub, "inject", _cmd_inject, help="machine mode for hooks: JSON or silence")
     p.add_argument("--path")
     # dest kept off "command" for clarity; dispatch no longer keys on
-    # args.command (set_defaults(func=...), #180 — archived scar 0014).
+    # args.command (set_defaults(func=...), #180, archived scar 0014).
     p.add_argument("--command", dest="shell_command",
-                   help="shell command about to execute — fires "
+                   help="shell command about to execute, fires "
                         "command-anchored scars (#175)")
     p.add_argument("--content", default="")
     p.add_argument("--diff", help="unified diff text, or path to a diff file")
@@ -4148,7 +4148,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    # Dispatch via the subparser's set_defaults(func=...) — never via
+    # Dispatch via the subparser's set_defaults(func=...), never via
     # args.command, which any same-dest flag could shadow (#180, scar 0014).
     return args.func(args)
 
