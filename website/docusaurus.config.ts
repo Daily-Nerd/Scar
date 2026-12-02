@@ -5,7 +5,15 @@ import type * as Preset from '@docusaurus/preset-classic';
 const config: Config = {
   title: 'SCAR',
   tagline: 'Version control for negative knowledge',
-  favicon: 'img/favicon.svg',
+  favicon: 'favicon.ico',
+
+  headTags: [
+    {tagName: 'link', attributes: {rel: 'icon', href: '/Scar/favicon.svg', type: 'image/svg+xml'}},
+    {tagName: 'link', attributes: {rel: 'apple-touch-icon', href: '/Scar/apple-touch-icon.png'}},
+    {tagName: 'link', attributes: {rel: 'manifest', href: '/Scar/site.webmanifest'}},
+    {tagName: 'meta', attributes: {name: 'theme-color', content: '#F5F2EC', media: '(prefers-color-scheme: light)'}},
+    {tagName: 'meta', attributes: {name: 'theme-color', content: '#16171B', media: '(prefers-color-scheme: dark)'}},
+  ],
 
   future: {
     v4: true,
@@ -50,11 +58,20 @@ const config: Config = {
   themeConfig: {
     // Social preview card for og:image and twitter:image (#330).
     image: 'img/social-card.png',
+    metadata: [{name: 'twitter:card', content: 'summary_large_image'}],
     colorMode: {
       respectPrefersColorScheme: true,
     },
     navbar: {
-      title: 'SCAR',
+      // Outlined wordmark, never retyped. Ink on light, scar on dark.
+      // 32 px tall is above the kit's 28 px minimum for the outline.
+      logo: {
+        alt: 'scar',
+        src: 'img/scar-wordmark-ink.svg',
+        srcDark: 'img/scar-wordmark-scar.svg',
+        height: 32,
+        width: 117,
+      },
       items: [
         {type: 'docSidebar', sidebarId: 'docsSidebar', position: 'left', label: 'Docs'},
         {to: '/changelog', label: 'Changelog', position: 'left'},
@@ -71,7 +88,7 @@ const config: Config = {
         {label: 'GitHub', href: 'https://github.com/Daily-Nerd/Scar'},
         {label: 'PyPI', href: 'https://pypi.org/project/scar-cli/'},
       ],
-      copyright: 'Apache-2.0 licensed. Built with Docusaurus.',
+      copyright: 'MIT licensed. Built with Docusaurus.',
     },
     prism: {
       theme: prismThemes.github,

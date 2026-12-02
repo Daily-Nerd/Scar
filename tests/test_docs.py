@@ -408,3 +408,76 @@ def test_scar_dogfoods_its_own_gate():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "uv run scar lint --fail-orphans" in ci
     assert "uv run scar sweep --exit-code" in ci
+
+
+SITE_CONFIG = ROOT / "website" / "docusaurus.config.ts"
+STATIC = ROOT / "website" / "static"
+
+
+def _config_text() -> str:
+    return SITE_CONFIG.read_text(encoding="utf-8")
+
+
+def _base_url() -> str:
+    return re.search(r"baseUrl:\s*'([^']*)'", _config_text()).group(1)
+
+
+def _licence_from_pyproject() -> str:
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    m = re.search(r'^license\s*=\s*\{\s*text\s*=\s*"([^"]+)"', text, re.M)
+    assert m, "pyproject.toml declares no license text"
+    return m.group(1)
+
+
+def test_licence_source_files_agree():
+    first = (ROOT / "LICENSE").read_text(encoding="utf-8").splitlines()[0]
+    assert first.strip() == f"{_licence_from_pyproject()} License"
+
+
+def test_site_footer_names_the_licence_the_repo_ships():
+    licence = _licence_from_pyproject()
+    m = re.search(r"copyright:\s*'([^']*)'", _config_text())
+    assert m, "footer copyright line not found in docusaurus.config.ts"
+    footer = m.group(1)
+    assert licence in footer, f"footer {footer!r} does not name {licence}"
+    others = {"MIT", "Apache-2.0", "BSD-3-Clause", "GPL-3.0", "AGPL-3.0", "MPL-2.0"} - {licence}
+    assert not [o for o in others if o in footer], f"footer names a different licence: {footer!r}"
+
+
+def _site_asset_refs() -> list[str]:
+    text = _config_text()
+    base = _base_url()
+    refs = re.findall(r"\b(?:favicon|src|srcDark|image):\s*'([^']+)'", text)
+    for href in re.findall(r"href:\s*'([^']+)'", text):
+        if href.startswith(base):
+            refs.append(href[len(base):])
+    return refs
+
+
+def test_site_config_asset_paths_exist_under_static():
+    refs = [r for r in _site_asset_refs() if not r.startswith("http")]
+    assert len(refs) >= 6, f"expected favicon, logo pair, social card and head links, got {refs}"
+    missing = [r for r in refs if not (STATIC / r.lstrip("/")).is_file()]
+    assert not missing, f"config points at files missing from website/static: {missing}"
+
+
+def test_site_uses_the_wordmark_logo_and_large_social_card():
+    text = _config_text()
+    assert "srcDark" in text
+    assert "scar-wordmark-ink.svg" in text and "scar-wordmark-scar.svg" in text
+    assert "summary_large_image" in text
+
+
+def test_web_manifest_icons_exist_under_static():
+    manifest = json.loads((STATIC / "site.webmanifest").read_text(encoding="utf-8"))
+    base = _base_url()
+    assert manifest["icons"]
+    for icon in manifest["icons"]:
+        assert icon["src"].startswith(base)
+        assert (STATIC / icon["src"][len(base):]).is_file(), icon["src"]
+
+
+def test_site_css_has_no_legacy_red_and_uses_the_accent_tokens():
+    css = (ROOT / "website" / "src" / "css" / "custom.css").read_text(encoding="utf-8").lower()
+    assert "#a83240" not in css and "#e07683" not in css
+    assert "#7a3040" in css and "#de8f86" in css

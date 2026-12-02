@@ -1,27 +1,74 @@
 /**
- * SCAR site theme. Infima variable overrides only — no structural CSS.
- * Primary is a scar-tissue red, darkened for AA contrast on white.
+ * Scar site theme, brand kit v1.0. Infima variable overrides only, no
+ * structural CSS. The primitives and roles below are the kit's tokens:
+ * oxblood on paper, scar on ink, never the other way round. Secondary text
+ * uses the muted tokens, never opacity.
  */
 
 :root {
-  --ifm-color-primary: #a83240;
-  --ifm-color-primary-dark: #972d3a;
-  --ifm-color-primary-darker: #8f2b36;
-  --ifm-color-primary-darkest: #76232d;
-  --ifm-color-primary-light: #b93746;
-  --ifm-color-primary-lighter: #c13a4a;
-  --ifm-color-primary-lightest: #cd5361;
+  --scar-ink: #16171b;
+  --scar-paper: #f5f2ec;
+  --scar-oxblood: #7a3040;
+  --scar-scar: #de8f86;
+  --scar-focus-width: 2px;
+  --scar-focus-offset: 2px;
+
+  --scar-bg: #f5f2ec;
+  --scar-surface: #fcfaf6;
+  --scar-surface-sunken: #e8e5df;
+  --scar-text: #16171b;
+  --scar-text-muted: #56544f;
+  --scar-text-placeholder: #686560;
+  --scar-accent: #7a3040;
+  --scar-on-accent: #f5f2ec;
+  --scar-border: #bab8b2;
+  --scar-border-strong: #83807b;
+  --scar-focus: #7a3040;
+
+  /* One accent, no derived shades: every step maps to the kit token. */
+  --ifm-color-primary: var(--scar-accent);
+  --ifm-color-primary-dark: var(--scar-accent);
+  --ifm-color-primary-darker: var(--scar-accent);
+  --ifm-color-primary-darkest: var(--scar-accent);
+  --ifm-color-primary-light: var(--scar-accent);
+  --ifm-color-primary-lighter: var(--scar-accent);
+  --ifm-color-primary-lightest: var(--scar-accent);
+  --ifm-color-content: var(--scar-text);
+  --ifm-color-content-secondary: var(--scar-text-muted);
+  --ifm-background-color: var(--scar-bg);
+  --ifm-background-surface-color: var(--scar-surface);
+  --ifm-navbar-background-color: var(--scar-bg);
+  --ifm-footer-background-color: var(--scar-ink);
+  --ifm-footer-color: var(--scar-paper);
+  --ifm-footer-link-color: var(--scar-paper);
+  /* The footer is always on ink, so its hover uses scar, never oxblood. */
+  --ifm-footer-link-hover-color: var(--scar-scar);
+  --ifm-link-color: var(--scar-accent);
+  --ifm-toc-border-color: var(--scar-border);
+  --ifm-color-emphasis-300: var(--scar-border);
+  --ifm-color-emphasis-600: var(--scar-text-muted);
   --ifm-code-font-size: 95%;
   --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
 }
 
 [data-theme='dark'] {
-  --ifm-color-primary: #e07683;
-  --ifm-color-primary-dark: #da5b6b;
-  --ifm-color-primary-darker: #d64e5f;
-  --ifm-color-primary-darkest: #c52e41;
-  --ifm-color-primary-light: #e6919b;
-  --ifm-color-primary-lighter: #e99ea7;
-  --ifm-color-primary-lightest: #f1c5ca;
+  --scar-bg: #16171b;
+  --scar-surface: #222327;
+  --scar-surface-sunken: #0e0f13;
+  --scar-text: #f5f2ec;
+  --scar-text-muted: #a2a09a;
+  --scar-text-placeholder: #8d8b85;
+  --scar-accent: #de8f86;
+  --scar-on-accent: #16171b;
+  --scar-border: #4b4944;
+  --scar-border-strong: #716f69;
+  --scar-focus: #de8f86;
+
+  --ifm-footer-background-color: var(--scar-surface-sunken);
   --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
+}
+
+:focus-visible {
+  outline: var(--scar-focus-width) solid var(--scar-focus);
+  outline-offset: var(--scar-focus-offset);
 }
