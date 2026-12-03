@@ -8,6 +8,7 @@ codes (0 ok, 1 user-visible failure) and never raise to the shell.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import enum
 import json
 import os
@@ -3199,39 +3200,48 @@ def _cmd_draft_check(args) -> int:
     from . import draftcheck
     from .hooks import _state_dir, hook_failures_path, record_hook_failure
 
+    # One outcome, one render (#489). Every path names what it found in
+    # `data`; a path with nothing to say names why in `skipped`
+    # ("not_git_repo" | "throttled" | "no_store" | "error") and keeps
+    # tty/plain silent. Only the --json channel prints a skip, so human and
+    # hook bytes are what they were when these paths simply returned.
+    data: dict = {"triggered": False}
+    tty = plain = _silent
+    touch = rendered = False
+
     try:
         state_dir = _state_dir()
         repo = Path.cwd()
 
         if args.from_hook and draftcheck.is_throttled(state_dir, repo):
-            return 0  # nudged within the last hour; stay silent, don't re-analyze
+            data["skipped"] = "throttled"  # nudged within the last hour; don't re-analyze
+        else:
+            result = draftcheck.analyze(state_dir, repo)
+            if result is None:
+                data["skipped"] = "not_git_repo"  # or git unusable here, never a crash
+            else:
+                data = {"triggered": result.triggered, **result.signal_counts()}
+                if result.triggered:
+                    store = ScarStore.discover(repo)
+                    if store is None:
+                        data["skipped"] = "no_store"  # nowhere to write a candidate
+                    else:
+                        text = draftcheck.contract_text(store, result)
+                        data["message"] = text
 
-        result = draftcheck.analyze(state_dir, repo)
-        if result is None:
-            return 0  # not a git repo (or git unusable here), silent, never a crash
+                        def plain():
+                            output.say(text)
 
-        data = {"triggered": result.triggered, **result.signal_counts()}
+                        def tty():
+                            output.show(output.panel(
+                                text, title="scar draft-check", border_style="yellow"))
 
-        if not result.triggered:
-            output.render(data=data, tty=lambda: None, plain=lambda: None)
-            return 0
+                        touch = args.from_hook
 
-        store = ScarStore.discover(repo)
-        if store is None:
-            return 0  # nowhere to write a candidate, same posture as the other hooks
-
-        text = draftcheck.contract_text(store, result)
-        data["message"] = text
-
-        def plain():
-            output.say(text)
-
-        def tty():
-            output.show(output.panel(text, title="scar draft-check", border_style="yellow"))
-
+        rendered = True
         output.render(data=data, tty=tty, plain=plain)
 
-        if args.from_hook:
+        if touch:
             draftcheck.touch_throttle(state_dir, repo)
         return 0
     except Exception as exc:
@@ -3246,7 +3256,17 @@ def _cmd_draft_check(args) -> int:
             print(f"scar draft-check: internal error ({type(exc).__name__}: "
                   f"{str(exc)[:200]}), recorded in {hook_failures_path()}; "
                   "exit code stays 0", file=sys.stderr)
+        if not rendered:  # exactly one object: never a second after a late failure
+            # A machine reader still gets its one object, with the reason.
+            # Fail-open: nothing here may reach the shell.
+            with contextlib.suppress(Exception):
+                output.render(data={"triggered": False, "skipped": "error"},
+                              tty=_silent, plain=_silent)
         return 0
+
+
+def _silent() -> None:
+    return None
 
 
 def _cmd_inject(args) -> int:
