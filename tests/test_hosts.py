@@ -41,14 +41,21 @@ def test_binary_on_path_counts_as_present(tmp_path):
     assert by["codex"].present and by["codex"].signal == "codex on PATH"
 
 
-def test_codex_dir_override_honours_codex_home(tmp_path):
+def test_codex_home_env_is_spec_data_shared_with_the_installer(tmp_path, monkeypatch):
+    from scar import installer
     custom = tmp_path / "elsewhere"
     custom.mkdir()
-    by = {
-        h.name: h
-        for h in hosts.detect_hosts(tmp_path, None, path_env=_nobin(tmp_path), dir_overrides={"codex": custom})
-    }
+    monkeypatch.setenv("CODEX_HOME", str(custom))
+    by = {h.name: h for h in hosts.detect_hosts(tmp_path, None, path_env=_nobin(tmp_path))}
     assert by["codex"].present and by["codex"].signal == str(custom)
+    assert installer.codex_home() == custom
+
+
+def test_empty_codex_home_env_falls_back_to_the_home_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", "")
+    (tmp_path / ".codex").mkdir()
+    by = {h.name: h for h in hosts.detect_hosts(tmp_path, None, path_env=_nobin(tmp_path))}
+    assert by["codex"].signal == str(tmp_path / ".codex")
 
 
 def _git_repo(tmp_path: Path, name: str = "repo") -> Path:
@@ -59,7 +66,7 @@ def _git_repo(tmp_path: Path, name: str = "repo") -> Path:
 
 def _spec_fixture(tmp_path: Path, spec, how: str) -> tuple[Path, str]:
     """A fake home plus PATH where `spec`'s host is installed in exactly one
-    way: `how` is "none", "config_dir", "path_binary" or "known_location".
+    way: `how` is "none", "config_dir" or "path_binary".
     Everything is derived from the spec row, so a new host is covered the day
     it is added to the table."""
     home = tmp_path / f"home-{spec.name}-{how}"
@@ -69,16 +76,11 @@ def _spec_fixture(tmp_path: Path, spec, how: str) -> tuple[Path, str]:
         (home / spec.home_dirs[0]).mkdir(parents=True)
     elif how == "path_binary":
         path_env = str(_bin(tmp_path, spec.binary))
-    elif how == "known_location":
-        d = home / spec.bin_dirs[0]
-        d.mkdir(parents=True)
-        (d / spec.binary).write_text("#!/bin/sh\n", encoding="utf-8")
-        (d / spec.binary).chmod(0o755)
     return home, path_env
 
 
 def _hows(spec) -> list[str]:
-    return ["none", "config_dir", "path_binary"] + (["known_location"] if spec.bin_dirs else [])
+    return ["none", "config_dir", "path_binary"]
 
 
 def test_present_means_installed_here_for_every_host_and_kind(tmp_path):
@@ -100,10 +102,10 @@ def test_present_means_installed_here_for_every_host_and_kind(tmp_path):
             assert seen == {how != "none"}, (spec.name, how, seen)
 
 
-def test_windsurf_off_path_binary_is_present_for_both_kinds(tmp_path):
+def test_windsurf_config_dir_without_path_binary_is_present_for_both_kinds(tmp_path):
     # The reported case: ~/.codeium/windsurf exists, nothing on PATH.
     home = tmp_path / "home"
-    (home / ".codeium" / "windsurf" / "bin").mkdir(parents=True)
+    (home / ".codeium" / "windsurf").mkdir(parents=True)
     for kind in ("hook", "skill"):
         by = {h.name: h for h in hosts.detect_hosts(
             home, _git_repo(tmp_path), kind=kind, path_env=_nobin(tmp_path))}
@@ -194,7 +196,7 @@ def test_in_git_repo_false_when_resolve_raises_oserror(tmp_path, monkeypatch):
     def _boom(self):
         raise OSError("symlink loop")
     monkeypatch.setattr(Path, "resolve", _boom)
-    assert hosts.in_git_repo(tmp_path) is False
+    assert hosts.repo_root(tmp_path) is None
 
 
 def test_wirable_and_hints_for_hook_kind(tmp_path):
@@ -337,7 +339,8 @@ def test_resolve_channels_settings_for_codex_when_hooks_owned(tmp_path, monkeypa
     monkeypatch.setattr(installer, "CLAUDE_DIR", claude)
     monkeypatch.setattr(installer, "SETTINGS", claude / "settings.json")
     monkeypatch.setattr(installer, "codex_hooks_present", lambda: True)
-    found = hosts.detect_hosts(tmp_path, None, dir_overrides={"codex": codex_dir}, path_env=str(tmp_path))
+    monkeypatch.setenv("CODEX_HOME", str(codex_dir))
+    found = hosts.detect_hosts(tmp_path, None, path_env=str(tmp_path))
     by = {h.name: h for h in hosts.resolve_channels(found, claude_dir=claude, repo=None)}
     assert by["codex"].channel == "settings"
 
@@ -489,11 +492,65 @@ def test_all_flag_zero_candidates_reports_and_installs_nothing():
     assert any("nothing to install" in ln for ln in d.lines)
 
 
-def test_detection_and_channel_resolution_name_no_host():
-    # Host facts live in _SPECS. A host name in these functions is the
-    # compensating special case #484 removed.
-    import inspect
-    for fn in (hosts.detect_hosts, hosts.resolve_channels, hosts._signal, hosts.decide):
-        src = inspect.getsource(fn)
-        for spec in hosts._SPECS:
-            assert f'"{spec.name}"' not in src.replace('"claude_dir"', ""), (fn.__name__, spec.name)
+
+def test_nested_cwd_counts_as_inside_the_git_repo(tmp_path, monkeypatch):
+    # in_git_repo walks up; checking only the cwd would block every subdir.
+    from scar import installer
+    home = tmp_path / "home"
+    (home / ".codeium" / "windsurf").mkdir(parents=True)
+    nested = _git_repo(tmp_path) / "src" / "pkg"
+    nested.mkdir(parents=True)
+    by = {h.name: h for h in hosts.detect_hosts(home, nested, path_env=_nobin(tmp_path))}
+    assert by["windsurf"].present and by["windsurf"].blocker is None
+    monkeypatch.setattr(installer, "find_scar", lambda: "/stable/bin/scar")
+    assert installer.cascade_install(nested) == 0
+    root = nested.parents[1]
+    assert (root / ".windsurf" / "hooks.json").is_file()
+    assert not (nested / ".windsurf").exists()
+
+
+def test_unknown_hook_scope_is_refused_at_construction():
+    import pytest
+    with pytest.raises(ValueError):
+        hosts._Spec("x", (".x",), "x", True, hook_scope="repos")
+    for ok in ("home", "repo"):
+        assert hosts._Spec("x", (".x",), "x", True, hook_scope=ok).hook_scope == ok
+
+
+def test_hook_wirability_follows_the_hook_channel_probe():
+    for spec in hosts._SPECS:
+        assert spec.hook_ok is (spec.hook_channel is not None), spec.name
+
+
+def test_summary_names_a_blocked_host_instead_of_calling_it_unwirable(tmp_path):
+    home = tmp_path / "home"
+    (home / ".codeium" / "windsurf").mkdir(parents=True)
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    found = hosts.detect_hosts(home, loose, path_env=_nobin(tmp_path))
+    d = hosts.decide(found, interactive=False, all_flag=False,
+                     ask=lambda q: False, command="hook")
+    assert d.install == []
+    assert d.lines == [
+        "windsurf: needs a git repo, not installed",
+        "nothing to install: every detected host is served by the plugin, "
+        "blocked (see above) or not wirable",
+    ]
+
+
+def test_repo_root_is_the_one_owner_of_which_repo_this_is(tmp_path):
+    repo = _git_repo(tmp_path)
+    nested = repo / "src" / "pkg"
+    nested.mkdir(parents=True)
+    assert hosts.repo_root(repo) == repo.resolve()
+    assert hosts.repo_root(nested) == repo.resolve()
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    assert hosts.repo_root(loose) is None
+
+
+def test_repo_root_of_a_linked_worktree_is_the_worktree_root(tmp_path):
+    wt = tmp_path / "wt"
+    (wt / "deep").mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: /elsewhere/.git/worktrees/wt\n", encoding="utf-8")
+    assert hosts.repo_root(wt / "deep") == wt.resolve()

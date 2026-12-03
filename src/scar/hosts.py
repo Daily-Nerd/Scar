@@ -14,7 +14,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal
 
 
 @dataclass
@@ -59,65 +59,78 @@ def _probe_cascade_hooks(name, installer, claude_dir, repo):
     return None
 
 
+CODEX_HOME_ENV = "CODEX_HOME"
+
+HookScope = Literal["home", "repo"]
+
+
 @dataclass(frozen=True)
 class _Spec:
     """Everything the detector and the channel resolver know about one host.
 
     `present` is computed from the home-scoped install signals alone
-    (`home_dirs`, `binary` on PATH, `binary` inside `bin_dirs`), identically
-    for hooks and skills. `hook_scope` says where the hook config is written:
-    "home" or "repo"; it gates candidacy, never presence.
+    (`home_dirs`, or the directory named by the `home_env` variable when it is
+    set and non-empty, or `binary` on PATH), identically for hooks and skills.
+    `hook_scope` says where the hook config is written, "home" or "repo"; it
+    gates candidacy, never presence. A host is hook-wirable exactly when it
+    carries a `hook_channel` probe.
     """
     name: str
     home_dirs: tuple[str, ...]
     binary: str
-    hook_ok: bool
     skill_ok: bool
-    hook_scope: str = "home"
-    bin_dirs: tuple[str, ...] = ()
+    hook_scope: HookScope = "home"
+    home_env: str | None = None
     hook_channel: Callable | None = None
     skill_channel: Callable = _probe_skill_settings
 
+    def __post_init__(self) -> None:
+        if self.hook_scope not in ("home", "repo"):
+            raise ValueError(f"{self.name}: unknown hook_scope {self.hook_scope!r}")
+
+    @property
+    def hook_ok(self) -> bool:
+        return self.hook_channel is not None
+
 
 _SPECS = (
-    _Spec("claude", (".claude",), "claude", True, True,
+    _Spec("claude", (".claude",), "claude", True,
           hook_channel=_probe_claude_hooks, skill_channel=_probe_claude_skill),
-    _Spec("codex", (".codex",), "codex", True, True, hook_channel=_probe_codex_hooks),
-    _Spec("windsurf", (".codeium/windsurf",), "windsurf", True, True,
-          hook_scope="repo", bin_dirs=(".codeium/windsurf/bin",),
-          hook_channel=_probe_cascade_hooks),
-    _Spec("cursor", (".cursor",), "cursor", False, True),
-    _Spec("opencode", (".config/opencode",), "opencode", False, True),
+    _Spec("codex", (".codex",), "codex", True,
+          home_env=CODEX_HOME_ENV, hook_channel=_probe_codex_hooks),
+    _Spec("windsurf", (".codeium/windsurf",), "windsurf", True,
+          hook_scope="repo", hook_channel=_probe_cascade_hooks),
+    _Spec("cursor", (".cursor",), "cursor", True),
+    _Spec("opencode", (".config/opencode",), "opencode", True),
 )
 
 _NEEDS_REPO = "needs a git repo"
 
 
-def in_git_repo(start: Path) -> bool:
-    """Walk up from `start` looking for a `.git` entry. It is a directory in a
-    normal clone and a file in a linked worktree, so existence is the test."""
+def repo_root(start: Path) -> Path | None:
+    """The one answer to "which repo is this": the nearest ancestor of `start`
+    (itself included) holding a `.git` entry, or None. It is a directory in a
+    normal clone and a file in a linked worktree, so existence is the test.
+    Stdlib only, no subprocess: detection runs on every install."""
     try:
         here = start.resolve()
     except OSError:
-        return False
+        return None
     for parent in (here, *here.parents):
         if (parent / ".git").exists():
-            return True
-    return False
+            return parent
+    return None
 
 
-def _signal(spec: _Spec, home: Path, which_path: str, home_dirs: tuple[str | Path, ...]) -> str:
+def _signal(spec: _Spec, home: Path, which_path: str) -> str:
     """The install signal for one host, or "" when none. Home-scoped only."""
-    for rel in home_dirs:
-        cfg = home / rel
+    env_dir = os.environ.get(spec.home_env) if spec.home_env else None
+    cfgs = [Path(env_dir)] if env_dir else [home / rel for rel in spec.home_dirs]
+    for cfg in cfgs:
         if cfg.is_dir():
             return str(cfg)
     if shutil.which(spec.binary, path=which_path):
         return f"{spec.binary} on PATH"
-    for rel in spec.bin_dirs:
-        exe = home / rel / spec.binary
-        if exe.is_file() and os.access(exe, os.X_OK):
-            return str(exe)
     return ""
 
 
@@ -127,16 +140,11 @@ def detect_hosts(
     *,
     kind: str = "hook",
     path_env: str | None = None,
-    dir_overrides: dict[str, Path] | None = None,
 ) -> list[Host]:
-    """`dir_overrides` maps a host name to the config directory that replaces
-    its `home_dirs` (codex honours $CODEX_HOME)."""
     which_path = path_env if path_env is not None else os.environ.get("PATH", "")
-    overrides = dir_overrides or {}
     found: list[Host] = []
     for spec in _SPECS:
-        dirs = (overrides[spec.name],) if spec.name in overrides else spec.home_dirs
-        signal = _signal(spec, home, which_path, dirs)
+        signal = _signal(spec, home, which_path)
         wirable = spec.skill_ok if kind == "skill" else spec.hook_ok
         hint = None
         if not wirable:
@@ -147,7 +155,7 @@ def detect_hosts(
             )
         blocker = None
         if kind != "skill" and spec.hook_scope == "repo" and not (
-                repo is not None and in_git_repo(repo)):
+                repo is not None and repo_root(repo) is not None):
             blocker = _NEEDS_REPO
         found.append(Host(spec.name, bool(signal), signal, wirable, hint=hint, blocker=blocker))
     return found
@@ -240,6 +248,9 @@ def decide(found: list[Host], *, interactive: bool, all_flag: bool,
         # sends the reader looking for a plugin that is not there.
         if not any(h.present for h in found):
             lines.append("nothing to install: no agent host detected on this machine")
+        elif any(h.blocker for h in found if h.present and h.wirable):
+            lines.append("nothing to install: every detected host is served by the "
+                         "plugin, blocked (see above) or not wirable")
         else:
             lines.append("nothing to install: every detected host is served by "
                          "the plugin or not wirable")

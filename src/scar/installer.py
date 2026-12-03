@@ -504,16 +504,29 @@ def _save_cascade_config(path: Path, config: dict, dry: bool) -> None:
     output.say(output.fmt("  {} written", path))
 
 
+def _cascade_root(start: Path) -> Path | None:
+    """Where the Cascade config lives: the repo root above `start`, never
+    `start` itself. Callers pass the cwd; this is the one place that turns it
+    into the repo (#484)."""
+    from .hosts import repo_root
+    return repo_root(start)
+
+
+def _cascade_no_repo(start: Path, outcome: str) -> None:
+    output.say(output.fmt(
+        "{} needs a git repo: {} is not inside one, {}.",
+        output.bracketed("cascade"), start, outcome))
+
+
 def cascade_install(repo: Path, dry: bool = False) -> int:
     # The config is committed and workspace-level: outside a git repo it would
     # be a stray directory in whatever folder the shell was in. The guard is
     # here, in the writer, so no caller can skip it (#484).
-    from .hosts import in_git_repo
-    if not in_git_repo(repo):
-        output.say(output.fmt(
-            "{} needs a git repo: {} is not inside one, nothing written.",
-            output.bracketed("cascade"), repo))
+    root = _cascade_root(repo)
+    if root is None:
+        _cascade_no_repo(repo, "nothing written")
         return 1
+    repo = root
     scar_path = find_scar()
     if not scar_path:
         output.say("scar binary not found on PATH.")
@@ -566,6 +579,11 @@ def cascade_install(repo: Path, dry: bool = False) -> int:
 
 
 def cascade_uninstall(repo: Path, dry: bool = False) -> int:
+    root = _cascade_root(repo)
+    if root is None:
+        _cascade_no_repo(repo, "nothing to remove")
+        return 0
+    repo = root
     path = repo / CASCADE_CONFIG_RELPATH
     config = _load_cascade_config(path)
     if config is None:
@@ -602,6 +620,11 @@ def cascade_uninstall(repo: Path, dry: bool = False) -> int:
 
 
 def cascade_status(repo: Path) -> int:
+    root = _cascade_root(repo)
+    if root is None:
+        _cascade_no_repo(repo, "no cascade config to read")
+        return 0
+    repo = root
     path = repo / CASCADE_CONFIG_RELPATH
     output.say(output.fmt("cascade config: {}", path))
     config = _load_cascade_config(path)
@@ -620,6 +643,10 @@ def cascade_status(repo: Path) -> int:
 
 
 def cascade_hooks_present(repo: Path) -> bool:
+    root = _cascade_root(repo)
+    if root is None:
+        return False
+    repo = root
     config = _load_cascade_config(repo / CASCADE_CONFIG_RELPATH)
     if config is None:
         return False
@@ -775,7 +802,8 @@ def _warn_duplicate_channels(paths: list[Path], config: Path) -> None:
 def codex_home() -> Path:
     """Codex honours $CODEX_HOME. So must we, otherwise the install lands in
     a directory the running agent never reads, and reports success."""
-    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    from .hosts import CODEX_HOME_ENV
+    return Path(os.environ.get(CODEX_HOME_ENV) or Path.home() / ".codex")
 
 
 def codex_config_path() -> Path:

@@ -1089,3 +1089,47 @@ def test_dry_run_writes_nothing(tmp_path, monkeypatch):
     assert installer.skill_install("codex", dry=True) == 0
 
     assert not dest.exists()
+
+
+def _nested(repo: Path) -> Path:
+    nested = repo / "src" / "pkg"
+    nested.mkdir(parents=True)
+    return nested
+
+
+def test_cascade_from_a_nested_cwd_uses_the_repo_root(cascade_repo, monkeypatch, capsys):
+    nested = _nested(cascade_repo)
+    monkeypatch.chdir(nested)
+    assert main(["hook", "install", "--runtime", "windsurf"]) == 0
+    assert (cascade_repo / ".windsurf" / "hooks.json").is_file()
+    assert not list((cascade_repo / "src").rglob(".windsurf"))
+    capsys.readouterr()
+    assert main(["hook", "status", "--runtime", "windsurf"]) == 0
+    status = capsys.readouterr().out
+    assert str(cascade_repo.resolve() / ".windsurf" / "hooks.json") in status
+    assert installer.cascade_hooks_present(nested) is True
+    assert main(["hook", "uninstall", "--runtime", "windsurf"]) == 0
+    assert installer.cascade_hooks_present(cascade_repo) is False
+    assert not list((cascade_repo / "src").rglob(".windsurf"))
+
+
+def test_cascade_in_a_linked_worktree_uses_the_worktree_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "find_scar", lambda: "/stable/bin/scar")
+    wt = tmp_path / "wt"
+    (wt / "sub").mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: /elsewhere/.git/worktrees/wt\n", encoding="utf-8")
+    monkeypatch.chdir(wt / "sub")
+    assert main(["hook", "install", "--runtime", "windsurf"]) == 0
+    assert (wt / ".windsurf" / "hooks.json").is_file()
+    assert not (wt / "sub" / ".windsurf").exists()
+
+
+def test_cascade_status_and_uninstall_outside_a_repo_touch_nothing(tmp_path, monkeypatch):
+    loose = tmp_path / "loose"
+    (loose / ".windsurf").mkdir(parents=True)
+    ours = json.dumps({"hooks": {"pre_write_code": [{"command": "scar cascade-hook"}]}})
+    (loose / ".windsurf" / "hooks.json").write_text(ours, encoding="utf-8")
+    monkeypatch.chdir(loose)
+    assert main(["hook", "status", "--runtime", "windsurf"]) == 0
+    assert main(["hook", "uninstall", "--runtime", "windsurf"]) == 0
+    assert (loose / ".windsurf" / "hooks.json").read_text() == ours
