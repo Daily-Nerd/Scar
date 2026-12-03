@@ -114,6 +114,8 @@ scar hook install --runtime windsurf     # run inside the repo
 scar hook status --runtime windsurf
 ```
 
+Windsurf counts as installed when `~/.codeium/windsurf` exists or a `windsurf` binary is on `PATH` or under `~/.codeium/windsurf/bin`, the same test `scar skill install` uses. Because its hook config is a repo file, plain `scar hook install` only offers it inside a git repo (outside one it is listed as `needs a git repo`), and `--runtime windsurf` refuses to write outside a git repo.
+
 This wires `pre_write_code` and `pre_run_command` (injection) plus `post_write_code` (the `violation:` tripwire) to `scar cascade-hook`. An existing `hooks.json` is **merged**, never overwritten, so your team's own hooks keep their place and run first.
 
 **Why blocking.** Cascade has no `additionalContext` equivalent: on exit 0 stdout reaches the Cascade UI only, never the model. The one channel into the agent's context is a blocking exit, which surfaces stderr and cancels the pending action. So a firing scar bounces the action **once**:

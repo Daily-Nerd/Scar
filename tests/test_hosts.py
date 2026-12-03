@@ -46,56 +46,146 @@ def test_codex_dir_override_honours_codex_home(tmp_path):
     custom.mkdir()
     by = {
         h.name: h
-        for h in hosts.detect_hosts(tmp_path, None, path_env=_nobin(tmp_path), codex_dir=custom)
+        for h in hosts.detect_hosts(tmp_path, None, path_env=_nobin(tmp_path), dir_overrides={"codex": custom})
     }
     assert by["codex"].present and by["codex"].signal == str(custom)
 
 
-def test_windsurf_is_repo_scoped(tmp_path):
-    # A .windsurf directory is enough on its own, git repo or not: the user
-    # already put it where the hooks file belongs.
-    repo = tmp_path / "repo"
-    (repo / ".windsurf").mkdir(parents=True)
-    with_repo = {h.name: h for h in hosts.detect_hosts(tmp_path, repo, path_env=_nobin(tmp_path))}
-    without = {h.name: h for h in hosts.detect_hosts(tmp_path, None, path_env=_nobin(tmp_path))}
-    assert with_repo["windsurf"].present
-    assert with_repo["windsurf"].signal == str(repo / ".windsurf")
-    assert not without["windsurf"].present
+def _git_repo(tmp_path: Path, name: str = "repo") -> Path:
+    repo = tmp_path / name
+    (repo / ".git").mkdir(parents=True, exist_ok=True)
+    return repo
 
 
-def test_windsurf_binary_counts_only_inside_a_git_repo(tmp_path):
-    # cascade_install writes <cwd>/.windsurf/hooks.json with no repo guard, so
-    # the binary alone must not make windsurf a candidate.
-    bindir = _bin(tmp_path, "windsurf")
-    repo = tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
-    inside = {h.name: h for h in hosts.detect_hosts(tmp_path, repo, path_env=str(bindir))}
-    assert inside["windsurf"].present and inside["windsurf"].signal == "windsurf on PATH"
-    nested = repo / "src" / "pkg"
-    nested.mkdir(parents=True)
-    deep = {h.name: h for h in hosts.detect_hosts(tmp_path, nested, path_env=str(bindir))}
-    assert deep["windsurf"].present
+def _spec_fixture(tmp_path: Path, spec, how: str) -> tuple[Path, str]:
+    """A fake home plus PATH where `spec`'s host is installed in exactly one
+    way: `how` is "none", "config_dir", "path_binary" or "known_location".
+    Everything is derived from the spec row, so a new host is covered the day
+    it is added to the table."""
+    home = tmp_path / f"home-{spec.name}-{how}"
+    home.mkdir()
+    path_env = _nobin(tmp_path)
+    if how == "config_dir":
+        (home / spec.home_dirs[0]).mkdir(parents=True)
+    elif how == "path_binary":
+        path_env = str(_bin(tmp_path, spec.binary))
+    elif how == "known_location":
+        d = home / spec.bin_dirs[0]
+        d.mkdir(parents=True)
+        (d / spec.binary).write_text("#!/bin/sh\n", encoding="utf-8")
+        (d / spec.binary).chmod(0o755)
+    return home, path_env
 
 
-def test_windsurf_binary_outside_any_repo_is_absent(tmp_path):
-    bindir = _bin(tmp_path, "windsurf")
+def _hows(spec) -> list[str]:
+    return ["none", "config_dir", "path_binary"] + (["known_location"] if spec.bin_dirs else [])
+
+
+def test_present_means_installed_here_for_every_host_and_kind(tmp_path):
+    # Invariant 1. Presence is a home-scoped fact: the same fixture must give
+    # the same answer for kind="hook" and kind="skill", whether or not the
+    # cwd is a git repo, and the answer must be what the fixture installed.
     loose = tmp_path / "loose"
     loose.mkdir()
-    by = {h.name: h for h in hosts.detect_hosts(tmp_path, loose, path_env=str(bindir))}
+    repo = _git_repo(tmp_path)
+    for spec in hosts._SPECS:
+        for how in _hows(spec):
+            home, path_env = _spec_fixture(tmp_path, spec, how)
+            seen = set()
+            for kind in ("hook", "skill"):
+                for where in (None, loose, repo):
+                    by = {h.name: h for h in hosts.detect_hosts(
+                        home, where, kind=kind, path_env=path_env)}
+                    seen.add(by[spec.name].present)
+            assert seen == {how != "none"}, (spec.name, how, seen)
+
+
+def test_windsurf_off_path_binary_is_present_for_both_kinds(tmp_path):
+    # The reported case: ~/.codeium/windsurf exists, nothing on PATH.
+    home = tmp_path / "home"
+    (home / ".codeium" / "windsurf" / "bin").mkdir(parents=True)
+    for kind in ("hook", "skill"):
+        by = {h.name: h for h in hosts.detect_hosts(
+            home, _git_repo(tmp_path), kind=kind, path_env=_nobin(tmp_path))}
+        assert by["windsurf"].present, kind
+
+
+def test_repo_scoped_host_inside_git_repo_is_a_candidate(tmp_path):
+    home = tmp_path / "home"
+    (home / ".codeium" / "windsurf").mkdir(parents=True)
+    found = hosts.detect_hosts(home, _git_repo(tmp_path), path_env=_nobin(tmp_path))
+    by = {h.name: h for h in found}
+    assert by["windsurf"].present and by["windsurf"].blocker is None
+    d = hosts.decide(found, interactive=False, all_flag=True,
+                     ask=lambda q: False, command="hook")
+    assert d.install == ["windsurf"]
+
+
+def test_repo_scoped_host_outside_git_repo_is_present_but_not_a_candidate(tmp_path):
+    home = tmp_path / "home"
+    (home / ".codeium" / "windsurf").mkdir(parents=True)
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    for where in (loose, None):
+        found = hosts.detect_hosts(home, where, path_env=_nobin(tmp_path))
+        by = {h.name: h for h in found}
+        assert by["windsurf"].present
+        assert by["windsurf"].blocker == "needs a git repo"
+        assert "needs a git repo" in hosts.render_table(found)
+        d = hosts.decide(found, interactive=False, all_flag=True,
+                         ask=lambda q: False, command="hook")
+        assert d.install == []
+        assert any("needs a git repo" in line for line in d.lines)
+
+
+def test_scope_only_blocks_hook_candidacy_never_skills(tmp_path):
+    home = tmp_path / "home"
+    (home / ".codeium" / "windsurf").mkdir(parents=True)
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    by = {h.name: h for h in hosts.detect_hosts(
+        home, loose, kind="skill", path_env=_nobin(tmp_path))}
+    assert by["windsurf"].present and by["windsurf"].blocker is None
+
+
+def test_blocked_host_is_never_given_a_channel(tmp_path, monkeypatch):
+    from scar import installer
+    claude = tmp_path / "home" / ".claude"
+    claude.mkdir(parents=True)
+    (tmp_path / "home" / ".codeium" / "windsurf").mkdir(parents=True)
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    monkeypatch.setattr(installer, "cascade_hooks_present", lambda r: True)
+    found = hosts.detect_hosts(tmp_path / "home", loose, path_env=_nobin(tmp_path))
+    by = {h.name: h for h in hosts.resolve_channels(found, claude_dir=claude, repo=loose)}
+    assert by["windsurf"].channel == "none"
+
+
+def test_host_scope_is_data_not_a_name_branch():
+    scopes = {s.name: s.hook_scope for s in hosts._SPECS}
+    assert scopes["windsurf"] == "repo"
+    assert {scopes[n] for n in ("claude", "codex", "cursor", "opencode")} == {"home"}
+    assert set(scopes.values()) <= {"home", "repo"}
+
+
+def test_a_repo_windsurf_dir_alone_is_not_an_installed_host(tmp_path):
+    # Invariant 1: a committed .windsurf/ proves a teammate uses Windsurf,
+    # not that it is installed on this machine.
+    repo = _git_repo(tmp_path)
+    (repo / ".windsurf").mkdir()
+    by = {h.name: h for h in hosts.detect_hosts(tmp_path / "home", repo, path_env=_nobin(tmp_path))}
     assert not by["windsurf"].present
-    assert by["windsurf"].signal == ""
-    none_repo = {h.name: h for h in hosts.detect_hosts(tmp_path, None, path_env=str(bindir))}
-    assert not none_repo["windsurf"].present
 
 
 def test_windsurf_accepts_a_worktree_dot_git_file(tmp_path):
     # A linked worktree's .git is a file, not a directory.
-    bindir = _bin(tmp_path, "windsurf")
+    home = tmp_path / "home"
+    (home / ".codeium" / "windsurf").mkdir(parents=True)
     wt = tmp_path / "wt"
     wt.mkdir()
     (wt / ".git").write_text("gitdir: /elsewhere/.git/worktrees/wt\n", encoding="utf-8")
-    by = {h.name: h for h in hosts.detect_hosts(tmp_path, wt, path_env=str(bindir))}
-    assert by["windsurf"].present and by["windsurf"].signal == "windsurf on PATH"
+    by = {h.name: h for h in hosts.detect_hosts(home, wt, path_env=_nobin(tmp_path))}
+    assert by["windsurf"].present and by["windsurf"].blocker is None
 
 
 def test_in_git_repo_false_when_resolve_raises_oserror(tmp_path, monkeypatch):
@@ -104,7 +194,7 @@ def test_in_git_repo_false_when_resolve_raises_oserror(tmp_path, monkeypatch):
     def _boom(self):
         raise OSError("symlink loop")
     monkeypatch.setattr(Path, "resolve", _boom)
-    assert hosts._in_git_repo(tmp_path) is False
+    assert hosts.in_git_repo(tmp_path) is False
 
 
 def test_wirable_and_hints_for_hook_kind(tmp_path):
@@ -151,13 +241,8 @@ def test_windsurf_skill_detection_is_home_scoped(tmp_path):
 
 
 def test_windsurf_skill_present_via_path_with_no_repo_and_no_home_dir(tmp_path):
-    # The binary-on-PATH repo-scope guard exists only to protect hooks
-    # (cascade_install writes <cwd>/.windsurf/hooks.json with no guard of its
-    # own). Skills are home-scoped (installer.skill_dests), so kind="skill"
-    # deliberately skips that guard. With no ~/.codeium/windsurf directory and
-    # repo=None, the binary alone must still mark windsurf present here — if
-    # the guard were ever re-added unconditionally, this would silently break
-    # `scar skill install --runtime windsurf` and no other test would notice.
+    # Presence never depends on the repo: with no ~/.codeium/windsurf
+    # directory and repo=None, the binary alone marks windsurf present.
     bindir = _bin(tmp_path, "windsurf")
     found = {h.name: h for h in hosts.detect_hosts(tmp_path, None, kind="skill",
                                                    path_env=str(bindir))}
@@ -252,7 +337,7 @@ def test_resolve_channels_settings_for_codex_when_hooks_owned(tmp_path, monkeypa
     monkeypatch.setattr(installer, "CLAUDE_DIR", claude)
     monkeypatch.setattr(installer, "SETTINGS", claude / "settings.json")
     monkeypatch.setattr(installer, "codex_hooks_present", lambda: True)
-    found = hosts.detect_hosts(tmp_path, None, codex_dir=codex_dir, path_env=str(tmp_path))
+    found = hosts.detect_hosts(tmp_path, None, dir_overrides={"codex": codex_dir}, path_env=str(tmp_path))
     by = {h.name: h for h in hosts.resolve_channels(found, claude_dir=claude, repo=None)}
     assert by["codex"].channel == "settings"
 
@@ -261,8 +346,8 @@ def test_resolve_channels_settings_for_windsurf_when_hooks_owned(tmp_path, monke
     from scar import installer
     claude = tmp_path / ".claude"
     claude.mkdir()
-    repo = tmp_path / "repo"
-    (repo / ".windsurf").mkdir(parents=True)
+    repo = _git_repo(tmp_path)
+    (tmp_path / ".codeium" / "windsurf").mkdir(parents=True)
     monkeypatch.setattr(installer, "CLAUDE_DIR", claude)
     monkeypatch.setattr(installer, "SETTINGS", claude / "settings.json")
     monkeypatch.setattr(installer, "cascade_hooks_present", lambda r: True)
@@ -402,3 +487,13 @@ def test_all_flag_zero_candidates_reports_and_installs_nothing():
     d = hosts.decide(found, interactive=False, all_flag=True, ask=lambda q: False, command="hook")
     assert d.install == []
     assert any("nothing to install" in ln for ln in d.lines)
+
+
+def test_detection_and_channel_resolution_name_no_host():
+    # Host facts live in _SPECS. A host name in these functions is the
+    # compensating special case #484 removed.
+    import inspect
+    for fn in (hosts.detect_hosts, hosts.resolve_channels, hosts._signal, hosts.decide):
+        src = inspect.getsource(fn)
+        for spec in hosts._SPECS:
+            assert f'"{spec.name}"' not in src.replace('"claude_dir"', ""), (fn.__name__, spec.name)

@@ -505,6 +505,15 @@ def _save_cascade_config(path: Path, config: dict, dry: bool) -> None:
 
 
 def cascade_install(repo: Path, dry: bool = False) -> int:
+    # The config is committed and workspace-level: outside a git repo it would
+    # be a stray directory in whatever folder the shell was in. The guard is
+    # here, in the writer, so no caller can skip it (#484).
+    from .hosts import in_git_repo
+    if not in_git_repo(repo):
+        output.say(output.fmt(
+            "{} needs a git repo: {} is not inside one, nothing written.",
+            output.bracketed("cascade"), repo))
+        return 1
     scar_path = find_scar()
     if not scar_path:
         output.say("scar binary not found on PATH.")
