@@ -65,18 +65,24 @@ from . import clock, config, output, signedpromote
 NO_STORE_MESSAGE = "no .scars/ directory found (walked up to repo root). Run: scar init"
 
 
-def _refuse(args, message: str) -> int:
+def _refuse(args, message: str, *, stderr: bool = False) -> int:
     """An early exit that has no result to report. What it says follows the
     channel the command was bound to (#481), never a flag read again here: on
     the machine channel it is `{"error": message}` (SPEC section 9), so a
     consumer that asked for machine output never has to parse prose, except
-    for --review-queue whose output is a plain markdown file. Returns the exit
-    code."""
+    for --review-queue whose output is a plain markdown file. ``stderr`` is for
+    a refusal a person has always read on stderr (a bad option value): the
+    human channel keeps it there, byte for byte, and the machine channel
+    still answers on stdout. Every error of a command that has ``machine_when``
+    goes through here (#494), never through ``output.say`` or a bare stderr
+    print. Returns the exit code."""
     if output.bound() == Channel.MACHINE.value:
         if getattr(args, "review_queue", False):
             output.machine(message)
         else:
             output.machine(json.dumps({"error": message}, indent=2))
+    elif stderr:
+        print(message, file=sys.stderr)
     else:
         output.say(message)
     return 1
@@ -1384,8 +1390,7 @@ def _cmd_check(args) -> int:
         store = _require_store(args, Path(args.path[0]).resolve())
         label = ", ".join(args.path)
     else:
-        output.say("check requires a path or --diff")
-        return 1
+        return _refuse(args, "check requires a path or --diff")
     if store is None:
         return 1
 
@@ -1449,8 +1454,7 @@ def _cmd_sweep(args) -> int:
         return 1
     ctx = _repo_context(store)
     if ctx is None:
-        output.say("sweep needs a git repository (git ls-files failed)")
-        return 1
+        return _refuse(args, "sweep needs a git repository (git ls-files failed)")
     firing = store.firing()
     swept = skipped = 0
     armed_ids: set[int] = set()
@@ -2940,15 +2944,15 @@ def _cmd_stats(args) -> int:
             continue
         parsed = _parse_window_bound(text, end_of_day=end_of_day)
         if parsed is None:
-            print(f"{flag}: not an ISO date or datetime: {text!r}", file=sys.stderr)
-            return 1
+            return _refuse(args, f"{flag}: not an ISO date or datetime: {text!r}",
+                           stderr=True)
         if flag == "--since":
             lo = parsed
         else:
             hi = parsed
     if lo is not None and hi is not None and lo > hi:
-        print(f"--since ({since}) is after --until ({until})", file=sys.stderr)
-        return 1
+        return _refuse(args, f"--since ({since}) is after --until ({until})",
+                       stderr=True)
     records, excluded_undated = _filter_window(records, lo, hi)
     window = ({"since": since, "until": until,
                "excluded_undated": excluded_undated}
@@ -3265,16 +3269,17 @@ def _draft_check_say(args, exc: Exception) -> None:
     SCAR_STATE_DIR, git surprises, whatever) may propagate, same fail-open
     posture as hooks.py's precheck (#91). Recorded, never discarded (#420); a
     human at a terminal also gets one stderr line, the hook gets none so it
-    never pollutes a commit (callers record first). With no stderr the line is dropped (the failure
-    is recorded): print(file=None) would land it on stdout and corrupt --json."""
+    never pollutes a commit (callers record first). The line goes through
+    output.diagnostic, which writes nothing when there is no stderr, so it can
+    never land on stdout and corrupt --json."""
     from .hooks import hook_failures_path, record_hook_failure
 
-    if args.from_hook or sys.stderr is None:
+    if args.from_hook:
         return
     try:
-        print(f"scar draft-check: internal error ({type(exc).__name__}: "
-              f"{str(exc)[:200]}), recorded in {hook_failures_path()}; "
-              "exit code stays 0", file=sys.stderr)
+        output.diagnostic(f"scar draft-check: internal error ({type(exc).__name__}: "
+                          f"{str(exc)[:200]}), recorded in {hook_failures_path()}; "
+                          "exit code stays 0")
     except Exception as werr:
         record_hook_failure("draft-check", werr)
 

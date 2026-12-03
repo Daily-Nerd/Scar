@@ -4072,6 +4072,9 @@ def test_stats_rejects_an_unparseable_window_bound(repo, capsys, monkeypatch):
     monkeypatch.setenv("SCAR_STATE_DIR", str(repo / "state"))
     _write_firing_log(repo / "state", [])
     assert main(["stats", "--since", "last-tuesday", "--json"]) == 1
+    out, err = capsys.readouterr()
+    assert "not an ISO date" in json.loads(out)["error"] and err == ""   # #494
+    assert main(["stats", "--since", "last-tuesday"]) == 1
     assert "not an ISO date" in capsys.readouterr().err
 
 
@@ -4140,6 +4143,9 @@ def test_stats_rejects_a_backwards_window(repo, capsys, monkeypatch):
     _write_firing_log(repo / "state", [])
     assert main(["stats", "--since", "2026-09-12",
                  "--until", "2026-08-29", "--json"]) == 1
+    out, err = capsys.readouterr()
+    assert "is after" in json.loads(out)["error"] and err == ""   # #494
+    assert main(["stats", "--since", "2026-09-12", "--until", "2026-08-29"]) == 1
     assert "is after" in capsys.readouterr().err
 
 

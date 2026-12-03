@@ -454,6 +454,10 @@ def _suppress_catch_alls(source):
     never sees, so unlike `except` it can never pass by calling
     record_hook_failure.
 
+    Name resolution is file-wide, not scope-aware: an alias bound in one
+    function is also honoured in another, so a false positive is possible. It
+    fails loud (a named finding), never silent, which is the right direction.
+
     Resolved statically, file-wide and by name: `import contextlib [as c]`,
     `from contextlib import suppress [as q]` / `import *`, assignment aliases of
     suppress (`quiet = suppress`) and of the exception class (`E = Exception`,

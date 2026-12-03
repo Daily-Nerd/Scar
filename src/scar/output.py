@@ -84,6 +84,16 @@ def machine(text: str = "", *, end: str = "\n") -> None:
     sys.stdout.write(text + end)
 
 
+def diagnostic(text: str) -> None:
+    """An advisory line for a person at a terminal, on stderr, on either channel
+    (#494). It is neither output nor a refusal: stdout carries the contract and
+    a consumer ignores stderr. Never stdout, never rich; nothing when there is
+    no stderr. It records nothing: a caller that must keep the fact does that."""
+    err = sys.stderr
+    if err is not None:
+        err.write(text + "\n")
+
+
 def render(
     *,
     data: Any,

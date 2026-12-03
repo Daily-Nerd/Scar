@@ -6,6 +6,7 @@ from a flag. The invocations are derived from the registry: every way a
 command's ``machine_when`` can come true, so a command added later is covered.
 """
 import argparse
+import contextlib
 import io
 import json
 import subprocess
@@ -105,3 +106,142 @@ def test_a_machine_invocation_without_a_store_reports_it_as_machine_output(
     else:
         # a runtime hook has no store to read and says nothing
         assert argv[0] in ("hook", "draft-check"), argv
+
+
+# --- every refusal of a mixed command is machine output (#494) ---------------------
+#
+# #481 made the declared channel the only source of the human-or-machine choice,
+# and the runtime bind raises ChannelError when a command crosses it. A traceback
+# is how that raise shows up for a user, so every outcome of a mixed command has
+# to be machine output, argument and precondition errors included: one JSON
+# object on stdout (plain markdown for --review-queue), no traceback, and the
+# exit code the human path returns.
+#
+# The argv set is derived from the registry, not listed: every machine
+# invocation, widened by (a) each optional positional left out, (b) each other
+# flag switched on next to it, (c) each value option given a value no command
+# accepts. Each is run against three states a precondition can be in: no store,
+# a store outside a git repository, a store inside one. draft-check is left out:
+# it is advisory and exits 0 whatever happens (#117), its output paths are #489.
+
+STATES = ("no-store", "store-no-git", "store-and-git")
+MACHINE_FLAGS = ("--json", "--review-queue")
+
+
+def _subparser(argv):
+    p = cli.build_parser()
+    for tok in argv:
+        groups = [a for a in p._actions if isinstance(a, argparse._SubParsersAction)]
+        if not groups or tok not in groups[0].choices:
+            break
+        p = groups[0].choices[tok]
+    return p
+
+
+def _widen(argv):
+    """The invocations a mixed command's parser lets through that are one small
+    step from the registered one: the cases a handler, not argparse, must judge."""
+    p = _subparser(argv)
+    out = [argv]
+    for a in p._actions:
+        if isinstance(a, (argparse._HelpAction, argparse._VersionAction)):
+            continue
+        if not a.option_strings and a.nargs in ("?", "*"):
+            out.append([t for t in argv if t != "x.py"])
+        if isinstance(a, argparse._StoreTrueAction) and a.option_strings[0] not in argv:
+            out.append(argv + [a.option_strings[0]])
+        if (a.option_strings and isinstance(a, argparse._StoreAction)
+                and a.option_strings[0] not in argv and a.choices is None):
+            # argparse rejects a non-number for an int option, so a number the
+            # handler may refuse (zero, negative, an id nothing carries) is tried.
+            for value in (("0", "-1", "999999") if a.type is int else ("!bad",)):
+                out.append(argv + [a.option_strings[0], value])
+    return out
+
+
+def _canonical(argv):
+    """An invocation by its positionals and its option groups (a flag with its
+    value), so the same flags in another order count once."""
+    head, groups = [], []
+    for tok in argv:
+        if tok.startswith("--"):
+            groups.append([tok])
+        elif groups:
+            groups[-1].append(tok)
+        else:
+            head.append(tok)
+    return tuple(head), frozenset(tuple(g) for g in groups)
+
+
+def _refusal_argvs():
+    seen = {}
+    for argv in INVOCATIONS:
+        if argv[0] == "draft-check" or not any(f in argv for f in MACHINE_FLAGS):
+            continue
+        # two steps, so a flag next to a value (--apply with --id 999999) is reached
+        for v in [w for step in _widen(argv) for w in _widen(step)]:
+            key = _canonical(v)
+            if key not in seen:
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        cli.build_parser().parse_args(v)
+                except SystemExit:
+                    continue    # argparse owns this one: usage on stderr, exit 2
+                seen[key] = v
+    return list(seen.values())
+
+
+REFUSAL_ARGVS = _refusal_argvs()
+
+
+def _arrange(state, root, monkeypatch):
+    root.mkdir()
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("SCAR_STATE_DIR", str(root / "state"))
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    if state != "store-no-git":
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    if state != "no-store":
+        (root / "x.py").write_text("x = 1\n")
+        cli.main(["init"])
+
+
+def test_the_refusal_matrix_reaches_the_known_argument_errors():
+    flat = {" ".join(a) for a in REFUSAL_ARGVS}
+    for needed in ("check --json", "stats --json --since !bad", "orphan --json --apply",
+                   "reanchor --json --apply", "sweep --json"):
+        assert needed in flat, needed
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("argv", REFUSAL_ARGVS, ids=lambda a: " ".join(a))
+def test_a_mixed_command_refusal_is_machine_output_with_the_human_exit_code(
+        argv, state, tmp_path, monkeypatch, capsys):
+    _arrange(state, tmp_path / "machine", monkeypatch)
+    capsys.readouterr()
+    rc = cli.main(argv)               # a ChannelError would propagate from here
+    out, err = capsys.readouterr()
+    assert "Traceback" not in err and "ChannelError" not in err
+    assert rc == 0 or err == ""       # SPEC 9.6: a refusal leaves stderr empty
+    assert "\x1b" not in out
+    if "--review-queue" not in argv:
+        json.loads(out)               # exactly one JSON document, refusal or result
+
+    human = [t for t in argv if t not in MACHINE_FLAGS]
+    _arrange(state, tmp_path / "human", monkeypatch)
+    capsys.readouterr()
+    assert cli.main(human) == rc
+
+
+def test_an_inverted_stats_window_is_json_on_stdout_and_stderr_for_a_person(
+        tmp_path, monkeypatch, capsys):
+    _arrange("store-and-git", tmp_path / "w", monkeypatch)
+    capsys.readouterr()
+    window = ["--since", "2030-01-02", "--until", "2030-01-01"]
+    message = "--since (2030-01-02) is after --until (2030-01-01)"
+    assert cli.main(["stats", "--json", *window]) == 1
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {"error": message} and err == ""
+    assert cli.main(["stats", *window]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err == message + "\n"
