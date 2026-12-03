@@ -3704,8 +3704,7 @@ def _detect(kind: str):
     home = installer.CLAUDE_DIR.parent
     repo = Path.cwd()
     found = hosts.detect_hosts(home, repo, kind=kind,
-                               path_env=os.environ.get("PATH", ""),
-                               codex_dir=installer.codex_home())
+                               path_env=os.environ.get("PATH", ""), env=os.environ)
     resolved = hosts.resolve_channels(found, claude_dir=installer.CLAUDE_DIR,
                                       repo=repo, kind=kind)
     return resolved, repo

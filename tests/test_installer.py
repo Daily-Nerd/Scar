@@ -280,8 +280,25 @@ import json  # noqa: E402  (grouped with the Cascade block it serves)
 @pytest.fixture
 def cascade_repo(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, "find_scar", lambda: "/stable/bin/scar")
+    (tmp_path / ".git").mkdir()
     monkeypatch.chdir(tmp_path)
     return tmp_path
+
+
+def test_cascade_install_refuses_outside_a_git_repo(tmp_path, monkeypatch, capsys):
+    # Invariant 3: the guard lives in the writer, so a path that skips
+    # detection (--runtime windsurf) cannot write a stray .windsurf/ either.
+    monkeypatch.setattr(installer, "find_scar", lambda: "/stable/bin/scar")
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    monkeypatch.chdir(loose)
+    for argv in (["hook", "install", "--runtime", "windsurf"],
+                 ["hook", "--dry-run", "install", "--runtime", "windsurf"]):
+        assert main(argv) != 0
+        assert "needs a git repo" in capsys.readouterr().out
+    assert not (loose / ".windsurf").exists()
+    assert installer.cascade_install(loose) != 0
+    assert not (loose / ".windsurf").exists()
 
 
 def _hooks_json(repo: Path) -> dict:
@@ -876,8 +893,10 @@ def test_hook_force_applies_to_claude_only(no_hosts, capsys):
 
 
 def test_hook_install_all_reaches_the_windsurf_writer(no_hosts):
-    """Windsurf is repo-scoped, so detection sees it from the cwd, not $HOME."""
-    (no_hosts / ".windsurf").mkdir()
+    """Windsurf is detected from $HOME like every host; being repo-scoped only
+    means its writer needs the cwd to be a git repo (#484)."""
+    (no_hosts / ".codeium" / "windsurf").mkdir(parents=True)
+    (no_hosts / ".git").mkdir()
     assert main(["hook", "install", "--all"]) == 0
     assert installer.claude_hooks_present()
     assert installer.cascade_hooks_present(no_hosts)
@@ -1007,7 +1026,7 @@ def test_skill_hosts_matches_the_dest_table():
     binding."""
     from scar import hosts
 
-    detectable = {name for name, _h, _s, _b, _hook_ok, skill_ok in hosts._SPECS if skill_ok}
+    detectable = {s.name for s in hosts._SPECS if s.skill_ok}
 
     assert set(installer.skill_dests()) == set(installer.SKILL_HOSTS) == detectable
 
@@ -1070,3 +1089,52 @@ def test_dry_run_writes_nothing(tmp_path, monkeypatch):
     assert installer.skill_install("codex", dry=True) == 0
 
     assert not dest.exists()
+
+
+def _nested(repo: Path) -> Path:
+    nested = repo / "src" / "pkg"
+    nested.mkdir(parents=True)
+    return nested
+
+
+def test_cascade_from_a_nested_cwd_uses_the_repo_root(cascade_repo, monkeypatch, capsys):
+    nested = _nested(cascade_repo)
+    monkeypatch.chdir(nested)
+    assert main(["hook", "install", "--runtime", "windsurf"]) == 0
+    assert (cascade_repo / ".windsurf" / "hooks.json").is_file()
+    assert not list((cascade_repo / "src").rglob(".windsurf"))
+    capsys.readouterr()
+    assert main(["hook", "status", "--runtime", "windsurf"]) == 0
+    status = capsys.readouterr().out
+    assert str(cascade_repo.resolve() / ".windsurf" / "hooks.json") in status
+    assert installer.cascade_hooks_present(nested) is True
+    assert main(["hook", "uninstall", "--runtime", "windsurf"]) == 0
+    assert installer.cascade_hooks_present(cascade_repo) is False
+    assert not list((cascade_repo / "src").rglob(".windsurf"))
+
+
+def test_cascade_in_a_linked_worktree_uses_the_worktree_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "find_scar", lambda: "/stable/bin/scar")
+    wt = tmp_path / "wt"
+    (wt / "sub").mkdir(parents=True)
+    (wt / ".git").write_text("gitdir: /elsewhere/.git/worktrees/wt\n", encoding="utf-8")
+    monkeypatch.chdir(wt / "sub")
+    assert main(["hook", "install", "--runtime", "windsurf"]) == 0
+    assert (wt / ".windsurf" / "hooks.json").is_file()
+    assert not (wt / "sub" / ".windsurf").exists()
+
+
+def test_cascade_status_and_uninstall_outside_a_repo_touch_nothing(tmp_path, monkeypatch, capsys):
+    loose = tmp_path / "loose"
+    (loose / ".windsurf").mkdir(parents=True)
+    ours = json.dumps({"hooks": {"pre_write_code": [{"command": "scar cascade-hook"}]}})
+    (loose / ".windsurf" / "hooks.json").write_text(ours, encoding="utf-8")
+    monkeypatch.chdir(loose)
+    here = Path.cwd()
+    assert main(["hook", "status", "--runtime", "windsurf"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"[cascade] needs a git repo: {here} is not inside one, no cascade config to read."]
+    assert main(["hook", "uninstall", "--runtime", "windsurf"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"[cascade] needs a git repo: {here} is not inside one, nothing to remove."]
+    assert (loose / ".windsurf" / "hooks.json").read_text() == ours
