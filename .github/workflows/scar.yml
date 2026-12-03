@@ -123,7 +123,7 @@ jobs:
           FAIL_ORPHANS: ${{ inputs.fail-orphans }}
           FAIL_PARTIAL_ROT: ${{ inputs.fail-partial-rot }}
         run: |
-          set -- lint --no-such-flag
+          set -- lint
           if [ "$FAIL_ORPHANS" = "true" ]; then set -- "$@" --fail-orphans; fi
           if [ "$FAIL_PARTIAL_ROT" = "true" ]; then set -- "$@" --fail-partial-rot; fi
           uvx --from "$SCAR_FROM" scar "$@"
