@@ -1,7 +1,7 @@
 ---
 id: 1
 type: fence
-title: Vendor retry window — 7s sleep is intentional
+title: Vendor retry window (7s sleep is intentional)
 severity: critical
 confidence: 0.95
 created: 2025-11-02

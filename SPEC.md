@@ -1,9 +1,9 @@
-# SCAR — Technical Specification (Draft 0.1)
+# Scar: Technical Specification (Draft 0.1)
 
 Status: largely shipped as of v0.9. Most of this spec describes working software
 (see the reference implementation in `src/scar/`). Treat this document as a
 description of what the tool does, not a concept draft. One scope note:
-**§5 confidence** is a static, human-authored ranking weight — the decay,
+**§5 confidence** is a static, human-authored ranking weight; the decay,
 uphold, and `scar confirm` dynamics once sketched here were cut (issue #95)
 and deferred until scar volume and confirmation data can calibrate a decay
 policy without inventing unvalidated constants.
@@ -25,7 +25,7 @@ Naming: `{seq}-{slug}.{type}.md`. Sequence gives stable short IDs (`scar challen
 
 ### Format
 
-YAML frontmatter + Markdown body. Chosen over pure YAML/JSON because the body is prose for humans *and* injectable context for agents — it must read well.
+YAML frontmatter + Markdown body. Chosen over pure YAML/JSON because the body is prose for humans *and* injectable context for agents: it must read well.
 
 ```markdown
 ---
@@ -63,9 +63,9 @@ An `id` identifies one scar. `scar lint` reports an id carried by more than one 
 
 ### Type semantics
 
-- **`deadend`** — protects against *re-attempting an approach*. Primary anchor is often a `pattern` (the approach reappearing anywhere), not a location.
-- **`fence`** — protects *existing code from being changed*. Primary anchors are path + symbol + fingerprint of the protected region.
-- **`landmine`** — encodes *non-obvious coupling*: anchors on the trigger site, body names the blast radius (as prose and, ideally, a second `- path:` anchor on the coupled site).
+- **`deadend`**: protects against *re-attempting an approach*. Primary anchor is often a `pattern` (the approach reappearing anywhere), not a location.
+- **`fence`**: protects *existing code from being changed*. Primary anchors are path + symbol + fingerprint of the protected region.
+- **`landmine`**: encodes *non-obvious coupling*: anchors on the trigger site, body names the blast radius (as prose and, ideally, a second `- path:` anchor on the coupled site).
 
 ## 2. Anchoring model
 
@@ -73,11 +73,11 @@ The hard technical problem. Line numbers are dead on arrival; file paths die on 
 
 Four anchor classes, used in combination:
 
-1. **Path anchors** — file or directory prefixes. A directory with a trailing slash or a file path both work; wildcards are not expanded. Cheap, survive content change, die on rename (mitigated by git rename tracking during re-anchor).
-2. **Symbol anchors** — function/class/method names resolved via tree-sitter. Survive moves within and across files in the same repo. Primary anchor class for fences.
+1. **Path anchors**: file or directory prefixes. A directory with a trailing slash or a file path both work; wildcards are not expanded. Cheap, survive content change, die on rename (mitigated by git rename tracking during re-anchor).
+2. **Symbol anchors**: function/class/method names resolved via tree-sitter. Survive moves within and across files in the same repo. Primary anchor class for fences.
    For orphan detection (#337) a symbol anchor is live while its definition resolves: `path::name` in that file, a bare name in any tracked file the `[symbols]` extra can parse. Without the extra it cannot be checked, so it holds the scar alive the way a command anchor does, and `scar lint` prints one `symbols-unchecked` hint per run. A symbol anchor that resolves nowhere is also reported as partial rot (#343) when another anchor of the same scar is still live, and `scar lint --json` lists it in `partial_rot[].dead_symbol_anchors`.
-3. **Pattern anchors** — regex/AST patterns over *new* code (diff-scoped, not whole-repo). The only anchor class that can catch a dead end being re-attempted in a brand-new file. Powers `deadend` enforcement.
-4. **Command anchors** (#175) — regexes over a *shell command about to execute* (`PreToolUse:Bash` and `scar inject --command`). The only anchor class with a firing surface for run-a-command mistakes — knowledge like "bare `uv sync` strips extras" has no edit to anchor to. Never matched against paths or content (structurally immune to self-match/partial-rot) and exempt from content liveness; `review_after` is the freshness mechanism.
+3. **Pattern anchors**: regex/AST patterns over *new* code (diff-scoped, not whole-repo). The only anchor class that can catch a dead end being re-attempted in a brand-new file. Powers `deadend` enforcement.
+4. **Command anchors** (#175): regexes over a *shell command about to execute* (`PreToolUse:Bash` and `scar inject --command`). The only anchor class with a firing surface for run-a-command mistakes: knowledge like "bare `uv sync` strips extras" has no edit to anchor to. Never matched against paths or content (structurally immune to self-match/partial-rot) and exempt from content liveness; `review_after` is the freshness mechanism.
 
 Plus a **content fingerprint** (normalized-token hash of the protected region) used not for matching but for *drift detection*: fingerprint drift is an advisory warning surfaced by `scar orphan` and `scar lint`. The `orphaned` transition itself is driven by the location anchors (a scar orphans when all of its path/pattern/symbol anchors go dead) and surfaces in `scar status` and CI as "this knowledge has come loose: re-anchor or archive." Orphaned ≠ deleted, ever.
 
@@ -101,7 +101,7 @@ scar agent config <name>  # print setup snippets for supported agent runtimes
 
 An interactive `scar add` authoring command was specced but intentionally never
 built: copying `.scars/template.md` into `candidates/` plus `scar promote`
-covers authoring without a bespoke command (see ROADMAP Phase 1). Shipped
+covers authoring without a bespoke command. Shipped
 extras not shown above: `lint`, `promote`, `orphan`, `hook`, `skill`.
 
 ## 4. Agent integration
@@ -114,11 +114,11 @@ extras not shown above: `lint`, `promote`, `orphan`, `hook`, `skill`.
 2. `scar inject --path <target> --top-k 3` → ranked scars (severity × confidence × anchor match strength).
 3. Emit as `additionalContext`. Advisory: never blocks the tool call.
 
-Also `PostToolUse`/stop-hook prompt: *"You appear to have abandoned approach X after error Y — author a `deadend` candidate?"* — the auto-authorship loop.
+Also `PostToolUse`/stop-hook prompt: *"You appear to have abandoned approach X after error Y. Author a `deadend` candidate?"* This is the auto-authorship loop.
 
 ### 4.2 MCP server
 
-`scar mcp` exposes: `scar_query(paths|content|diff)`, `scar_why(path)`, `scar_draft(type, title, body, anchors, evidence)` (writes to `candidates/`, never directly to active). Intended for any MCP-capable agent — Codex, Cursor, Windsurf, opencode, custom. Stdio transport is newline-delimited JSON per the MCP spec ([#162](https://github.com/Daily-Nerd/Scar/issues/162), fixed).
+`scar mcp` exposes: `scar_query(paths|content|diff)`, `scar_why(path)`, `scar_draft(type, title, body, anchors, evidence)` (writes to `candidates/`, never directly to active). Intended for any MCP-capable agent (Codex, Cursor, Windsurf, opencode, custom). Stdio transport is newline-delimited JSON per the MCP spec ([#162](https://github.com/Daily-Nerd/Scar/issues/162), fixed).
 
 ### 4.3 Ranking and the fatigue budget
 
@@ -175,12 +175,12 @@ presence touch to be rewritten. Everything else records the actor and is
 advisory; nothing verifies that the name is a person, and CI is kept away from
 these commands by not passing them, not by a gate.
 
-- Confidence is a static, human-authored ranking weight (0..1); the tool does not currently mutate it. Dynamic confidence — decay toward a floor without confirmations, an uphold bump on a survived challenge, and an explicit `scar confirm <id>` — is deferred until scar volume and confirmation data can calibrate a decay policy without unvalidated constants (issue #95).
+- Confidence is a static, human-authored ranking weight (0..1); the tool does not currently mutate it. Dynamic confidence (decay toward a floor without confirmations, an uphold bump on a survived challenge, and an explicit `scar confirm <id>`) is deferred until scar volume and confirmation data can calibrate a decay policy without unvalidated constants (issue #95).
 - `review_after` forces periodic human contact with old scars; CI can warn on overdue reviews.
 - `review_after_firings` is the count-based sibling of `review_after`: once a scar has fired N times *since the last commit that touched its file*, `scar status` and `scar lint` escalate it from an ambient warning to an explicit review flag. Revising the scar re-affirms it and restarts the count; archiving it silences the flag because archived scars do not fire. Absent ⇒ per-type default (`landmine` 10, `fence` 15, `deadend` disabled); `0` ⇒ never escalate. Advisory by default: `scar lint --fail-firing-review` opts into a non-zero exit. Escalation reports only; it never archives or challenges a scar (ADR-4: escalation reports, it does not move a scar's status).
 - Partial rot (a dead anchor on a scar whose other anchors still live) is advisory by default. `scar lint --fail-partial-rot` opts into a non-zero exit when any is found, and the GitHub Action exposes it as the `fail-partial-rot` input (default `false`). It is independent of `--fail-orphans`: neither implies the other. Partial rot is computed from git, so when git is unavailable the list is empty and the gate passes, matching `--fail-orphans` (#91).
 - When the reset point cannot be determined (untracked scar file, or no git history), the count reported is a **lifetime** count and says so. A since-revision count and a lifetime count are different quantities and must never share one label.
-- Archive keeps everything: SCAR's own history is negative knowledge.
+- Archive keeps everything: Scar's own history is negative knowledge.
 
 ## 6. Harvest heuristics (v0)
 
@@ -194,22 +194,22 @@ these commands by not passing them, not by a gate.
 
 All harvest output is `candidates/`, never active. Precision over recall: a harvest that produces 50 junk candidates kills trust on day one.
 
-**Ranking is calibrated for code-heavy repos (out-of-regime on GitOps).** The signal type-prior — `revert > deleted > flapping > comment` — assumes reverts and component removals mark genuine deadends. That holds on application/library repos, where a revert is a real retreat and a deletion is a real retirement. It **inverts** on flap-heavy GitOps/config repos, where reverts and removals are routine deployment churn (an `A → B → A` config flap returns to origin, so it was never load-bearing; an app "death" is often a temporary teardown). Labeled measurement bears this out: positive lift across `precision@{5,10,20,30}` on a code-heavy repo, negative lift through `precision@20` on a GitOps repo. Treat harvest *ranking* on GitOps repos as unreliable — candidates are still surfaced, but the order carries little signal. A single prior cannot fit both regimes; repo-class-aware scoring is deferred until enough labeled repos exist per class to tune it without overfitting.
+**Ranking is calibrated for code-heavy repos (out-of-regime on GitOps).** The signal type-prior (`revert > deleted > flapping > comment`) assumes reverts and component removals mark genuine deadends. That holds on application/library repos, where a revert is a real retreat and a deletion is a real retirement. It **inverts** on flap-heavy GitOps/config repos, where reverts and removals are routine deployment churn (an `A → B → A` config flap returns to origin, so it was never load-bearing; an app "death" is often a temporary teardown). Labeled measurement bears this out: positive lift across `precision@{5,10,20,30}` on a code-heavy repo, negative lift through `precision@20` on a GitOps repo. Treat harvest *ranking* on GitOps repos as unreliable, candidates are still surfaced, but the order carries little signal. A single prior cannot fit both regimes; repo-class-aware scoring is deferred until enough labeled repos exist per class to tune it without overfitting.
 
 ## 7. Non-goals (v0)
 
 - No hosted service, no accounts, no telemetry. A file format and a binary.
 - No blocking enforcement by default (CI may opt in to `--strict` for `critical` scars).
 - No cross-repo graph (that's the eventual paid layer, and it's premature).
-- No attempt to auto-detect fences from code alone — humans and agents author; harvest only *proposes*.
+- No attempt to auto-detect fences from code alone: humans and agents author; harvest only *proposes*.
 
 ## 8. Open questions
 
-1. Anchor resolution quality across languages — tree-sitter coverage is good, but symbol semantics differ; how bad is the long tail?
+1. Anchor resolution quality across languages: tree-sitter coverage is good, but symbol semantics differ; how bad is the long tail?
 2. **RESOLVED.** Pattern anchors ship as regex, diff-scoped (tested against edited paths and *new* content). AST patterns are deferred; regex-first was accepted and the false-positive rate is managed by the ReDoS/lint gate.
 3. **RESOLVED.** Monorepos use a single root `.scars/` with path scoping (nearest-ancestor discovery), not `.scars/` per package.
 4. **RESOLVED.** No pre-ranked binary index is needed: a live stdlib parse of `.scars/` ranks under the hook latency budget. Revisit only if a repo's scar count ever pushes past it.
-5. **OPEN** (tracked). Authorship trust: agent-authored scars marked `authors: ["claude-code"]` — should they start at a lower *static* confidence than human-authored ones? This no longer depends on the (now-cut) §5 dynamics; it could ship as a simple authored-default policy. Deferred with the rest of confidence tuning (issue #95).
+5. **OPEN** (tracked). Authorship trust: agent-authored scars marked `authors: ["claude-code"]`: should they start at a lower *static* confidence than human-authored ones? This no longer depends on the (now-cut) §5 dynamics; it could ship as a simple authored-default policy. Deferred with the rest of confidence tuning (issue #95).
 
 ## 9. Machine-readable output contract
 
@@ -218,8 +218,8 @@ Eleven subcommands accept `--json`: `lint`, `status`, `check`, `sweep`, `why`,
 design: `scar inject` (hook JSON or silence) and `scar brief --compact`.
 
 Everything in this section is a **promise to external consumers**. It exists
-because a caller that parses this output — an agent runtime, another tool, a
-sibling project probing `scar` as an optional external binary — needs to know
+because a caller that parses this output (an agent runtime, another tool, a
+sibling project probing `scar` as an optional external binary) needs to know
 what it may rely on and what may move under it.
 
 ### 9.1 Compatibility policy
@@ -232,7 +232,7 @@ what it may rely on and what may move under it.
 - **List order is not guaranteed** unless stated. `stats.per_scar` is the one
   exception: it is sorted by descending `count`, then ascending `id`.
 - **`--json` implies machine mode.** It is never Rich-rendered and never
-  TTY-gated. Human-facing stdout is a separate, unpromised surface — parsing
+  TTY-gated. Human-facing stdout is a separate, unpromised surface: parsing
   it is unsupported and it *will* change.
 - **Unsupported surfaces.** The `.scars/*.md` files, the raw
   `firing-log.jsonl`, and the marker files under machine state are internal.
@@ -244,7 +244,7 @@ Two `stats` fields are nullable, and the distinction is load-bearing:
 
 | Field | `null` when | Why |
 |---|---|---|
-| `injection_rate` | zero-hit passes are not being logged | Without `SCAR_LOG_ZERO_HITS=1` the log contains only edits that *matched*, so firings/edits is 100% by construction — a flattering number measuring nothing (#217). |
+| `injection_rate` | zero-hit passes are not being logged | Without `SCAR_LOG_ZERO_HITS=1` the log contains only edits that *matched*, so firings/edits is 100% by construction: a flattering number measuring nothing (#217). |
 | `retrieval_misses` | `instrument_disconnected` is `true` | Every violation in such a window has no prior firing *by construction*, so the count measures a broken install, not retrieval (#235, #237). |
 
 In both cases `null` is a deliberate refusal to report an undefined quantity.
@@ -253,12 +253,12 @@ In both cases `null` is a deliberate refusal to report an undefined quantity.
 > This is not hypothetical: it is the exact failure that produced a retrieval
 > figure this project had to publicly retract. **Propagate the refusal.**
 
-Related: `retrieval_misses` is a **floor, not a rate** even when non-null —
+Related: `retrieval_misses` is a **floor, not a rate** even when non-null:
 misses on scars carrying no `violation:` pattern are not observable from the
 firing log at all. Never present it as a percentage.
 
 `instrument_disconnected: true` reports an *observed impossibility* (violations
-recorded with zero edits observed). `false` is not a clean bill of health — an
+recorded with zero edits observed). `false` is not a clean bill of health: an
 empty log is silent, not healthy.
 
 ### 9.3 Guaranteed keys
@@ -277,7 +277,7 @@ Top-level keys, and the keys of each object inside the listed arrays.
 | `orphan` | `orphan_detected`, `partial_rot` arrays (list mode). `--apply`: `orphaned` bool, `scar_id` int, `path` str, `reason` str. `--fix-renames`: `fixed`, `skipped`, `refused` arrays | `--fix-renames` `fixed[]`: `scar_id` int, `renamed` object, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `reanchor` | `proposals`, `pattern_diagnostics` arrays (list mode). `--apply`: `fixed`, `skipped`, `refused` arrays | `--apply` `fixed[]`: `anchor_kind`, `dead_anchor`, `proposed_anchor`, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `resign` | `signed` bool, `id` int. `path` str **only when `signed` is true**; `reason` str and `touch_spent` bool **only when it is false** | none |
-| `draft-check` | `triggered` bool, `revert_language`, `revert_commits`, `reset_hard`, `churn` ints. `message` str **only when `triggered` is true** | — |
+| `draft-check` | `triggered` bool, `revert_language`, `revert_commits`, `reset_hard`, `churn` ints. `message` str **only when `triggered` is true** | n/a |
 
 `gc` mutates state. A consumer that only wants to observe MUST pass
 `--dry-run`; `dry_run` echoes back which mode ran.
@@ -293,7 +293,7 @@ adjudicated. See §9.11 for the capture policy and its limits.
 tripwire at the moment they fired; `armed_unknown` counts firings on log rows
 written before that was recorded. A scar with no tripwire can never be recorded
 as violated, so `armed_firings` is the honest denominator for a compliance
-ratio — `total_firings` includes events incapable of failing.
+ratio: `total_firings` includes events incapable of failing.
 
 `armed_unknown` is never folded into either side. Armedness is a property of
 the past, and today's `.scars/` cannot answer it: a scar armed last week was
@@ -363,11 +363,11 @@ loses a blocking hook would silently rewrite the meaning of every historical
 row. Capability is also per-firing rather than per-runtime: a host may refuse
 on a content-signal match and merely surface a path-proximity match.
 
-- `firings_block_capable` — the firing could have refused the action.
-- `firings_advisory` — it could not; injection was the only channel.
-- `firings_block_unknown` — the row predates the field. Not advisory. Reading
+- `firings_block_capable`: the firing could have refused the action.
+- `firings_advisory`: it could not; injection was the only channel.
+- `firings_block_unknown`: the row predates the field. Not advisory. Reading
   it as "could not block" understates a host that could.
-- `all_firings_advisory` — true only when every firing in the window is known
+- `all_firings_advisory`: true only when every firing in the window is known
   advisory. One unknown row makes the universal claim unsayable, and the field
   is then `false`, meaning *cannot say* rather than *some firing could block*.
 
@@ -424,14 +424,14 @@ result are how a result gets laundered into a finding.
 so every number is window-scoped by the same code that computes it unwindowed.
 Timestamps in the firing log are **naive local time** (read through `scar.clock`,
 the one owner of the wall clock), and the
-bounds are interpreted in that same frame — a window is therefore local-time,
+bounds are interpreted in that same frame. A window is therefore local-time,
 never UTC. A bare date means `00:00:00` as `--since` and the END of that day as
 `--until`, so `--since D --until D` is the whole of day D. Records whose `ts` is
 missing, non-string, unparseable, or not comparable to the bounds are excluded
-and reported in `window.excluded_undated` — a windowed total that silently
+and reported in `window.excluded_undated`: a windowed total that silently
 dropped rows would look cleaner than the data is.
 
-`draft-check` emits **no output at all** — not even `{}` — when the working
+`draft-check` emits **no output at all** (not even `{}`) when the working
 directory is not a usable git repo. A consumer must treat empty stdout as "no
 verdict", never as a parse error. When it does emit, `message` is present only
 on `triggered: true`; there is no message to carry otherwise.

@@ -1,4 +1,4 @@
-"""scar harvest — prototype (Gate 0.1).
+"""scar harvest: prototype (Gate 0.1).
 
 Mines a git repo for negative-knowledge candidates and emits a
 "history of pain" markdown report.
@@ -198,23 +198,23 @@ def emit(title, rows, fmt):
 
 
 def main(repo):
-    print(f"# History of Pain — `{Path(repo).name}`\n")
+    print(f"# History of Pain: `{Path(repo).name}`\n")
     print("Candidate scars mined from git history. Each needs human confirmation.\n")
 
-    emit("H1 — Revert-shaped commits (deadend candidates)", h1_reverts(repo),
-         lambda r: f"- `{r['commit']}` {r['date']} — {r['subject']}")
-    emit("H2 — Version downgrades (deadend candidates)", h2_downgrades(repo),
+    emit("H1: Revert-shaped commits (deadend candidates)", h1_reverts(repo),
+         lambda r: f"- `{r['commit']}` {r['date']}: {r['subject']}")
+    emit("H2: Version downgrades (deadend candidates)", h2_downgrades(repo),
          lambda r: f"- `{r['commit']}` {r['date']} `{r['file']}`\n  - {r['change']}\n  - _{r['subject']}_")
-    emit("H3 — Components tried then deleted (deadend candidates)", h3_deleted_components(repo),
+    emit("H3: Components tried then deleted (deadend candidates)", h3_deleted_components(repo),
          lambda r: f"- **{r['component']}** lived {r['born']} → {r['died']} "
                    f"(`{r['death_commit']}` {r['death_subject']}, {r['files_deleted']} files)")
-    emit("H4 — Flapping values A→B→A (fence candidates: the A is load-bearing)", h4_flapping(repo),
+    emit("H4: Flapping values A→B→A (fence candidates: the A is load-bearing)", h4_flapping(repo),
          lambda r: f"- `{r['file']}` **{r['key']}**: {r['sequence']} ({r['dates']}, {'/'.join(r['commits'])})")
-    emit("H5 — Fix-chains (landmine candidates: something here bites repeatedly)", h5_fix_chains(repo),
-         lambda r: f"- **{r['component']}** — {r['fixes']} fixes {r['from']}..{r['to']}\n"
+    emit("H5: Fix-chains (landmine candidates: something here bites repeatedly)", h5_fix_chains(repo),
+         lambda r: f"- **{r['component']}**: {r['fixes']} fixes {r['from']}..{r['to']}\n"
                    + "".join(f"  - {s}\n" for s in r["subjects"]).rstrip())
-    emit("H6 — Comment archaeology (fence candidates already in the code)", h6_comments(repo),
-         lambda r: f"- `{r['location']}` — {r['text']}")
+    emit("H6: Comment archaeology (fence candidates already in the code)", h6_comments(repo),
+         lambda r: f"- `{r['location']}`: {r['text']}")
 
 
 if __name__ == "__main__":

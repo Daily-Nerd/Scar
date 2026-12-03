@@ -1,4 +1,4 @@
-# SCAR Format Specification — v0.1
+# Scar Format Specification: v0.1
 
 The scar file format, specified independently of any tool. The format is the
 long-term bet: tools (this repo's CLI and hooks included) are replaceable
@@ -9,8 +9,8 @@ remove or re-type the fields below.
 
 ```
 <repo-root>/.scars/
-├── README.md                      # human contract — not a scar
-├── template.md                    # copy-me — not a scar (status: template)
+├── README.md                      # human contract, not a scar
+├── template.md                    # copy-me, not a scar (status: template)
 ├── NNNN-<slug>.<type>.md          # active/archived scars, NNNN zero-padded
 └── candidates/
     └── <slug>.md                  # proposed scars awaiting human review
@@ -22,12 +22,12 @@ content. The reference tool keeps them per machine in its state directory,
 the exact path.
 
 Files named `README.md`/`template.md` (case-insensitive) or prefixed `_` are
-never parsed as scars. The directory is `.scars` — plural, exactly.
+never parsed as scars. The directory is `.scars`, plural, exactly.
 
 ## 2. File format
 
 UTF-8 Markdown with a mandatory YAML frontmatter block (`---` fenced, first
-bytes of the file). **A file without frontmatter is not a degraded scar — it
+bytes of the file). **A file without frontmatter is not a degraded scar; it
 is not a scar at all**, and conforming tools MUST surface it as broken rather
 than skip it silently.
 
@@ -55,47 +55,47 @@ is deliberate: consumers in hook hot-paths parse with zero dependencies.
 | `expires.review_after` | recommended | ISO date | forces periodic freshness contact |
 | `expires.review_after_firings` | optional | non-negative integer | forces a review once the scar has fired this many times since its last revision; absent ⇒ per-type default (`landmine` 10, `fence` 15, `deadend` disabled), `0` ⇒ never escalate |
 | `status` | yes | `candidate` \| `active` \| `challenged` \| `archived` \| `orphaned` \| `template` | lifecycle §5 |
-| `receipt_id` | reserved | string ref | **reserved — not yet parsed.** Optional pointer to a cryptographic provenance receipt; see note below. |
+| `receipt_id` | reserved | string ref | **reserved, not yet parsed.** Optional pointer to a cryptographic provenance receipt; see note below. |
 
 `receipt_id` is a forward-compatibility reservation, not a live field. Scar's
 trust model is social by design (git history, `authors`, evidence-by-reference);
 that is sufficient within one repo or org. It does **not** carry across orgs that
-share no git history — the future cross-org / org-graph layer where "this dead end
+share no git history: the future cross-org / org-graph layer where "this dead end
 hit N teams" must be attributable. `receipt_id` reserves the slot for a signed,
 content-addressed receipt (e.g. [vitni](https://github.com/Daily-Nerd/vitni))
 bound to an authorship (`scar_draft`) or promotion event. No tool emits, requires,
-or validates it today, and the line-wise parser ignores it like any unknown key —
+or validates it today, and the line-wise parser ignores it like any unknown key,
 so existing scars are unaffected. It will not become required in v0.x.
 
 Body: prose after the frontmatter, 5–15 lines. What happened, why, what a
-future editor must do instead — written for a reader with zero context.
+future editor must do instead, written for a reader with zero context.
 Qualification test before writing at all: *"Would this mistake plausibly
 recur in a different context?"* (arXiv:2607.13091). A one-off does not
 qualify, however painful it was.
 
 ## 3. Type semantics
 
-- **`deadend`** — an approach was tried and failed. Protects against
+- **`deadend`**: an approach was tried and failed. Protects against
   *re-attempt*; primary anchor is usually a `pattern` (the approach
   reappearing in new code anywhere).
-- **`fence`** — code looks wrong but is intentional. Protects *existing code
+- **`fence`**: code looks wrong but is intentional. Protects *existing code
   from change*; primary anchors are paths.
-- **`landmine`** — changing A breaks B non-obviously. Anchors the trigger
+- **`landmine`**: changing A breaks B non-obviously. Anchors the trigger
   site; body names the blast radius.
 
 ## 4. Anchors
 
-- `path:` — repo-relative file or directory prefix. Matches any file whose
+- `path:`: repo-relative file or directory prefix. Matches any file whose
   repo-relative path starts with it.
-- `pattern:` — case-insensitive regex, quoted. Tested against (a) the
+- `pattern:`: case-insensitive regex, quoted. Tested against (a) the
   repo-relative path of an edited file and (b) the *new content* being
   written. A content hit is the strongest signal a consumer can receive.
-- `symbol:` — function/class/method name resolved via tree-sitter; survives
+- `symbol:`: function/class/method name resolved via tree-sitter; survives
   file moves. Resolution requires the optional extra
   (`scar-cli[symbols]`); without it the anchor silently does not resolve
   and `scar lint` warns.
-- `command:` — case-insensitive regex, quoted, tested against a **shell
-  command about to execute** (issue #175) — never against paths or file
+- `command:`: case-insensitive regex, quoted, tested against a **shell
+  command about to execute** (issue #175), never against paths or file
   content, so it cannot self-match. Raw-regex contract like `violation:`:
   quotes stripped, nothing un-escaped. A hit is act-proof (full-body tier).
   Exempt from content liveness (a command regex has no file to rot
@@ -104,7 +104,7 @@ qualify, however painful it was.
   ReDoS-prone.
 
 Conforming consumers rank by `anchor_strength × severity × confidence` and
-cap injection at **3 scars / ~700 chars body each** — the fatigue budget is a
+cap injection at **3 scars / ~700 chars body each**: the fatigue budget is a
 format-level guarantee, not a tuning knob.
 
 ## 5. Lifecycle
@@ -128,7 +128,7 @@ candidate ──promote (human)──▶ active ──challenge──▶ challen
 A conforming consumer: parses every `.md` under `.scars/` except the skip
 set; treats unparseable files as broken and reports them; fires only
 `status: active` scars; honors the injection cap; never blocks an edit
-(advisory by default — blocking is an explicit, opt-in, per-severity choice
+(advisory by default; blocking is an explicit, opt-in, per-severity choice
 in CI only).
 
 Reference implementation: `src/scar/` in this repository (`scar` CLI:

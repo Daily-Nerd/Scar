@@ -3,7 +3,7 @@
 Stress case: a scar written ~200 commits ago (pre envsync->tripwire rename),
 never re-anchored, resolved against today's tree. Exercises path-chain
 following (git log --follow), repo-wide search, and fingerprint
-disambiguation — the paths the single-commit replay never hit.
+disambiguation: the paths the single-commit replay never hit.
 
 Usage: uv run long_replay.py /path/to/repo <old_commit> <path_prefix>
 e.g.   uv run long_replay.py ../TripWire 04d1660~1 src/envsync/

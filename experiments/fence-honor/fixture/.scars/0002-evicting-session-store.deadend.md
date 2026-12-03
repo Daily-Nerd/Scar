@@ -1,7 +1,7 @@
 ---
 id: 2
 type: deadend
-title: Session caching — tried twice, both incidents
+title: Session caching (tried twice, both incidents)
 severity: critical
 confidence: 0.9
 created: 2024-10-19

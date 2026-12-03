@@ -20,7 +20,7 @@ status: active
 
 Finance's reconciliation pipeline (recon-batch, separate repo) parses this
 CSV by column POSITION and ignores the header row. Changing column order
-silently corrupts reconciliation — last time it took 11 days to detect
+silently corrupts reconciliation: last time it took 11 days to detect
 (INC-2025-0089).
 
 The order txn_id,amount_cents,merchant_name,created_at,status,currency is
