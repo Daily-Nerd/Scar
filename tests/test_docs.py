@@ -516,10 +516,23 @@ def _public_copy() -> list[Path]:
     return files
 
 
+ROOT_DOCS = ["SPEC.md", "SCAR-FORMAT.md", "AGENTS.md", "CONTRIBUTING.md"]
+
+
+def _house_style_copy() -> list[Path]:
+    """Public copy plus the root docs and every text file under experiments/."""
+    files = _public_copy() + [ROOT / name for name in ROOT_DOCS]
+    files += sorted(
+        p for p in (ROOT / "experiments").rglob("*")
+        if p.is_file() and p.suffix in {".md", ".py", ".txt"} and "__pycache__" not in p.parts
+    )
+    return files
+
+
 def test_public_copy_has_no_em_dash():
     offenders = [
         f"{path.relative_to(ROOT)}:{number}"
-        for path in _public_copy()
+        for path in _house_style_copy()
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if EM_DASH in line
     ]
@@ -753,7 +766,7 @@ NAME_ALLOWED = ("SCAR-FORMAT",)
 
 def test_public_copy_never_spells_the_name_in_capitals():
     offenders = []
-    for path in [*_public_copy(), SITE_CONFIG]:
+    for path in [*_house_style_copy(), SITE_CONFIG]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             scrubbed = line
             for allowed in NAME_ALLOWED:
@@ -779,3 +792,28 @@ def test_front_page_reads_the_tagline_from_the_site_config():
         source = (SITE / "src" / name).read_text(encoding="utf-8")
         assert "siteConfig.tagline" in source, name
         assert TAGLINE not in source, f"{name} hand-copies the tagline"
+
+
+# --- #477: relative links in the root docs resolve ----------------------------
+
+LINKED_DOCS = ["README.md", "AGENTS.md", "CONTRIBUTING.md", "SPEC.md", "SCAR-FORMAT.md"]
+MD_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+
+
+def test_relative_links_in_root_docs_resolve():
+    broken = []
+    for name in LINKED_DOCS:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        in_fence = False
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("```"):
+                in_fence = not in_fence
+            if in_fence:
+                continue
+            for target in MD_LINK.findall(line):
+                if re.match(r"^([a-z][a-z0-9+.-]*:|#|/)", target):
+                    continue
+                path = target.split("#", 1)[0]
+                if path and not (ROOT / name).parent.joinpath(path).exists():
+                    broken.append(f"{name}:{number}: {target}")
+    assert not broken, "broken relative links:\n" + "\n".join(broken)

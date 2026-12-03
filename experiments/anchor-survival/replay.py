@@ -2,7 +2,7 @@
 
 Replays real rename/refactor commits: plants symbol+fingerprint anchors on the
 pre-image of every renamed code file, then resolves them post-commit with the
-SCAR resolver v0 and a naive path+line baseline.
+Scar resolver v0 and a naive path+line baseline.
 
 Usage: uv run replay.py /path/to/repo [/path/to/repo2 ...]
 """
@@ -69,7 +69,7 @@ def find_defs(repo, commit, qual):
     """Repo-wide qualified-symbol search at a commit. Returns [(path, line)]."""
     parts = qual.split(".")
     name = parts[-1]
-    # NB: \b is not POSIX ERE — git grep -E treats it literally. Explicit boundary.
+    # NB: \b is not POSIX ERE: git grep -E treats it literally. Explicit boundary.
     pat = (rf"^[ \t]*((async[ \t]+)?def|class|(export[ \t]+)?((async[ \t]+)?function|const))"
            rf"[ \t]+{re.escape(name)}([^A-Za-z0-9_]|$)")
     out = git(repo, "grep", "-nE", pat, commit)
@@ -133,7 +133,7 @@ def main(repos):
                     plines = post_same.splitlines()
                     base_ok = lineno <= len(plines) and qual.split(".")[-1] in plines[lineno - 1]
                 tally["baseline_survived" if base_ok else "baseline_dead"] += 1
-                # --- SCAR resolver ---
+                # --- Scar resolver ---
                 outcome = None
                 # (a) old path
                 if post_same and any(q == qual for q, _, _ in extract_symbols(post_same, old)):

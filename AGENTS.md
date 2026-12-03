@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-SCAR records negative knowledge for a repository: failed approaches
+Scar records negative knowledge for a repository: failed approaches
 (`deadend`), intentional weirdness (`fence`), and non-obvious coupling
 (`landmine`). Scars live in `.scars/` as Markdown files with mandatory YAML
 frontmatter.
 
 ## Agent Contract
 
-- Before editing anchored code, query SCAR with `scar inject --path <path>` or,
+- Before editing anchored code, query Scar with `scar inject --path <path>` or,
   when you have a diff, `scar inject --diff <unified-diff>`.
 - Honor injected scars unless the user explicitly overrides them.
 - New scars always start in `.scars/candidates/`; never write directly to
@@ -22,8 +22,8 @@ frontmatter.
 
 When you abandon an approach (deadend), keep intentional-looking weirdness
 (fence), or discover non-obvious coupling (landmine), record it as a scar.
-The full authoring contract — qualification criteria, the candidates-only write
-path, mandatory YAML frontmatter, and the regex over-escaping trap — is packaged
+The full authoring contract, qualification criteria, the candidates-only write
+path, mandatory YAML frontmatter, and the regex over-escaping trap, is packaged
 as the `scar-authoring` skill.
 
 - **Claude Code, Codex, Cursor, opencode, Windsurf:** `scar skill install`
