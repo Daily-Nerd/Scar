@@ -33,6 +33,45 @@ def is_tty() -> bool:
     return sys.stdout.isatty()
 
 
+# --- Output channels (#481) ----------------------------------------------------
+#
+# Every subcommand declares once, where its subparser is registered, whether its
+# output is for a person or for a machine (cli.Channel). ``main`` binds the
+# resolved channel here for the length of the command, and this module refuses
+# to cross it: ``say`` / ``show`` are the human writers, ``machine`` is the
+# plain one that never touches rich (scar 0008). Unbound (a library caller, a
+# test calling a handler directly) nothing is refused.
+
+class ChannelError(RuntimeError):
+    """A command wrote to the channel it did not declare."""
+
+
+_bound: str | None = None
+
+
+def bind(channel: str | None) -> None:
+    """Set the channel of the running command ("human", "machine"), or None."""
+    global _bound
+    _bound = channel
+
+
+def bound() -> str | None:
+    return _bound
+
+
+def _only(channel: str) -> None:
+    if _bound is not None and _bound != channel:
+        raise ChannelError(
+            f"{channel} output written by a command bound to the {_bound} channel")
+
+
+def machine(text: str = "", *, end: str = "\n") -> None:
+    """Plain stdout for a machine reader (JSON, hook output, markdown a CI step
+    parses). Never rich: no wrapping, no markup, no colour."""
+    _only("machine")
+    sys.stdout.write(text + end)
+
+
 def render(
     *,
     data: Any,
@@ -44,7 +83,7 @@ def render(
     object (only consumed by the JSON branch); ``tty`` and ``plain`` are
     zero-arg renderers that close over the shared console / legacy print lines."""
     if json_flag:
-        print(json.dumps(data, indent=2))
+        machine(json.dumps(data, indent=2))
         return
     if is_tty():
         tty()
@@ -145,7 +184,11 @@ def _render(value: Any, highlight: bool = False) -> Any:
 
 
 def say(value: Any = "", **kwargs: Any) -> None:
-    """Print one line (or renderable) on the shared console."""
+    """Print one line (or renderable) on the shared console. A line stays one
+    line: soft_wrap keeps a path or a command copy-pasteable, and keeps a pipe
+    byte-identical to what a bare print gave it. Tables and panels wrap."""
+    _only("human")
+    kwargs.setdefault("soft_wrap", True)
     console.print(_render(value, highlight=True), **kwargs)
 
 
@@ -154,6 +197,7 @@ def show(renderable: Any, **kwargs: Any) -> None:
     refused: use ``say`` for text."""
     if isinstance(renderable, str):
         raise TypeError("show() takes a rich renderable; use say() for text")
+    _only("human")
     console.print(renderable, **kwargs)
 
 

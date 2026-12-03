@@ -39,8 +39,16 @@ def term(monkeypatch, request):
 
 
 def _plain_lines(capsys, fn, *args):
+    """What a pipe receives from a plain renderer. The plain renderers write
+    through output.say (#481), so they run on a console that is not a terminal,
+    as they do when stdout is a pipe, whatever the `term` fixture installed."""
     capsys.readouterr()
-    fn(*args)
+    terminal_console = output.console
+    output.console = Console()
+    try:
+        fn(*args)
+    finally:
+        output.console = terminal_console
     return capsys.readouterr().out.splitlines()
 
 

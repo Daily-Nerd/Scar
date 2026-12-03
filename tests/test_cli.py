@@ -482,14 +482,14 @@ def test_agent_config_unknown_target_raises_value_error():
 
 
 def test_cmd_agent_catches_unknown_target_and_returns_one(capsys):
-    """_cmd_agent's try/except → return 1 net. NOTE: main(["agent","config",
+    """_cmd_agent_config's try/except → return 1 net. NOTE: main(["agent","config",
     "bogus"]) cannot reach it — argparse choices= rejects 'bogus' with
     SystemExit(2) first — so the catch is exercised via a forged namespace."""
     import argparse
 
-    from scar.cli import _cmd_agent
+    from scar.cli import _cmd_agent_config
     ns = argparse.Namespace(agent_command="config", target="bogus")
-    assert _cmd_agent(ns) == 1
+    assert _cmd_agent_config(ns) == 1
     assert "bogus" in capsys.readouterr().out
 
 
