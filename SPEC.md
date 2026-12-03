@@ -227,6 +227,9 @@ what it may rely on and what may move under it.
 - **Guaranteed keys** (§9.3) are present on every successful `--json` run of
   that subcommand, with the stated type. Removing one, renaming one, or
   changing its type is a **breaking change**.
+- **One exception to "every run".** `draft-check` can end without analyzing
+  anything; its **skip object** then carries `triggered` and `reason` only (see
+  the `draft-check` paragraph under §9.3). A consumer reads `reason` first.
 - **New keys may appear in any release.** Consumers MUST ignore unknown keys.
   Adding a key is *not* breaking, so do not assert on an exact key set.
 - **List order is not guaranteed** unless stated. `stats.per_scar` is the one
@@ -277,7 +280,7 @@ Top-level keys, and the keys of each object inside the listed arrays.
 | `orphan` | `orphan_detected`, `partial_rot` arrays (list mode). `--apply`: `orphaned` bool, `scar_id` int, `path` str, `reason` str. `--fix-renames`: `fixed`, `skipped`, `refused` arrays | `--fix-renames` `fixed[]`: `scar_id` int, `renamed` object, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `reanchor` | `proposals`, `pattern_diagnostics` arrays (list mode). `--apply`: `fixed`, `skipped`, `refused` arrays | `--apply` `fixed[]`: `anchor_kind`, `dead_anchor`, `proposed_anchor`, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `resign` | `signed` bool, `id` int. `path` str **only when `signed` is true**; `reason` str and `touch_spent` bool **only when it is false** | none |
-| `draft-check` | `triggered` bool, `revert_language`, `revert_commits`, `reset_hard`, `churn` ints. `message` str **only when `triggered` is true** (and a store exists). `skipped` str **only when nothing was drafted**: `not_git_repo`, `throttled`, `no_store`, `error` (§9.3 note below); on `not_git_repo`, `throttled` and `error` only `triggered` (false) accompanies it | n/a |
+| `draft-check` | `triggered` bool **or null**, `revert_language`, `revert_commits`, `reset_hard`, `churn` ints. `message` str **only when `triggered` is true** (and a store exists). `reason` str **only when something stopped the nudge**: `not_git_repo`, `throttled`, `no_store`, `error`. A skip object (nothing analyzed) is `triggered` (`null`) plus `reason` only, with no counts; see the table after §9.3 | n/a |
 
 `gc` mutates state. A consumer that only wants to observe MUST pass
 `--dry-run`; `dry_run` echoes back which mode ran.
@@ -432,16 +435,24 @@ and reported in `window.excluded_undated`: a windowed total that silently
 dropped rows would look cleaner than the data is.
 
 `draft-check --json` prints exactly one object on every path and always exits
-0 (advisory, #117). When it had nothing to draft it says why in a `skipped`
-string, present **only** on those paths: `not_git_repo` (not a git repo, or
-git unusable; the object is just `{"triggered": false, "skipped": ...}`),
-`throttled` (run with `--from-hook` inside the one-hour window), `no_store`
-(triggered, but no `.scars/` to write a candidate into; the signal counts are
-present), `error` (an internal failure, recorded in the hook-failure log).
-A consumer branches on `skipped` being absent, never on empty stdout.
-`message` is present only on `triggered: true` with a store; there is no
-message to carry otherwise. Without `--json` the human and hook output is
-unchanged: a skipped path prints nothing.
+0 (advisory, #117). The guaranteed keys of §9.3 describe the paths that
+analyzed something. When nothing was analyzed the object is a **skip object**:
+it carries `triggered` and `reason` only, and the four signal counts are
+absent. `triggered` there is `null`, not `false` (§9.2: no verdict was
+computed, so none is reported). `reason` is a string, present only when
+something stopped the nudge:
+
+| `reason` | Meaning | Other keys |
+|---|---|---|
+| `not_git_repo` | not inside a git repo, or git is unusable here (not installed, not runnable) | `triggered` is `null`, no counts |
+| `throttled` | run with `--from-hook` inside the one-hour throttle window | `triggered` is `null`, no counts |
+| `no_store` | a verdict was computed and it triggered, but there is no `.scars/` to write a candidate into | the real `triggered` (true) and the counts, no `message` |
+| `error` | an internal failure, recorded in the hook-failure log | `triggered` is `null` and no counts if it failed before analysis; the real `triggered` and counts if it failed after (no `message`) |
+
+A consumer branches on `reason` being absent, never on empty stdout. `message`
+is present only on `triggered: true` with a store; there is no message to
+carry otherwise. Without `--json` the human and hook output is unchanged: a
+skipped path prints nothing.
 
 `reanchor --json` lists proposals; `reanchor --apply --id N --json` emits the
 result of the apply (`fixed`, `skipped`, `refused`). `--apply` records

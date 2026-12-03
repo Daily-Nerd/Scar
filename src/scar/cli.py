@@ -8,7 +8,6 @@ codes (0 ok, 1 user-visible failure) and never raise to the shell.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import enum
 import json
 import os
@@ -3198,33 +3197,35 @@ def _cmd_draft_check(args) -> int:
     hook can't gate a commit that already landed, and a direct human
     invocation should never fail a shell script that chains it."""
     from . import draftcheck
-    from .hooks import _state_dir, hook_failures_path, record_hook_failure
+    from .hooks import _state_dir, record_hook_failure
 
-    # One outcome, one render (#489). Every path names what it found in
-    # `data`; a path with nothing to say names why in `skipped`
-    # ("not_git_repo" | "throttled" | "no_store" | "error") and keeps
-    # tty/plain silent. Only the --json channel prints a skip, so human and
-    # hook bytes are what they were when these paths simply returned.
-    data: dict = {"triggered": False}
+    # One outcome, one render (#489). `data` is whatever was computed: with no
+    # verdict `triggered` is null (SPEC 9.2: never a confident false) and
+    # `reason` says why ("not_git_repo" | "throttled" | "error"); with a verdict
+    # the real `triggered` and counts stay, and `reason` is added only when
+    # something stopped the nudge ("no_store" | "error"). tty/plain stay silent
+    # on every such path, so only --json shows it and the human and hook bytes
+    # are what they were when these paths simply returned.
+    data: dict = {"triggered": None}
     tty = plain = _silent
-    touch = rendered = False
+    touch = False
 
     try:
         state_dir = _state_dir()
         repo = Path.cwd()
 
         if args.from_hook and draftcheck.is_throttled(state_dir, repo):
-            data["skipped"] = "throttled"  # nudged within the last hour; don't re-analyze
+            data["reason"] = "throttled"  # nudged within the last hour; don't re-analyze
         else:
             result = draftcheck.analyze(state_dir, repo)
             if result is None:
-                data["skipped"] = "not_git_repo"  # or git unusable here, never a crash
+                data["reason"] = "not_git_repo"  # or git unusable here, never a crash
             else:
                 data = {"triggered": result.triggered, **result.signal_counts()}
                 if result.triggered:
                     store = ScarStore.discover(repo)
                     if store is None:
-                        data["skipped"] = "no_store"  # nowhere to write a candidate
+                        data["reason"] = "no_store"  # nowhere to write a candidate
                     else:
                         text = draftcheck.contract_text(store, result)
                         data["message"] = text
@@ -3237,32 +3238,45 @@ def _cmd_draft_check(args) -> int:
                                 text, title="scar draft-check", border_style="yellow"))
 
                         touch = args.from_hook
+    except Exception as exc:
+        record_hook_failure("draft-check", exc)
+        _draft_check_say(args, exc)
+        data["reason"] = "error"  # keeps any verdict computed before the failure
+        tty = plain = _silent
+        touch = False
 
-        rendered = True
+    # The one render. Its own failure (a closed stdout, a broken pipe) is
+    # recorded like any other, and there is no second render to follow it, so
+    # --json can never carry more than one object. The throttle is touched
+    # only after a real nudge went out.
+    try:
         output.render(data=data, tty=tty, plain=plain)
-
         if touch:
             draftcheck.touch_throttle(state_dir, repo)
-        return 0
     except Exception as exc:
-        # Contract (issue #117): advisory only, ALWAYS exit 0. A hook can't
-        # gate a commit that already landed, and no internal failure here
-        # (bad SCAR_STATE_DIR, git surprises, whatever) may propagate, same
-        # fail-open posture as hooks.py's precheck (#91). Recorded, never
-        # discarded (#420); a human at a terminal also gets one stderr line,
-        # the hook gets none so it never pollutes a commit.
         record_hook_failure("draft-check", exc)
-        if not args.from_hook:
-            print(f"scar draft-check: internal error ({type(exc).__name__}: "
-                  f"{str(exc)[:200]}), recorded in {hook_failures_path()}; "
-                  "exit code stays 0", file=sys.stderr)
-        if not rendered:  # exactly one object: never a second after a late failure
-            # A machine reader still gets its one object, with the reason.
-            # Fail-open: nothing here may reach the shell.
-            with contextlib.suppress(Exception):
-                output.render(data={"triggered": False, "skipped": "error"},
-                              tty=_silent, plain=_silent)
-        return 0
+        _draft_check_say(args, exc)
+    return 0
+
+
+def _draft_check_say(args, exc: Exception) -> None:
+    """Contract (issue #117): advisory only, ALWAYS exit 0. A hook can't gate
+    a commit that already landed, and no internal failure here (bad
+    SCAR_STATE_DIR, git surprises, whatever) may propagate, same fail-open
+    posture as hooks.py's precheck (#91). Recorded, never discarded (#420); a
+    human at a terminal also gets one stderr line, the hook gets none so it
+    never pollutes a commit (callers record first). With no stderr the line is dropped (the failure
+    is recorded): print(file=None) would land it on stdout and corrupt --json."""
+    from .hooks import hook_failures_path, record_hook_failure
+
+    if args.from_hook or sys.stderr is None:
+        return
+    try:
+        print(f"scar draft-check: internal error ({type(exc).__name__}: "
+              f"{str(exc)[:200]}), recorded in {hook_failures_path()}; "
+              "exit code stays 0", file=sys.stderr)
+    except Exception as werr:
+        record_hook_failure("draft-check", werr)
 
 
 def _silent() -> None:

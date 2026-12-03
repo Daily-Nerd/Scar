@@ -269,7 +269,7 @@ def test_non_git_dir_json_names_the_skip(tmp_path, state, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert main(["draft-check", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {
-        "triggered": False, "skipped": "not_git_repo"}
+        "triggered": None, "reason": "not_git_repo"}
 
 
 def test_non_git_dir_without_json_is_silent(tmp_path, state, monkeypatch, capsys):

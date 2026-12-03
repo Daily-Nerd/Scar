@@ -446,9 +446,47 @@ def _records(handler):
                for n in ast.walk(handler))
 
 
+def _suppress_catch_alls(source):
+    """Yield (function, with-node) for every `with suppress(Exception)` or
+    `suppress(BaseException)`, however contextlib was imported. It is a silent
+    catch-all in another spelling: a handler cannot record what it never sees,
+    so unlike `except` it can never pass by calling record_hook_failure."""
+    tree = ast.parse(source)
+    modules, funcs = set(), set()      # names bound to contextlib / suppress
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {a.asname or a.name for a in node.names if a.name == "contextlib"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "contextlib":
+            funcs |= {a.asname or a.name for a in node.names if a.name == "suppress"}
+
+    def is_suppress(call):
+        f = call.func
+        return ((isinstance(f, ast.Name) and f.id in funcs)
+                or (isinstance(f, ast.Attribute) and f.attr == "suppress"
+                    and isinstance(f.value, ast.Name) and f.value.id in modules))
+
+    def broad(call):
+        return any(isinstance(a, ast.Name) and a.id in ("Exception", "BaseException")
+                   for a in call.args)
+
+    def walk(node, fn):
+        for child in ast.iter_child_nodes(node):
+            inner = (child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     else fn)
+            if isinstance(child, (ast.With, ast.AsyncWith)):
+                for item in child.items:
+                    call = item.context_expr
+                    if isinstance(call, ast.Call) and is_suppress(call) and broad(call):
+                        yield fn, child
+            yield from walk(child, inner)
+    yield from walk(tree, "<module>")
+
+
 def _unclassified(module, source):
-    return [(module, fn, h.lineno) for fn, h in _catch_alls(source)
-            if (module, fn) not in OUT_OF_SCOPE and not _records(h)]
+    return ([(module, fn, h.lineno) for fn, h in _catch_alls(source)
+             if (module, fn) not in OUT_OF_SCOPE and not _records(h)]
+            + [(module, fn, w.lineno) for fn, w in _suppress_catch_alls(source)
+               if (module, fn) not in OUT_OF_SCOPE])
 
 
 def test_every_catch_all_records_or_is_pinned_out_of_scope():
@@ -522,3 +560,28 @@ def test_entrypoint_fails_open_on_hostile_payload(argv, payload, repo, monkeypat
     assert main(argv) == 0  # no exception escapes, no block on garbage
     for row in _failures():  # anything swallowed was recorded under a real name
         assert row["hook"] in {a[-1] for a in ENTRYPOINTS}
+
+
+# ---------------------------------------------------------------------------
+# The guard sees `suppress` too: it is a silent catch-all in another spelling
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("source", [
+    "import contextlib\ndef f():\n    with contextlib.suppress(Exception):\n        pass\n",
+    "from contextlib import suppress\ndef f():\n    with suppress(Exception):\n        pass\n",
+    "from contextlib import suppress as quiet\ndef f():\n    with quiet(Exception):\n        pass\n",
+    "import contextlib as cl\ndef f():\n    with cl.suppress(BaseException):\n        pass\n",
+    "import contextlib\ndef f():\n    with contextlib.suppress(OSError, Exception):\n        pass\n",
+    "import contextlib\nasync def f():\n    async with contextlib.suppress(Exception):\n        pass\n",
+])
+def test_the_guard_flags_a_suppress_catch_all(source):
+    assert [fn for _m, fn, _l in _unclassified("x.py", source)] == ["f"]
+
+
+@pytest.mark.parametrize("source", [
+    "import contextlib\ndef f():\n    with contextlib.suppress(OSError):\n        pass\n",
+    "from contextlib import suppress\ndef f():\n    with suppress(FileNotFoundError, ValueError):\n        pass\n",
+    "def suppress(x):\n    return x\ndef f():\n    with suppress(Exception):\n        pass\n",
+])
+def test_the_guard_leaves_a_narrow_suppress_alone(source):
+    assert _unclassified("x.py", source) == []
