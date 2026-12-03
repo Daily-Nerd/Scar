@@ -3244,7 +3244,7 @@ def _cmd_inject(args) -> int:
     store = ScarStore.discover(start)
     if store is None:
         return 0  # hooks must never fail the edit
-    # Max 3 injected is a format-level guarantee (SPEC/ROADMAP), not a tuning
+    # Max 3 injected is a format-level guarantee (see SPEC), not a tuning
     # knob, clamp so no caller can widen the fatigue budget (#91).
     top_k = min(args.top_k, 3)
     # Pre-cut total for the header (#321). None where no honest count exists.

@@ -125,10 +125,7 @@ To add the lint gate to a job you already own, use the composite action (`action
 ## Read more
 
 - [Docs site](https://daily-nerd.github.io/Scar/): [concepts](https://daily-nerd.github.io/Scar/docs/concepts), [measurement methodology](https://daily-nerd.github.io/Scar/docs/methodology), [agent integration](https://daily-nerd.github.io/Scar/docs/agents). AI agents can start from [llms.txt](https://daily-nerd.github.io/Scar/llms.txt).
-- [IDEA.md](IDEA.md): the full pitch (problem, solution, why this, why now)
 - [SPEC.md](SPEC.md): scar format, anchoring model, CLI surface, agent integration
-- [STRESS-TEST.md](STRESS-TEST.md): adversarial analysis (failure modes, loopholes, objections, premortem)
-- [ROADMAP.md](ROADMAP.md): phased plan from prototype to product
 
 ## Status
 
