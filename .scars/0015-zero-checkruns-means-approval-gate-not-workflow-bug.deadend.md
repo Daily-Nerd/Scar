@@ -13,9 +13,12 @@ evidence:
   - pr: 172
   - pr: 201
   - pr: 209
+  - pr: 461
+  - pr: 468
   - note: runs 30890868402/30890868324/30890868284 sat completed/action_required 2026-08-04-15; approving them unblocked 0.17.0 after 2 weeks. Recurred on #209 (runs 32802363141/164/162, sha acd12eb).
+  - note: "revised 2026-12-02: expiry condition corrected. The repo already requires approval for first-time contributors only, and the release bot is still gated under that setting and under first_time_contributors_new_to_github (#468). Dispatching CI from release.yml did not clear the gate either (#461, removed in #463)."
 expires:
-  condition: "repo Actions setting changed to require approval for first-time contributors only, or approval gate removed"
+  condition: "release-please pushes with a GitHub App token, or GitHub stops gating the release bot's pull_request runs"
   review_after: 2027-02-23
 status: active
 ---
