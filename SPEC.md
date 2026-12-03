@@ -443,11 +443,18 @@ CI is simply not given the flag. `orphan --json` covers the list, `--apply` and
 `--fix-renames`: `orphan --apply --id N --json` emits `orphaned` (true),
 `scar_id`, `path` and `reason`.
 
-On every early exit of `reanchor` and `orphan` (no `.scars/`, git unavailable,
-`--apply` without `--id`, an id that is not eligible, a refused transition)
-`--json` prints `{"error": "<message>"}` and the exit code is non-zero. The
-guaranteed keys above are those of a successful run, so a consumer checks for
-`error` first.
+On every refusal of a command that has a machine flag (`--json`, or
+`--review-queue` for `lint`), the machine channel carries the refusal:
+`{"error": "<message>"}` on stdout (the plain message for `--review-queue`),
+the same non-zero exit code the human output uses, and nothing on stderr. That
+covers a missing `.scars/`, git unavailable, a required argument left out
+(`check` with no path and no `--diff`, `--apply` without `--id`), an id that is
+not eligible, a refused transition, and a bad `stats` window (`--since` /
+`--until` not a date, or `--since` after `--until`; a person still reads those
+two on stderr). The guaranteed keys above are those of a successful run, so a
+consumer checks for `error` first. A diagnostic line a command writes to stderr
+on an exit-0 path (`output.diagnostic`) is neither output nor a refusal:
+consumers ignore stderr, and stdout carries the contract.
 
 ### 9.7 A demotion says why
 

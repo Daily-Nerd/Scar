@@ -154,6 +154,202 @@ def test_a_machine_command_never_reaches_rich():
     assert not offences, "\n".join(offences)
 
 
+# --- a mixed command refuses through one owner (#494) ---------------------------
+#
+# A handler with ``machine_when`` runs on either channel, so a message it writes
+# on its own, whatever the way, raises ChannelError or leaves a machine reader
+# with an empty stdout the day a flag flips the channel. Only code that runs on
+# the human branch may write: the closures a handler hands to ``output.render``
+# as ``tty=`` / ``plain=`` (picked by that ROLE, not by being a def or a lambda),
+# and, for ``hook``, the branch guarded by ``if not <machine_when predicate>``.
+# Everything else, refusals above all, goes through ``_refuse``.
+#
+# What this guard enforces: starting from each ``machine_when`` handler and
+# following every module-level function it names (called, passed as an argument
+# or reached as ``mod.fn``), outside those two human-only roles it fails on any
+# ``print(...)``, any ``sys.stdout`` / ``sys.stderr`` write, ``sys.exit``, and
+# any ``say`` / ``show`` / ``_console`` / ``console`` reached through
+# ``scar.output`` however it was imported or aliased (``o = output``), and
+# ``raise SystemExit``. ``output.diagnostic`` (advisory stderr) is the one
+# allowed writer. Not caught, left to the runtime matrix: ``getattr(output,
+# "say")``, ``p = print``, ``builtins.print``, ``os.write(2, ...)``, methods.
+# What stays runtime-only: it cannot know whether ``_refuse`` itself is given a
+# sensible message, whether a handler returns the human path's exit code, or
+# writes through a helper in another module; tests/test_channel_no_store.py runs
+# every refusal the parser lets through, in three repo states, for those.
+
+_HUMAN_WRITERS = {"say", "show", "_console", "console"}
+
+
+def _render_roles(fn, aliases):
+    """Names and lambda nodes the function hands to ``output.render`` as tty= or
+    plain=: the closures that run only on the human branch."""
+    names, lambdas = set(), set()
+    for n in ast.walk(fn):
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr == "render" and isinstance(n.func.value, ast.Name)
+                and n.func.value.id in aliases):
+            for k in n.keywords:
+                if k.arg in ("tty", "plain"):
+                    if isinstance(k.value, ast.Name):
+                        names.add(k.value.id)
+                    elif isinstance(k.value, ast.Lambda):
+                        lambdas.add(id(k.value))
+    return names, lambdas
+
+
+def _output_names(fn, modules):
+    """The names bound to scar.output inside fn: its imports plus ``o = output``."""
+    names = set(modules)
+    for n in ast.walk(fn):
+        if (isinstance(n, ast.Assign) and isinstance(n.value, ast.Name)
+                and n.value.id in names):
+            names.update(t.id for t in n.targets if isinstance(t, ast.Name))
+    return names
+
+
+def _machine_branch_writes(functions, entry, predicate="", source=CLI_SOURCE):
+    modules, direct = _output_aliases(source)
+    found, seen, todo = [], set(), [entry]
+    while todo:
+        name = todo.pop()
+        if name in seen or name == "_refuse" or name not in functions:
+            continue
+        seen.add(name)
+        fn = functions[name]
+        aliases = _output_names(fn, modules)
+        role_names, role_lambdas = _render_roles(fn, aliases)
+        streams = {t.id for n in ast.walk(fn) if isinstance(n, ast.Assign)
+                   and isinstance(n.value, ast.Attribute) and n.value.attr in ("stdout", "stderr")
+                   for t in n.targets if isinstance(t, ast.Name)}
+
+        def visit(node):
+            if isinstance(node, ast.Lambda) and id(node) in role_lambdas:
+                return
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node is not fn \
+                    and node.name in role_names:
+                return
+            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda)
+                    and any(isinstance(t, ast.Name) and t.id in role_names for t in node.targets)):
+                return
+            if (isinstance(node, ast.If) and isinstance(node.test, ast.UnaryOp)
+                    and isinstance(node.test.op, ast.Not)
+                    and isinstance(node.test.operand, ast.Call)
+                    and getattr(node.test.operand.func, "id", None) == predicate):
+                for child in node.orelse:
+                    visit(child)
+                return
+            line = getattr(node, "lineno", 0)
+            if isinstance(node, ast.Call):
+                f = node.func
+                if isinstance(f, ast.Name) and f.id == "print":
+                    found.append((line, f"{name}: print outside the human branch"))
+                elif (isinstance(f, ast.Attribute) and f.attr == "exit"
+                      and getattr(f.value, "id", "") == "sys"):
+                    found.append((line, f"{name}: sys.exit"))
+                elif (isinstance(f, ast.Attribute) and f.attr in ("write", "writelines")
+                      and ((isinstance(f.value, ast.Attribute)
+                            and f.value.attr in ("stdout", "stderr"))
+                           or (isinstance(f.value, ast.Name) and f.value.id in streams))):
+                    found.append((line, f"{name}: direct stream write"))
+            if (isinstance(node, ast.Raise) and isinstance(node.exc, (ast.Name, ast.Call))
+                    and getattr(getattr(node.exc, "func", node.exc), "id", "") == "SystemExit"):
+                found.append((line, f"{name}: raise SystemExit"))
+            if (isinstance(node, ast.Attribute) and node.attr in _HUMAN_WRITERS
+                    and isinstance(node.value, ast.Name) and node.value.id in aliases):
+                found.append((line, f"{name}: output.{node.attr} outside the human branch"))
+            if isinstance(node, ast.Name) and node.id in direct and direct[node.id] in _HUMAN_WRITERS:
+                found.append((line, f"{name}: output.{direct[node.id]} outside the human branch"))
+            ref = node.id if isinstance(node, ast.Name) else (
+                node.attr if isinstance(node, ast.Attribute) else None)
+            if ref in functions:
+                todo.append(ref)
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+
+        for stmt in fn.body:
+            visit(stmt)
+    return found
+
+
+def test_a_mixed_command_refuses_only_through_the_channel_aware_helper():
+    functions = _functions(CLI_SOURCE)
+    offences = []
+    for path, p in _leaves(cli.build_parser()):
+        when = p.get_default("machine_when")
+        if when is None:
+            continue
+        offences += [f"scar {' '.join(path)}: line {n}: {why}"
+                     for n, why in _machine_branch_writes(
+                         functions, p.get_default("func").__name__, when.__name__)]
+    assert not offences, (
+        "a machine_when command must not write on its own; use _refuse(args, msg) for a "
+        "refusal, output.diagnostic(text) for an advisory line on stderr, and output.say/"
+        "show only inside the tty=/plain= closures given to output.render:\n"
+        + "\n".join(offences))
+
+
+def _mixed(src, predicate=""):
+    return _machine_branch_writes(_functions(src), "h", predicate, source=src)
+
+
+@pytest.mark.parametrize("src", [
+    # an inline refusal
+    "def h(args):\n    if not args.path:\n        output.say('no')\n        return 1\n",
+    # moved into a nested def that is called, not handed to render
+    "def h(args):\n    def _fail():\n        output.say('no')\n        return 1\n    return _fail()\n",
+    # stderr, with a variable return, with a statement in between, with a negative code
+    "def h(args):\n    print('no', file=sys.stderr)\n    return rc\n",
+    "def h(args):\n    print('no', file=sys.stderr)\n    log = 1\n    return 1\n",
+    "def h(args):\n    print('no', file=sys.stderr)\n    return -1\n",
+    # stdout through print
+    "def h(args):\n    print('no')\n    return 1\n",
+    # an alias of the module
+    "def h(args):\n    o = output\n    o.say('no')\n    return 1\n",
+    # direct stream writes and exits
+    "def h(args):\n    sys.stderr.write('no')\n    return 1\n",
+    "def h(args):\n    sys.stdout.write('no')\n    return 1\n",
+    "def h(args):\n    sys.exit(1)\n",
+    "def h(args):\n    raise SystemExit(1)\n",
+    "def h(args):\n    err = sys.stderr\n    err.write('no')\n    return 1\n",
+    # draft-check is no longer a name the guard knows: a raw stderr line fails there too
+    "def _cmd_draft_check(args):\n    print('e', file=sys.stderr)\n    return 1\n",
+    # the shared console, bypassing say
+    "def h(args):\n    output._console().print('no')\n    return 1\n",
+    # a helper reached as an attribute, as a callback argument, or by a nested call
+    "def h(args):\n    return mod.helper()\ndef helper():\n    output.say('x')\n",
+    "def h(args):\n    return run(helper)\ndef helper():\n    output.say('x')\n",
+    "def h(args):\n    return helper()\ndef helper():\n    return inner()\ndef inner():\n    print('x')\n",
+    # a render closure that also writes outside its role: only tty=/plain= are exempt
+    "def h(args):\n    def other():\n        output.say('x')\n"
+    "    output.render(data={}, tty=lambda: None, plain=lambda: None)\n    return other()\n",
+    # from-imported say
+    "from .output import say\ndef h(args):\n    say('x')\n    return 1\n",
+])
+def test_the_mixed_guard_catches(src):
+    entry = "_cmd_draft_check" if "_cmd_draft_check" in src else "h"
+    assert _machine_branch_writes(_functions(src), entry, source=src)
+
+
+@pytest.mark.parametrize("src", [
+    # the render closures, as defs, lambdas and a top-level lambda assignment
+    "def h(args):\n    def plain():\n        output.say('x')\n"
+    "    output.render(data={}, tty=plain, plain=lambda: output.say('y'))\n"
+    "    return _refuse(args, 'no')\n",
+    "def h(args):\n    plain = lambda: output.say('x')\n"
+    "    output.render(data={}, tty=plain, plain=plain)\n    return 0\n",
+    # the machine writer and the refusal owner
+    "def h(args):\n    output.machine('{}')\n    return _refuse(args, 'no')\n",
+    # the one owner of an advisory line on stderr
+    "def h(args):\n    output.diagnostic('e')\n    return 0\n",
+    # the branch a predicate keeps human
+    "def h(args):\n    if not when(args):\n        return life(args)\n    return 0\n"
+    "def life(args):\n    output.say('x')\n    return 1\n",
+])
+def test_the_mixed_guard_leaves_the_human_roles_alone(src):
+    assert not _machine_branch_writes(_functions(src), "h", "when", source=src)
+
+
 def test_every_handler_is_found_in_cli():
     functions = _functions(CLI_SOURCE)
     for path, p in _leaves(cli.build_parser()):
@@ -371,3 +567,20 @@ def test_why_and_check_pipe_a_scar_with_emoji_like_text_unchanged(tmp_path, monk
         out = capsys.readouterr().out
         assert ":fire:" in out, argv
         assert "\U0001f525" not in out and "\U0001f604" not in out, argv
+
+
+# --- output.diagnostic: advisory text for stderr, on either channel (#494) ----------
+
+
+@pytest.mark.parametrize("channel", [None, "human", "machine"])
+def test_a_diagnostic_goes_to_stderr_only_on_any_channel(channel, capsys):
+    output.bind(channel)
+    output.diagnostic("careful")
+    out, err = capsys.readouterr()
+    assert (out, err) == ("", "careful\n")
+
+
+def test_a_diagnostic_is_dropped_when_there_is_no_stderr(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stderr", None)
+    output.diagnostic("careful")
+    assert capsys.readouterr().out == ""
