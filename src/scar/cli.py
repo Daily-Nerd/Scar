@@ -8,6 +8,7 @@ codes (0 ok, 1 user-visible failure) and never raise to the shell.
 from __future__ import annotations
 
 import argparse
+import enum
 import json
 import os
 import re
@@ -65,23 +66,27 @@ NO_STORE_MESSAGE = "no .scars/ directory found (walked up to repo root). Run: sc
 
 
 def _refuse(args, message: str) -> int:
-    """An early exit that has no result to report. Under --json it is still
-    JSON, `{"error": message}` (SPEC section 9), so a consumer that asked for
-    machine output never has to parse prose. Returns the exit code."""
-    if getattr(args, "json", False):
-        print(json.dumps({"error": message}, indent=2))
+    """An early exit that has no result to report. What it says follows the
+    channel the command was bound to (#481), never a flag read again here: on
+    the machine channel it is `{"error": message}` (SPEC section 9), so a
+    consumer that asked for machine output never has to parse prose, except
+    for --review-queue whose output is a plain markdown file. Returns the exit
+    code."""
+    if output.bound() == Channel.MACHINE.value:
+        if getattr(args, "review_queue", False):
+            output.machine(message)
+        else:
+            output.machine(json.dumps({"error": message}, indent=2))
     else:
-        print(message)
+        output.say(message)
     return 1
 
 
-def _require_store(start: Path | None = None, *, json_flag: bool = False) -> ScarStore | None:
+def _require_store(args, start: Path | None = None) -> ScarStore | None:
+    """The store, or None after reporting its absence on the command's channel."""
     store = ScarStore.discover(start or Path.cwd())
     if store is None:
-        if json_flag:
-            print(json.dumps({"error": NO_STORE_MESSAGE}, indent=2))
-        else:
-            print(NO_STORE_MESSAGE)
+        _refuse(args, NO_STORE_MESSAGE)
     return store
 
 
@@ -113,20 +118,21 @@ def _cmd_init(args) -> int:
             "example": EXAMPLE_SEED_NAME, "has_history": has_history}
 
     def plain():
-        print(f"initialized {scars} (README.md, template.md, candidates/)")
-        print("convention: new scars -> candidates/, humans promote via `scar promote`")
+        output.say(output.fmt("initialized {} (README.md, template.md, candidates/)", scars))
+        output.say("convention: new scars -> candidates/, humans promote via `scar promote`")
         if seeded:
-            print(f"seeded a worked example: candidates/{EXAMPLE_SEED_NAME} "
-                  "(read once, delete anytime; --no-seed skips)")
+            output.say(output.fmt(
+                "seeded a worked example: candidates/{} (read once, delete anytime; "
+                "--no-seed skips)",
+                EXAMPLE_SEED_NAME))
         if has_history:
-            print("next steps (this repo has minable history):")
-            print("  preview candidates:  scar harvest --top-k 10")
-            print("  write top drafts:    scar harvest --write 5  (-> .scars/candidates/, review + promote)")
-            print("  wire your agent:     scar hook install        (Claude Code)")
-            print("                       scar hook install --git  (any agent, git-native)")
+            output.say("next steps (this repo has minable history):")
+            output.say("  preview candidates:  scar harvest --top-k 10")
+            output.say("  write top drafts:    scar harvest --write 5  (-> .scars/candidates/, review + promote)")
+            output.say("  wire your agent:     scar hook install        (Claude Code)")
+            output.say("                       scar hook install --git  (any agent, git-native)")
 
-    output.render(data=data, json_flag=False,
-                  tty=lambda: _init_rich(data), plain=plain)
+    output.render(data=data, tty=lambda: _init_rich(data), plain=plain)
     return 0
 
 
@@ -317,7 +323,7 @@ _PROMOTE_STYLES = (("promoted", "green"), ("not signed:", "yellow"),
 
 def _promote_plain(data: dict) -> None:
     for line in _promote_report(data).plain_lines():
-        print(line)
+        output.say(line)
 
 
 def _promote_rich(data: dict) -> None:
@@ -403,7 +409,7 @@ _STATUS_STYLES = (("[challenged", "dim"), ("candidate:", "cyan"), ("REVIEW DUE",
 
 def _status_plain(data: dict) -> None:
     for line in _status_report(data).plain_lines():
-        print(line)
+        output.say(line)
 
 
 def _status_rich(data: dict) -> None:
@@ -479,7 +485,7 @@ _LINT_STYLES = (("WARNING", "yellow"), ("HINT symbol-drift:", "magenta"),
 
 def _lint_plain(data: dict) -> None:
     for line in _lint_report(data).plain_lines():
-        print(line)
+        output.say(line)
 
 
 def _lint_rich(data: dict) -> None:
@@ -804,7 +810,7 @@ _QUEUE_BODY_LIMIT = 65000
 
 
 def _cmd_lint(args) -> int:
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     files = store._scar_files() + store.candidates()
@@ -1078,10 +1084,9 @@ def _cmd_lint(args) -> int:
     if getattr(args, "review_queue", False):
         # Machine path: plain markdown, never rich, and empty stdout when the
         # queue is empty so a workflow can close its issue on `-s queue.md`.
-        sys.stdout.write(_review_queue_markdown(store, data))
+        output.machine(_review_queue_markdown(store, data), end="")
     else:
-        output.render(data=data, json_flag=getattr(args, "json", False),
-                      tty=lambda: _lint_rich(data),
+        output.render(data=data, tty=lambda: _lint_rich(data),
                       plain=lambda: _lint_plain(data))
 
     if failed:
@@ -1096,7 +1101,7 @@ def _cmd_lint(args) -> int:
 
 
 def _cmd_status(args) -> int:
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     active, broken, cands = store.active(), store.broken(), store.pending_candidates()
@@ -1144,8 +1149,7 @@ def _cmd_status(args) -> int:
         },
     }
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _status_rich(data),
+    output.render(data=data, tty=lambda: _status_rich(data),
                   plain=lambda: _status_plain(data))
     return 0
 
@@ -1189,7 +1193,7 @@ def _resolve_candidate(store: ScarStore, arg: str) -> tuple[Path | None, str]:
 
 
 def _cmd_promote(args) -> int:
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     # #377: validate EVERY file before promoting ANY. One refused file means
@@ -1212,10 +1216,11 @@ def _cmd_promote(args) -> int:
         _, problems = store.plan_promotions(targets)
     if problems:
         for line in problems:
-            print(line)
+            output.say(line)
         if targets:
-            print(f"nothing promoted: {len(problems)} of {len(args.candidate)} "
-                  "file(s) refused")
+            output.say(output.fmt(
+                "nothing promoted: {} of {} file(s) refused",
+                len(problems), len(args.candidate)))
         return 1
     # #392: an org in .scars/config.json means every promotion needs a person's
     # signature. A config that exists but cannot be read is a refusal, never "no
@@ -1223,14 +1228,14 @@ def _cmd_promote(args) -> int:
     try:
         cfg = config.load(store.scars_dir)
     except config.ConfigError as exc:
-        print(f"refusing to promote: {exc}")
+        output.say(output.fmt("refusing to promote: {}", exc))
         return 1
     org = cfg.org
     if org is not None:
         # The repository must be in a state lint accepts, before any touch.
         problem = config.signing_problem(cfg, store.next_id())
         if problem:
-            print(f"refusing to promote: {problem}")
+            output.say(output.fmt("refusing to promote: {}", problem))
             return 1
     # Who vouches is resolved in one place (_resolve_actor), the same one every
     # other lifecycle write uses to say who did it (#442).
@@ -1241,22 +1246,22 @@ def _cmd_promote(args) -> int:
         try:
             signedpromote.preflight(store, org, targets, reviewer, reviewer_source)
         except signedpromote.SignedPromoteError as exc:
-            print(f"cannot sign: {exc}")
-            print("nothing promoted: no touch was requested")
+            output.say(output.fmt("cannot sign: {}", exc))
+            output.say("nothing promoted: no touch was requested")
             return 1
     total = len(targets)
     for done, target in enumerate(targets):
         if org is not None:
-            print(f"signing {done + 1} of {total}: {target.name}")
+            output.say(output.fmt("signing {} of {}: {}", done + 1, total, target.name))
         rc = _promote_one(store, target, args, reviewer, from_git, reviewer_source, org)
         if rc:
             if org is not None:
                 # A batch is a guided queue: what was accepted stays promoted,
                 # the rest stay candidates.
-                print(f"promoted {done} of {total}")
+                output.say(output.fmt("promoted {} of {}", done, total))
             return rc
     if org is not None:
-        print(f"promoted {total} of {total}")
+        output.say(output.fmt("promoted {} of {}", total, total))
     return 0
 
 
@@ -1274,7 +1279,7 @@ def _promote_one(store: ScarStore, target: Path, args, reviewer: str,
                                         reviewer_source=reviewer_source),
                 org)
     except (ValueError, signedpromote.SignedPromoteError) as exc:
-        print(str(exc))
+        output.say(str(exc))
         return 1
     # Non-blocking advisory: a freshly promoted scar whose anchors already
     # resolve to nothing is born orphan-detected. Promote still succeeds, the
@@ -1294,8 +1299,7 @@ def _promote_one(store: ScarStore, target: Path, args, reviewer: str,
             "reviewer_given": args.reviewer, "git_user_name": git_name,
             "signed": org is not None}
 
-    output.render(data=data, json_flag=False,
-                  tty=lambda: _promote_rich(data),
+    output.render(data=data, tty=lambda: _promote_rich(data),
                   plain=lambda: _promote_plain(data))
     return 0
 
@@ -1307,16 +1311,16 @@ def _resign_result(args, scar_id: int, message: str, *, touch_spent: bool = Fals
     data = {"signed": False, "id": scar_id, "reason": message, "touch_spent": touch_spent}
 
     def plain():
-        print(message)
+        output.say(message)
         if no_touch:
-            print("nothing was signed: no touch was requested")
+            output.say("nothing was signed: no touch was requested")
 
     def tty():
         output.say(output.fmt("[red]not signed:[/] {}", message))
         if no_touch:
             output.say(output.fmt("[dim]no touch was requested[/]"))
 
-    output.render(data=data, json_flag=args.json, tty=tty, plain=plain)
+    output.render(data=data, tty=tty, plain=plain)
     return 1
 
 
@@ -1325,7 +1329,7 @@ def _cmd_resign(args) -> int:
     act and receipt it carries. Every refusal that can be made without a person
     is made before the touch; the file is only ever written after the checker
     accepted the act."""
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     try:
@@ -1348,14 +1352,14 @@ def _cmd_resign(args) -> int:
     data = {"signed": True, "id": args.id, "path": rel}
 
     def plain():
-        print(f"signed -> {rel}")
-        print("  a person's presence was proven")
+        output.say(output.fmt("signed -> {}", rel))
+        output.say("  a person's presence was proven")
 
     def tty():
         output.say(output.fmt("[green]signed[/] -> [bold]{}[/]", rel))
         output.say(output.fmt("a person's presence was proven"))
 
-    output.render(data=data, json_flag=args.json, tty=tty, plain=plain)
+    output.render(data=data, tty=tty, plain=plain)
     return 0
 
 
@@ -1374,13 +1378,13 @@ def _cmd_check(args) -> int:
             diff_text = args.diff
 
     if diff_text is not None:
-        store = _require_store()
+        store = _require_store(args)
         label = "diff"
     elif args.path:
-        store = _require_store(Path(args.path[0]).resolve())
+        store = _require_store(args, Path(args.path[0]).resolve())
         label = ", ".join(args.path)
     else:
-        print("check requires a path or --diff")
+        output.say("check requires a path or --diff")
         return 1
     if store is None:
         return 1
@@ -1412,16 +1416,15 @@ def _cmd_check(args) -> int:
 
     def plain():
         if not hits:
-            print(f"no scars anchored to {label}")
+            output.say(output.fmt("no scars anchored to {}", label))
         else:
             for s in hits:
-                print(label_line(s))
-                print("  " + s.body[:200].replace("\n", "\n  "))
+                output.say(label_line(s))
+                output.say(output.fmt("  {}", s.body[:200].replace("\n", "\n  ")))
         for v in violations:
-            print(f"VIOLATION scar #{v.scar.id} on {v.path}: {v.scar.title}")
+            output.say(output.fmt("VIOLATION scar #{} on {}: {}", v.scar.id, v.path, v.scar.title))
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _check_rich(label, hits, violations), plain=plain)
+    output.render(data=data, tty=lambda: _check_rich(label, hits, violations), plain=plain)
 
     if getattr(args, "exit_code", False) and (hits or violations):
         return 1
@@ -1441,12 +1444,12 @@ def _cmd_sweep(args) -> int:
     """Run every active/challenged scar's violation regex over the tracked tree
     as it stands (#326). Read-only: writes no firing-log row, because a sweep is
     not an edit. Reports and exits 0; --exit-code turns a hit into exit 1."""
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     ctx = _repo_context(store)
     if ctx is None:
-        print("sweep needs a git repository (git ls-files failed)")
+        output.say("sweep needs a git repository (git ls-files failed)")
         return 1
     firing = store.firing()
     swept = skipped = 0
@@ -1473,12 +1476,13 @@ def _cmd_sweep(args) -> int:
 
     def plain():
         for h in found:
-            print(f"{h['path']}:{h['line']}: scar #{h['id']} ({h['type']}): {h['title']}")
-            print("  " + h["excerpt"].strip())
-        print(summary)
+            output.say(output.fmt(
+                "{}:{}: scar #{} ({}): {}",
+                h['path'], h['line'], h['id'], h['type'], h['title']))
+            output.say(output.fmt("  {}", h["excerpt"].strip()))
+        output.say(summary)
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _sweep_rich(found, summary), plain=plain)
+    output.render(data=data, tty=lambda: _sweep_rich(found, summary), plain=plain)
     if getattr(args, "exit_code", False) and found:
         return 1
     return 0
@@ -1499,21 +1503,23 @@ def _archive_candidate(args) -> int:
     """Archive a candidate in place (#377): the file keeps its name and sits
     in candidates/ with status archived, so history stays and promote refuses
     it. The date and reason land in an evidence note."""
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     path, err = _resolve_candidate(store, args.id)
     if path is None:
-        print(err)
+        output.say(err)
         return 1
     try:
         store.archive_candidate(path, reason=args.reason, date=clock.today(),
                                 actor=_resolve_actor(store, getattr(args, "reviewer", "")))
     except ValueError as exc:
-        print(str(exc))
+        output.say(str(exc))
         return 1
-    print(f"archived -> {path.name} (candidate kept in place; scar promote "
-          "will refuse it)")
+    output.say(output.fmt(
+        "archived -> {} (candidate kept in place; scar promote will refuse "
+        "it)",
+        path.name))
     return 0
 
 
@@ -1523,20 +1529,24 @@ def _cmd_reactivate(args) -> int:
     anchor is still dead, judged as orphan detection judges it, since the next
     `scar orphan` would report it again at once. A scar whose act needs a new
     signature is told so: `scar resign` signs it, as for any active scar."""
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     found = next(((f, s) for f, s in store.parsed() if s.id == args.id), None)
     if found is not None and found[1].status == "orphaned":
         ctx = _repo_context(store)
         if ctx is None:
-            print("reactivate: git unavailable (not a repository?), so the anchors "
-                  f"of orphaned scar #{args.id} cannot be checked; nothing was changed")
+            output.say(output.fmt(
+                "reactivate: git unavailable (not a repository?), so the anchors of "
+                "orphaned scar #{} cannot be checked; nothing was changed",
+                args.id))
             return 1
         if still_orphaned(store, ctx, *found):
-            print(f"every anchor of scar #{args.id} is still dead, so orphan detection "
-                  "would report it again at once; nothing was changed. Fix its anchors "
-                  f"first, or retire it: scar archive {args.id} --reason ...")
+            output.say(output.fmt(
+                "every anchor of scar #{} is still dead, so orphan detection would "
+                "report it again at once; nothing was changed. Fix its anchors "
+                "first, or retire it: scar archive {} --reason ...",
+                args.id, args.id))
             return 1
     return _cmd_transition(args, "active")
 
@@ -1565,7 +1575,7 @@ def _act_followup(store: ScarStore, path: Path) -> list[str]:
 
 
 def _cmd_transition(args, new_status: str) -> int:
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     try:
@@ -1573,12 +1583,12 @@ def _cmd_transition(args, new_status: str) -> int:
                                 date=clock.today(),
                                 actor=_resolve_actor(store, getattr(args, "reviewer", "")))
     except ValueError as exc:
-        print(str(exc))
+        output.say(str(exc))
         return 1
     outcome = _TRANSITION_OUTCOME[new_status].format(id=args.id)
-    print(f"{new_status} -> {path.relative_to(store.root)} ({outcome})")
+    output.say(output.fmt("{} -> {} ({})", new_status, path.relative_to(store.root), outcome))
     for message in _act_followup(store, path):
-        print(f"lint will report: {message}")
+        output.say(output.fmt("lint will report: {}", message))
     return 0
 
 
@@ -1680,7 +1690,7 @@ def _orphan_fix_report(data: dict) -> _Report:
 
 def _orphan_fix_plain(data: dict) -> None:
     for line in _orphan_fix_report(data).plain_lines():
-        print(line)
+        output.say(line)
 
 
 def _orphan_fix_rich(data: dict) -> None:
@@ -1754,8 +1764,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
         "refused": [{"scar_id": sid, "reason": reason, "touch_spent": spent}
                     for sid, reason, spent in refused],
     }
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _orphan_fix_rich(data), plain=lambda: _orphan_fix_plain(data))
+    output.render(data=data, tty=lambda: _orphan_fix_rich(data), plain=lambda: _orphan_fix_plain(data))
     # A batch with a refusal is not a clean success: a human has work to do.
     return 1 if refused else 0
 
@@ -1766,7 +1775,7 @@ def _cmd_orphan(args) -> int:
     actor; --fix-renames rewrites dead-but-renamed anchor lines (also opt-in,
     also recording the actor, #109). Neither is gated on a person: only a
     signed scar needs a presence touch, and CI is simply not given the flag."""
-    store = _require_store(json_flag=getattr(args, "json", False))
+    store = _require_store(args)
     if store is None:
         return 1
     ctx = _repo_context(store)
@@ -1791,22 +1800,27 @@ def _cmd_orphan(args) -> int:
 
         def plain():
             if not findings:
-                print("no orphan-detected scars")
+                output.say("no orphan-detected scars")
             else:
                 for of in findings:
-                    print(f"orphan-detected [#{of.scar_id}] {_orphan_reason(of)}")
-                print(f"{len(findings)} orphan(s) detected, review, then "
-                      "`scar orphan --apply --id N --reason ...` to persist")
+                    output.say(output.fmt("orphan-detected {} {}",
+                                          output.ref(of.scar_id), _orphan_reason(of)))
+                output.say(output.fmt(
+                    "{} orphan(s) detected, review, then `scar orphan --apply --id N "
+                    "--reason ...` to persist",
+                    len(findings)))
             # Partial rot is advisory and surfaced separately, never persisted as
             # orphaned (the fix is re-anchoring, not a status transition). #35.
             for pr in partial:
-                print(f"partial-rot [#{pr.scar_id}] {_partial_rot_reason(pr)}")
+                output.say(output.fmt("partial-rot {} {}",
+                                      output.ref(pr.scar_id), _partial_rot_reason(pr)))
             if partial:
-                print(f"{len(partial)} partial-rot, advisory; re-anchor the dead "
-                      "anchor(s). Not an orphan (still firing on survivors).")
+                output.say(output.fmt(
+                    "{} partial-rot, advisory; re-anchor the dead anchor(s). Not an "
+                    "orphan (still firing on survivors).",
+                    len(partial)))
 
-        output.render(data=data, json_flag=getattr(args, "json", False),
-                      tty=lambda: _orphan_rich(findings, partial), plain=plain)
+        output.render(data=data, tty=lambda: _orphan_rich(findings, partial), plain=plain)
         return 0
 
     # --apply: persist. Records the actor; never wire into CI/lint (advisory).
@@ -1826,11 +1840,12 @@ def _cmd_orphan(args) -> int:
     data = {"orphaned": True, "scar_id": args.id, "path": str(rel), "reason": note}
 
     def plain():
-        print(f"orphaned -> {rel} "
-              "(never fires again; history kept, anchors-live-again hint will surface "
-              "if the code returns)")
+        output.say(output.fmt(
+            "orphaned -> {} (never fires again; history kept, "
+            "anchors-live-again hint will surface if the code returns)",
+            rel))
 
-    output.render(data=data, json_flag=getattr(args, "json", False), tty=plain, plain=plain)
+    output.render(data=data, tty=plain, plain=plain)
     return 0
 
 
@@ -1922,7 +1937,7 @@ def _reanchor_report(data: dict) -> _Report:
 
 def _reanchor_plain(data: dict) -> None:
     for line in _reanchor_report(data).plain_lines():
-        print(line)
+        output.say(line)
 
 
 def _reanchor_rich(data: dict) -> None:
@@ -1958,7 +1973,7 @@ _REANCHOR_APPLY_STYLES = (("not fixed", "yellow"), ("fixed", "green"), ("refused
 
 def _reanchor_apply_plain(data: dict, scar_id: int) -> None:
     for line in _reanchor_apply_report(data, scar_id).plain_lines():
-        print(line)
+        output.say(line)
 
 
 def _reanchor_apply_rich(data: dict, scar_id: int) -> None:
@@ -2060,8 +2075,7 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
                     if refusal else []),
     }
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _reanchor_apply_rich(data, args.id),
+    output.render(data=data, tty=lambda: _reanchor_apply_rich(data, args.id),
                   plain=lambda: _reanchor_apply_plain(data, args.id))
     return 1 if refusal else 0
 
@@ -2071,7 +2085,7 @@ def _cmd_reanchor(args) -> int:
     orphaned/partial-rot scars, orphan recovery v1 (#111). Read-only by
     default; --apply records the actor, rewrites one reviewed scar at a time, and never
     touches status (same posture as `orphan --fix-renames`)."""
-    store = _require_store(json_flag=getattr(args, "json", False))
+    store = _require_store(args)
     if store is None:
         return 1
     ctx = _repo_context(store)
@@ -2087,8 +2101,7 @@ def _cmd_reanchor(args) -> int:
 
     proposals, pattern_diag = _reanchor_collect(store, ctx, store.root)
     data = _reanchor_data(proposals, pattern_diag)
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _reanchor_rich(data),
+    output.render(data=data, tty=lambda: _reanchor_rich(data),
                   plain=lambda: _reanchor_plain(data))
     return 0
 
@@ -2141,13 +2154,13 @@ def _cmd_brief(args) -> int:
     if omitted:
         lines.append(f"(+{omitted} more scar(s) omitted by --max-chars, "
                      "run `scar status` for the full set)")
-    print("\n".join(lines))
+    output.machine("\n".join(lines))
     return 0
 
 
 def _cmd_why(args) -> int:
     """History of pain for a path: every scar that anchors it, any status."""
-    store = _require_store(Path(args.path).resolve())
+    store = _require_store(args, Path(args.path).resolve())
     if store is None:
         return 1
     rel = str(Path(args.path).resolve().relative_to(store.root))
@@ -2160,13 +2173,13 @@ def _cmd_why(args) -> int:
 
     def plain():
         for f, s in records:
-            print(f"[{s.status} {s.type} #{s.id}] {s.title}  ({f.name})")
-            print("  " + s.body[:300].replace("\n", "\n  ") + "\n")
+            output.say(output.fmt("{} {}  ({})", output.bracketed(f"{s.status} {s.type} #{s.id}"),
+                                  s.title, f.name))
+            output.say(output.fmt("  {}\n", s.body[:300].replace("\n", "\n  ")))
         if not records:
-            print(f"no recorded pain for {rel}")
+            output.say(output.fmt("no recorded pain for {}", rel))
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _why_rich(rel, records), plain=plain)
+    output.render(data=data, tty=lambda: _why_rich(rel, records), plain=plain)
     return 0
 
 
@@ -2891,6 +2904,17 @@ def _compliance_lines(block: dict) -> list[str]:
     return [line]
 
 
+def _say_stats_window(label: str, window: dict | None) -> None:
+    """The line that names a --since/--until window, and how many records the
+    window left out for want of a usable timestamp."""
+    if window is None:
+        return
+    excluded = (f" ({window['excluded_undated']} record(s) excluded: no usable timestamp)"
+                if window["excluded_undated"] else "")
+    output.say(output.fmt("{}: window {} .. {}{}", label, window["since"] or "start",
+                          window["until"] or "now", excluded))
+
+
 def _cmd_stats(args) -> int:
     """Aggregate the firing log the precheck hook writes (#106): total
     firings, per-scar counts, the most-fired scar, the last-fired timestamp,
@@ -2936,7 +2960,7 @@ def _cmd_stats(args) -> int:
     if getattr(args, "repo", None):
         return _stats_repo_set(records, log_path, args, window)
 
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
 
@@ -2978,38 +3002,34 @@ def _cmd_stats(args) -> int:
         data["window"] = window
 
     def plain():
-        if window is not None:
-            print(f"scar stats: window {window['since'] or 'start'} .. "
-                  f"{window['until'] or 'now'}"
-                  + (f" ({window['excluded_undated']} record(s) excluded: "
-                     "no usable timestamp)"
-                     if window["excluded_undated"] else ""))
-        print(f"scar stats: {data['total_firings']} firing(s) recorded "
-              f"for {repo_key} ({log_path})")
+        _say_stats_window("scar stats", window)
+        output.say(output.fmt(
+            "scar stats: {} firing(s) recorded for {} ({})",
+            data['total_firings'], repo_key, log_path))
         for e in per_scar:
             line = f"  #{e['id']}: {e['count']} fire(s)"
             if e.get("violations", 0) > 0:
                 line += f", violations: x{e['violations']}"
-            print(line)
+            output.say(line)
         if most_fired is not None:
-            print(f"  most-fired: #{most_fired}")
+            output.say(output.fmt("  most-fired: #{}", most_fired))
         if last_fired:
-            print(f"  last fired: {last_fired}")
+            output.say(output.fmt("  last fired: {}", last_fired))
         if never_fired:
-            print("  never fired: " + ", ".join(f"#{i}" for i in never_fired))
+            output.say(output.fmt("  never fired: {}", ", ".join(f"#{i}" for i in never_fired)))
         for line in _health_lines(data):
-            print(f"  {line}")
+            output.say(output.fmt("  {}", line))
         for line in _stage_lines(data, per_scar, data["total_firings"]):
-            print(f"  {line}")
+            output.say(output.fmt("  {}", line))
         for adv in data["advisories"]:
-            print(f"  advisory: #{adv['id']} = {int(adv['share'] * 100)}% of "
-                  f"firings, {adv['note']}")
-        print(f"  {RETRIEVAL_FLOOR_NOTE}")
-        print("  note: firing + violation counts, whether the agent honored an "
+            output.say(output.fmt(
+                "  advisory: #{} = {}% of firings, {}",
+                adv['id'], int(adv['share'] * 100), adv['note']))
+        output.say(output.fmt("  {}", RETRIEVAL_FLOOR_NOTE))
+        output.say("  note: firing + violation counts, whether the agent honored an "
               "injected scar is unobservable from inside the hook")
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _stats_rich(data), plain=plain)
+    output.render(data=data, tty=lambda: _stats_rich(data), plain=plain)
     return 0
 
 
@@ -3040,29 +3060,24 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
         data["window"] = window
 
     def plain():
-        if window is not None:
-            print(f"scar stats --all-repos: window {window['since'] or 'start'} "
-                  f".. {window['until'] or 'now'}"
-                  + (f" ({window['excluded_undated']} record(s) excluded: "
-                     "no usable timestamp)" if window["excluded_undated"] else ""))
-        print(f"scar stats --all-repos: {len(groups)} repo(s) in {log_path}")
+        _say_stats_window("scar stats --all-repos", window)
+        output.say(output.fmt("scar stats --all-repos: {} repo(s) in {}", len(groups), log_path))
         for g in groups:
-            print(f"  {g['repo']}: {g['total_firings']} firing(s)")
+            output.say(output.fmt("  {}: {} firing(s)", g['repo'], g['total_firings']))
             for e in g["per_scar"]:
                 line = f"    #{e['id']}: {e['count']} fire(s)"
                 if e.get("violations", 0) > 0:
                     line += f", violations: x{e['violations']}"
-                print(line)
+                output.say(line)
             for line in _health_lines(g):
-                print(f"    {line}")
+                output.say(output.fmt("    {}", line))
             for line in _stage_lines(g, g["per_scar"], g["total_firings"]):
-                print(f"    {line}")
-        print("  note: ids are per-repo, the same number in two repos is "
+                output.say(output.fmt("    {}", line))
+        output.say("  note: ids are per-repo, the same number in two repos is "
               "two different scars")
-        print(f"  {RETRIEVAL_FLOOR_NOTE}")
+        output.say(output.fmt("  {}", RETRIEVAL_FLOOR_NOTE))
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _stats_all_repos_rich(data, log_path), plain=plain)
+    output.render(data=data, tty=lambda: _stats_all_repos_rich(data, log_path), plain=plain)
     return 0
 
 
@@ -3106,22 +3121,18 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
         data["window"] = window
 
     def plain():
-        if window is not None:
-            print(f"scar stats: window {window['since'] or 'start'} .. "
-                  f"{window['until'] or 'now'}"
-                  + (f" ({window['excluded_undated']} record(s) excluded: "
-                     "no usable timestamp)" if window["excluded_undated"] else ""))
-        print(f"scar stats: {data['total_firings']} firing(s) recorded across "
-              f"{len(keys)} repo(s) ({log_path})")
+        _say_stats_window("scar stats", window)
+        output.say(output.fmt(
+            "scar stats: {} firing(s) recorded across {} repo(s) ({})",
+            data['total_firings'], len(keys), log_path))
         for k in keys:
-            print(f"  {k}")
+            output.say(output.fmt("  {}", k))
         for line in _compliance_lines(data):
-            print(f"  {line}")
-        print("  note: scars are counted per (repo, id); ids are not merged "
+            output.say(output.fmt("  {}", line))
+        output.say("  note: scars are counted per (repo, id); ids are not merged "
               "across repos and rates are computed from pooled counts")
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=plain, plain=plain)
+    output.render(data=data, tty=plain, plain=plain)
     return 0
 
 
@@ -3136,7 +3147,7 @@ def _cmd_gc(args) -> int:
     from .hooks import _state_dir, firing_log_path, fp_log_path
     from . import gc as gc_mod
 
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
 
@@ -3159,20 +3170,21 @@ def _cmd_gc(args) -> int:
     def plain():
         verb = "would remove" if dry_run else "removed"
         fverb = "would drop" if dry_run else "dropped"
-        print(f"scar gc: {verb} {data['removed_markers']} stale marker(s) "
-              f"(older than {args.days}d) in {state_dir}")
-        print(f"  firing log: {fverb} {dropped_firings} line(s) "
-              f"(kept newest {args.max_firings})")
-        print(f"  {len(candidates)} candidate(s) pending review")
+        output.say(output.fmt(
+            "scar gc: {} {} stale marker(s) (older than {}d) in {}",
+            verb, data['removed_markers'], args.days, state_dir))
+        output.say(output.fmt(
+            "  firing log: {} {} line(s) (kept newest {})",
+            fverb, dropped_firings, args.max_firings))
+        output.say(output.fmt("  {} candidate(s) pending review", len(candidates)))
         for c in candidates:
-            print(f"    {c['name']}, {c['age_days']}d old")
+            output.say(output.fmt("    {}, {}d old", c['name'], c['age_days']))
         if candidates:
-            print("    review with `scar promote <path>` or delete rejected files")
+            output.say("    review with `scar promote <path>` or delete rejected files")
         for line in _fp_log_lines(fp_log):
-            print(f"  {line}")
+            output.say(output.fmt("  {}", line))
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _gc_rich(data, days=args.days,
+    output.render(data=data, tty=lambda: _gc_rich(data, days=args.days,
                                        max_firings=args.max_firings, state_dir=state_dir),
                   plain=plain)
     return 0
@@ -3201,8 +3213,7 @@ def _cmd_draft_check(args) -> int:
         data = {"triggered": result.triggered, **result.signal_counts()}
 
         if not result.triggered:
-            output.render(data=data, json_flag=getattr(args, "json", False),
-                          tty=lambda: None, plain=lambda: None)
+            output.render(data=data, tty=lambda: None, plain=lambda: None)
             return 0
 
         store = ScarStore.discover(repo)
@@ -3213,12 +3224,12 @@ def _cmd_draft_check(args) -> int:
         data["message"] = text
 
         def plain():
-            print(text)
+            output.say(text)
 
         def tty():
             output.show(output.panel(text, title="scar draft-check", border_style="yellow"))
 
-        output.render(data=data, json_flag=getattr(args, "json", False), tty=tty, plain=plain)
+        output.render(data=data, tty=tty, plain=plain)
 
         if args.from_hook:
             draftcheck.touch_throttle(state_dir, repo)
@@ -3274,7 +3285,7 @@ def _cmd_inject(args) -> int:
     context = injection_context(full, store.broken(), store.scars_dir,
                                 demoted=demoted, matched_total=matched_total)
     if context:
-        print(json.dumps({"hookSpecificOutput": {
+        output.machine(json.dumps({"hookSpecificOutput": {
             "hookEventName": args.hook_event, "additionalContext": context}}))
     return 0
 
@@ -3346,12 +3357,16 @@ def _harvest_candidate_ids(repo: Path) -> set[str]:
 def _harvest_label(repo: Path, args) -> int:
     cid, label = args.label
     if label not in _VALID_LABELS:
-        print(f"invalid label '{label}'; use one of: {', '.join(_VALID_LABELS)} "
-              "(precision@N counts only keep/discard, a third value corrupts it)")
+        output.say(output.fmt(
+            "invalid label '{}'; use one of: {} (precision@N counts only "
+            "keep/discard, a third value corrupts it)",
+            label, ', '.join(_VALID_LABELS)))
         return 1
     if cid not in _harvest_candidate_ids(repo):
-        print(f"id '{cid}' is not a harvest candidate of {repo.name}, "
-              "run `scar harvest` to list valid ids; nothing recorded")
+        output.say(output.fmt(
+            "id '{}' is not a harvest candidate of {}, run `scar harvest` to "
+            "list valid ids; nothing recorded",
+            cid, repo.name))
         return 1
     record = {
         "id": cid,
@@ -3364,7 +3379,7 @@ def _harvest_label(repo: Path, args) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
-    print(f"recorded {label} for {cid} -> {path}")
+    output.say(output.fmt("recorded {} for {} -> {}", label, cid, path))
     return 0
 
 
@@ -3412,22 +3427,27 @@ def _harvest_precision(repo: Path, args) -> int:
 
     labels = _load_labels(_labels_read_path(repo))
     if not labels:
-        print(f"no labels yet for {repo.name}, run "
-              f"`scar harvest --label <id> keep|discard` to start "
-              f"({_labels_path(repo)})")
+        output.say(output.fmt(
+            "no labels yet for {}, run `scar harvest --label <id> keep|discard` "
+            "to start ({})",
+            repo.name, _labels_path(repo)))
         return 0
 
     rep = precision_report(flat, labels, _parse_at(args.at))
-    print(f"# Harvest precision, {repo.name} "
-          f"({rep['total']} candidates, {rep['labeled']} labeled)")
-    print(f"base rate (all labeled): {rep['base_rate']:.2f}")
+    output.say(output.fmt(
+        "# Harvest precision, {} ({} candidates, {} labeled)",
+        repo.name, rep['total'], rep['labeled']))
+    output.say(output.fmt("base rate (all labeled): {:.2f}", rep['base_rate']))
     for e in rep["at"]:
         sign = "+" if e["lift"] >= 0 else ""
-        print(f"precision@{e['n']}: {e['precision']:.2f}  "
-              f"(lift {sign}{e['lift']:.2f}, {e['labeled_in_top']}/{e['n']} labeled)")
+        output.say(output.fmt(
+            "precision@{}: {:.2f}  (lift {}{:.2f}, {}/{} labeled)",
+            e['n'], e['precision'], sign, e['lift'], e['labeled_in_top'], e['n']))
     if rep["labeled"] < _CALIBRATION_THRESHOLD:
-        print(f"note: {rep['labeled']} labels, weights uncalibrated until "
-              f"~{_CALIBRATION_THRESHOLD}; precision unstable, treat lift as directional")
+        output.say(output.fmt(
+            "note: {} labels, weights uncalibrated until ~{}; precision "
+            "unstable, treat lift as directional",
+            rep['labeled'], _CALIBRATION_THRESHOLD))
     return 0
 
 
@@ -3493,12 +3513,14 @@ def _harvest_write(repo: Path, args) -> int:
     from .harvest import _git as _hgit, harvest
     n = args.write
     if n < 1 or n > _WRITE_CAP:
-        print(f"harvest --write: N must be 1..{_WRITE_CAP}, mined candidates "
-              "run ~13% precision, more drafts than that buries the reviewer")
+        output.say(output.fmt(
+            "harvest --write: N must be 1..{}, mined candidates run ~13% "
+            "precision, more drafts than that buries the reviewer",
+            _WRITE_CAP))
         return 1
     scars_dir = repo / ".scars"
     if not scars_dir.is_dir():
-        print(f"no .scars/ in {repo}: run `scar init` there first")
+        output.say(output.fmt("no .scars/ in {}: run `scar init` there first", repo))
         return 1
     # candidates/ is not git-tracked when empty (#370); only a missing .scars/
     # means Scar is not set up. The store is the one owner of the folder.
@@ -3543,18 +3565,22 @@ def _harvest_write(repo: Path, args) -> int:
         written.append(name)
         taken += 1
 
-    print(f"harvest --write: {len(written)} candidate draft(s) -> "
-          f"{cand_dir.relative_to(repo) if cand_dir.is_relative_to(repo) else cand_dir}")
+    output.say(output.fmt(
+        "harvest --write: {} candidate draft(s) -> {}",
+        len(written), cand_dir.relative_to(repo) if cand_dir.is_relative_to(repo) else cand_dir))
     for name in written:
-        print(f"  {name}")
+        output.say(output.fmt("  {}", name))
     if skipped_dead:
-        print(f"  skipped {len(skipped_dead)} candidate(s) with no live tracked "
-              f"path (would be orphans at birth): {', '.join(skipped_dead)}")
+        output.say(output.fmt(
+            "  skipped {} candidate(s) with no live tracked path (would be "
+            "orphans at birth): {}",
+            len(skipped_dead), ', '.join(skipped_dead)))
     if skipped_existing:
-        print(f"  skipped {len(skipped_existing)}, file(s) already exist: "
-              f"{', '.join(sorted(set(skipped_existing)))}")
+        output.say(output.fmt(
+            "  skipped {}, file(s) already exist: {}",
+            len(skipped_existing), ', '.join(sorted(set(skipped_existing)))))
     if written:
-        print("  next: review each draft, then `scar promote` it, or delete it")
+        output.say("  next: review each draft, then `scar promote` it, or delete it")
     return 0
 
 
@@ -3576,7 +3602,7 @@ def _cmd_harvest(args) -> int:
     except GitError as exc:
         # Surface the git failure loudly instead of printing an empty harvest
         # that reads as "nothing to mine" (landmine #1).
-        print(f"harvest: {exc}")
+        output.say(output.fmt("harvest: {}", exc))
         return 1
     total = sum(len(v) for v in result.values())
 
@@ -3590,52 +3616,58 @@ def _cmd_harvest(args) -> int:
         top = flat[:args.top_k]
 
         def plain_top():
-            print(f"# Harvest top {len(top)}, {repo.name} "
-                  f"(of {total} raw, cross-section by raw score; "
-                  "curation required, expect ~13% precision)\n")
+            output.say(output.fmt(
+                "# Harvest top {}, {} (of {} raw, cross-section by raw score; "
+                "curation required, expect ~13% precision)\n",
+                len(top), repo.name, total))
             for key, c in top:
-                print(_harvest_line(key, c))
+                output.say(_harvest_line(key, c))
 
         output.render(data={"top": [{"section": k, **c} for k, c in top]},
-                      json_flag=False,
                       tty=lambda: _harvest_top_rich(repo.name, total, top),
                       plain=plain_top)
         return 0
 
     def plain_all():
-        print(f"# Harvest candidates, {repo.name} "
-              f"({total} raw; curation required, expect ~13% precision)\n")
+        output.say(output.fmt(
+            "# Harvest candidates, {} ({} raw; curation required, expect ~13% "
+            "precision)\n",
+            repo.name, total))
         for key, title, _fmt in _HARVEST_SECTIONS:
-            print(f"## {title} ({len(result[key])})")
+            output.say(output.fmt("## {} ({})", title, len(result[key])))
             for c in result[key]:
-                print(_harvest_line(key, c))
-            print()
+                output.say(_harvest_line(key, c))
+            output.say()
 
-    output.render(data=result, json_flag=False,
-                  tty=lambda: _harvest_rich(repo.name, total, result),
+    output.render(data=result, tty=lambda: _harvest_rich(repo.name, total, result),
                   plain=plain_all)
     return 0
 
 
-def _cmd_agent(args) -> int:
-    from .agent import config, doctor, skill
-    if args.agent_command == "doctor":
-        lines = doctor(Path.cwd())
+def _cmd_agent_doctor(args) -> int:
+    from .agent import doctor
+    lines = doctor(Path.cwd())
 
-        def plain():
-            for line in lines:
-                print(line)
+    def plain():
+        for line in lines:
+            output.say(line)
 
-        output.render(data={"doctor": lines}, json_flag=False,
-                      tty=lambda: _agent_doctor_rich(lines), plain=plain)
-        return 0
-    if args.agent_command == "skill":
-        print(skill())
-        return 0
+    output.render(data={"doctor": lines}, tty=lambda: _agent_doctor_rich(lines), plain=plain)
+    return 0
+
+
+def _cmd_agent_skill(args) -> int:
+    from .agent import skill
+    output.machine(skill())
+    return 0
+
+
+def _cmd_agent_config(args) -> int:
+    from .agent import config
     try:
-        print(config(args.target))
+        output.machine(config(args.target))
     except ValueError as exc:
-        print(str(exc))
+        output.machine(str(exc))
         return 1
     return 0
 
@@ -3646,7 +3678,7 @@ def _cmd_mcp(args) -> int:
 
 
 def _cmd_hook(args) -> int:
-    if args.kind in ("install", "uninstall", "status"):
+    if not _when_hook_runs_as_a_hook(args):
         return _cmd_hook_lifecycle(args)
     if args.kind.startswith("codex-"):
         from .codex import HANDLERS
@@ -3684,7 +3716,7 @@ def _run_hook_installers(names: list[str], repo: Path, dry: bool) -> int:
     from .installer import cascade_install, codex_install, install
     rc = 0
     for name in names:
-        print(f"== {name}")
+        output.say(output.fmt("== {}", name))
         if name == "claude":
             rc = max(rc, install(dry=dry))
         elif name == "codex":
@@ -3706,14 +3738,14 @@ def _lifecycle_flag_guard(args) -> int | None:
     force = getattr(args, "force", False)
     for flag, given in (("--all", getattr(args, "all", False)), ("--force", force)):
         if given and args.kind != "install":
-            print(f"{flag} applies to install only")
+            output.say(output.fmt("{} applies to install only", flag))
             return 2
     if force and not args.runtime:
-        print("--force needs --runtime: it overrides the plugin check for one "
+        output.say("--force needs --runtime: it overrides the plugin check for one "
               "named runtime, and detection never needs overriding.")
         return 2
     if force and args.runtime != "claude":
-        print("--force applies to --runtime claude only, the plugin channel "
+        output.say("--force applies to --runtime claude only, the plugin channel "
               "is Claude Code only")
         return 2
     return None
@@ -3730,15 +3762,15 @@ def _lifecycle_no_runtime(kind: str, args,
     (`hook`/`skill`)."""
     from . import hosts
     found, repo = _detect(kind)
-    print(hosts.render_table(found))
+    output.say(hosts.render_table(found))
     if args.kind == "install":
         decision = hosts.decide(found, interactive=hosts.is_interactive(),
                                 all_flag=getattr(args, "all", False),
                                 ask=hosts.ask_yes_no, command=kind)
         for line in decision.lines:
-            print(line)
+            output.say(line)
         return install_many(decision.install, repo, args.dry_run)
-    print()
+    output.say()
     return status_fn()
 
 
@@ -3747,8 +3779,10 @@ def _plugin_refusal(subject: str, target: str) -> None:
     write over a channel the scar plugin already serves. `subject` reads
     into "claude: {subject} provided by the scar plugin...", so it carries
     its own verb agreement ("hooks are", "the scar-authoring skill is")."""
-    print(f"claude: {subject} provided by the scar plugin (scar@scar); "
-          f"nothing written. Pass --force to install into {target} as well.")
+    output.say(output.fmt(
+        "claude: {} provided by the scar plugin (scar@scar); nothing "
+        "written. Pass --force to install into {} as well.",
+        subject, target))
 
 
 def _cmd_hook_lifecycle(args) -> int:
@@ -3838,7 +3872,7 @@ def _cmd_skill_lifecycle(args) -> int:
         if runtime not in detected:
             # Refusing beats creating the tree: a directory scar invents is
             # one no host reads, and the failure would be silent.
-            print(f"{runtime} not detected on this machine, nothing written")
+            output.say(output.fmt("{} not detected on this machine, nothing written", runtime))
             return 1
     return {"install": lambda: skill_install(runtime, dry=dry),
             "uninstall": lambda: skill_uninstall(runtime, dry=dry),
@@ -3852,6 +3886,44 @@ def _scar_version() -> str:
         return _dist_version("scar-cli")
     except PackageNotFoundError:
         return "unknown"
+
+
+class Channel(enum.Enum):
+    """Who a subcommand's output is for, declared once where it is registered
+    (#481). HUMAN output goes through scar.output (say / show), which prints
+    plain text when stdout is not a terminal. MACHINE output (hook JSON, paste
+    blocks, anything a program parses) goes through output.machine and never
+    reaches rich (scar 0008)."""
+
+    HUMAN = "human"
+    MACHINE = "machine"
+
+
+def _when_json(args) -> bool:
+    return bool(getattr(args, "json", False))
+
+
+def _when_json_or_review_queue(args) -> bool:
+    return _when_json(args) or bool(getattr(args, "review_queue", False))
+
+
+# The hook kinds a runtime invokes. install / uninstall / status are the ones a
+# person runs.
+_HOOK_LIFECYCLE_KINDS = ("install", "uninstall", "status")
+
+
+def _when_hook_runs_as_a_hook(args) -> bool:
+    return args.kind not in _HOOK_LIFECYCLE_KINDS
+
+
+def resolve_channel(args) -> str:
+    """The channel this invocation writes to: the declared one, or machine when
+    a human command's ``machine_when`` predicate says a flag switched it."""
+    channel = args.channel
+    when = args.machine_when
+    if channel is Channel.MACHINE or (when is not None and when(args)):
+        return Channel.MACHINE.value
+    return Channel.HUMAN.value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3870,12 +3942,26 @@ def build_parser() -> argparse.ArgumentParser:
                        help="who is making this change, recorded in the evidence "
                             "note (default: git config user.name)")
 
-    def _add(subparsers, name, func, **kw):
+    def _add(subparsers, name, func, *, channel: Channel, machine_when=None, **kw):
         # set_defaults(func=...) is the dispatch mechanism (#180): keying on
         # args.command let any flag whose dest resolved to "command" shadow
         # the subcommand name and KeyError the dispatch (scar 0014).
+        #
+        # ``channel`` is required, so a subcommand cannot be registered without
+        # saying who its output is for (#481). tests/test_output_channels.py
+        # walks every registered subcommand and enforces what follows from it.
+        if machine_when is not None and channel is not Channel.HUMAN:
+            raise ValueError(f"{name}: machine_when only qualifies a human command")
         p = subparsers.add_parser(name, formatter_class=RichHelpFormatter, **kw)
-        p.set_defaults(func=func)
+        p.set_defaults(func=func, channel=channel, machine_when=machine_when)
+        return p
+
+    def _group(subparsers, name, **kw):
+        """A subcommand that only holds subcommands: it has no output of its own."""
+        p = subparsers.add_parser(name, formatter_class=RichHelpFormatter, **kw)
+        # Unreachable while its subparsers are required; stays so every
+        # registered subcommand dispatches via func (#180) and fails loudly.
+        p.set_defaults(func=lambda args, _p=p: _p.error("a subcommand is required"))
         return p
 
     parser = argparse.ArgumentParser(prog="scar",
@@ -3886,10 +3972,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"scar {_scar_version()}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = _add(sub, "init", _cmd_init, help="create .scars/ layout in the current repo")
+    p = _add(sub, "init", _cmd_init, channel=Channel.HUMAN, help="create .scars/ layout in the current repo")
     p.add_argument("--no-seed", action="store_true",
                    help="skip the worked-example candidate seeded on fresh init")
-    p = _add(sub, "lint", _cmd_lint, help="validate every scar and candidate")
+    p = _add(sub, "lint", _cmd_lint, channel=Channel.HUMAN, machine_when=_when_json_or_review_queue, help="validate every scar and candidate")
     p.add_argument("--fail-orphans", action="store_true",
                    help="exit non-zero when any scar is orphan-detected")
     p.add_argument("--fail-partial-rot", action="store_true",
@@ -3906,10 +3992,10 @@ def build_parser() -> argparse.ArgumentParser:
     fmt.add_argument("--review-queue", action="store_true",
                      help="print a markdown checklist of scars needing a human "
                           "(CI-usable signals only); empty output when none")
-    p = _add(sub, "status", _cmd_status, help="counts, titles, broken-file warnings")
+    p = _add(sub, "status", _cmd_status, channel=Channel.HUMAN, machine_when=_when_json, help="counts, titles, broken-file warnings")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "promote", _cmd_promote, help="review a candidate into an active scar")
+    p = _add(sub, "promote", _cmd_promote, channel=Channel.HUMAN, help="review a candidate into an active scar")
     p.add_argument("candidate", nargs="+",
                    help="candidate filename (or unique substring); several are "
                         "validated together and promoted all-or-nothing")
@@ -3917,12 +4003,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="who vouches for this scar, recorded as promoted_by "
                         "(default: git config user.name)")
 
-    p = _add(sub, "resign", _cmd_resign,
+    p = _add(sub, "resign", _cmd_resign, channel=Channel.HUMAN, machine_when=_when_json,
              help="sign an active scar's record again (one touch)")
     p.add_argument("--id", type=int, required=True, help="id of the active scar to sign")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "check", _cmd_check, help="scars anchored to a path (CI gate with --exit-code)")
+    p = _add(sub, "check", _cmd_check, channel=Channel.HUMAN, machine_when=_when_json, help="scars anchored to a path (CI gate with --exit-code)")
     p.add_argument("path", nargs="*", default=[], help="path(s) to check")
     p.add_argument("--content", default="", help="new code to test pattern anchors against")
     p.add_argument("--diff", help="unified diff text, or path to a diff file, gates on "
@@ -3933,17 +4019,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="exit 1 if any scar fires on the checked path(s)/diff, or any "
                         "violation tripped (CI gate); default is always 0 (back-compat)")
 
-    p = _add(sub, "sweep", _cmd_sweep,
+    p = _add(sub, "sweep", _cmd_sweep, channel=Channel.HUMAN, machine_when=_when_json,
              help="run every armed violation over the tracked tree (read-only, writes no firing rows)")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     p.add_argument("--exit-code", action="store_true",
                    help="exit 1 if the sweep finds any hit (CI gate); default is always 0")
 
-    p = _add(sub, "why", _cmd_why, help="history of pain for a path (any status)")
+    p = _add(sub, "why", _cmd_why, channel=Channel.HUMAN, machine_when=_when_json, help="history of pain for a path (any status)")
     p.add_argument("path")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "stats", _cmd_stats, help="firing counts from the precheck hook's firing log")
+    p = _add(sub, "stats", _cmd_stats, channel=Channel.HUMAN, machine_when=_when_json, help="firing counts from the precheck hook's firing log")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     scope = p.add_mutually_exclusive_group()
     scope.add_argument("--all-repos", action="store_true",
@@ -3962,7 +4048,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "(a bare date means the END of that day, so the day is "
                         "included)")
 
-    p = _add(sub, "gc", _cmd_gc, help="clean machine state (markers, firing log); "
+    p = _add(sub, "gc", _cmd_gc, channel=Channel.HUMAN, machine_when=_when_json, help="clean machine state (markers, firing log); "
                              "report .scars/ hygiene (never touches .scars/)")
     p.add_argument("--days", type=int, default=7,
                    help="delete drafted-* markers older than this many days (default 7)")
@@ -3972,24 +4058,24 @@ def build_parser() -> argparse.ArgumentParser:
                    help="report what would be removed/truncated; change nothing")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "challenge", _cmd_challenge, help="dispute a scar (still fires, marked challenged)")
+    p = _add(sub, "challenge", _cmd_challenge, channel=Channel.HUMAN, help="dispute a scar (still fires, marked challenged)")
     p.add_argument("id", type=int)
     p.add_argument("--reason", required=True, help="why the scar may no longer hold")
     _add_reviewer(p)
 
-    p = _add(sub, "reactivate", _cmd_reactivate,
+    p = _add(sub, "reactivate", _cmd_reactivate, channel=Channel.HUMAN,
              help="return a challenged or orphaned scar to active (fires again)")
     p.add_argument("id", type=int)
     p.add_argument("--reason", required=True,
                    help="why the scar holds again (e.g. challenge resolved, anchors back)")
     _add_reviewer(p)
 
-    p = _add(sub, "archive", _cmd_archive, help="retire a scar or a candidate (never fires; history kept)")
+    p = _add(sub, "archive", _cmd_archive, channel=Channel.HUMAN, help="retire a scar or a candidate (never fires; history kept)")
     p.add_argument("id", help="scar id, or a candidate file/name to archive in place")
     p.add_argument("--reason", required=True, help="why it is retired (e.g. expiry condition met)")
     _add_reviewer(p)
 
-    p = _add(sub, "orphan", _cmd_orphan, help="list scars whose anchors all went dead")
+    p = _add(sub, "orphan", _cmd_orphan, channel=Channel.HUMAN, machine_when=_when_json, help="list scars whose anchors all went dead")
     p.add_argument("--apply", action="store_true",
                    help="persist status: orphaned (records who ran it; advisory, "
                         "only a signed scar needs a presence touch)")
@@ -4006,7 +4092,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="emit machine-readable JSON (list, --apply and --fix-renames; a refusal "
                         "is {\"error\": ...})")
 
-    p = _add(sub, "reanchor", _cmd_reanchor, help="propose new anchors for orphaned/partial-rot scars (#111)")
+    p = _add(sub, "reanchor", _cmd_reanchor, channel=Channel.HUMAN, machine_when=_when_json, help="propose new anchors for orphaned/partial-rot scars (#111)")
     p.add_argument("--id", type=int, default=None,
                    help="with --apply: the scar id whose eligible anchors to rewrite")
     p.add_argument("--apply", action="store_true",
@@ -4017,7 +4103,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="emit machine-readable JSON (list and --apply; a refusal is "
                         "{\"error\": ...})")
 
-    p = _add(sub, "harvest", _cmd_harvest, help="mine git history for candidate scars")
+    p = _add(sub, "harvest", _cmd_harvest, channel=Channel.HUMAN, help="mine git history for candidate scars")
     p.add_argument("repo", nargs="?", default=".")
     p.add_argument("--top-k", type=int, default=None,
                    help="show the N highest-scoring candidates across all sections "
@@ -4036,14 +4122,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--at", default=None,
                    help="with --precision: comma-separated N values (default 5,10,20)")
 
-    p = _add(sub, "draft-check", _cmd_draft_check, help="git-native abandonment nudge, universal "
+    p = _add(sub, "draft-check", _cmd_draft_check, channel=Channel.HUMAN, machine_when=_when_json, help="git-native abandonment nudge, universal "
                                       "authoring trigger for any runtime (#117)")
     p.add_argument("--from-hook", action="store_true",
                    help="invoked by the post-commit git hook; adds a 1h throttle "
                         "per repo so commit-heavy sessions aren't nagged")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "hook", _cmd_hook, help="install, remove, inspect, or run agent hooks "
+    p = _add(sub, "hook", _cmd_hook, channel=Channel.HUMAN, machine_when=_when_hook_runs_as_a_hook, help="install, remove, inspect, or run agent hooks "
                                   "(Claude Code by default; --runtime codex|windsurf, "
                                   "--git)")
     p.add_argument("kind", choices=["install", "uninstall", "status",
@@ -4083,13 +4169,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --runtime claude: install into the settings file even "
                         "though the scar plugin already serves that host")
 
-    _add(sub, "cascade-hook", _cmd_cascade_hook,
+    _add(sub, "cascade-hook", _cmd_cascade_hook, channel=Channel.MACHINE,
          help="run the Windsurf/Cascade hook adapter (stdin JSON; installed by "
               "`scar hook install --runtime windsurf`, not run by hand)")
 
     from . import installer
 
-    p = _add(sub, "skill", _cmd_skill_lifecycle, help="install, remove, or inspect the scar-authoring skill")
+    p = _add(sub, "skill", _cmd_skill_lifecycle, channel=Channel.HUMAN, help="install, remove, or inspect the scar-authoring skill")
     p.add_argument("kind", choices=["install", "uninstall", "status"])
     p.add_argument("--dry-run", action="store_true",
                    help="show changes without writing to the host's skills directory")
@@ -4110,16 +4196,19 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --runtime claude: install even though the scar plugin "
                         "already ships the skill")
 
-    _add(sub, "mcp", _cmd_mcp, help="run the Scar MCP stdio server")
+    _add(sub, "mcp", _cmd_mcp, channel=Channel.MACHINE, help="run the Scar MCP stdio server")
 
-    p = _add(sub, "agent", _cmd_agent, help="agent integration helpers")
+    p = _group(sub, "agent", help="agent integration helpers")
     agent_sub = p.add_subparsers(dest="agent_command", required=True)
-    _add(agent_sub, "doctor", _cmd_agent, help="show local agent integration readiness")
-    cfg = _add(agent_sub, "config", _cmd_agent, help="print config for an agent runtime")
+    _add(agent_sub, "doctor", _cmd_agent_doctor, channel=Channel.HUMAN,
+         help="show local agent integration readiness")
+    cfg = _add(agent_sub, "config", _cmd_agent_config, channel=Channel.MACHINE,
+               help="print config for an agent runtime")
     cfg.add_argument("target", choices=["codex", "cursor", "opencode", "windsurf"])
-    _add(agent_sub, "skill", _cmd_agent, help="print the scar-authoring skill body")
+    _add(agent_sub, "skill", _cmd_agent_skill, channel=Channel.MACHINE,
+         help="print the scar-authoring skill body")
 
-    p = _add(sub, "brief", _cmd_brief, help="paste-ready scar block for sub-agent launch "
+    p = _add(sub, "brief", _cmd_brief, channel=Channel.MACHINE, help="paste-ready scar block for sub-agent launch "
                                 "prompts (#176), plain text, byte-capped")
     p.add_argument("--compact", action="store_true", default=True,
                    help="compact one-line-per-scar format (the only mode today)")
@@ -4130,7 +4219,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="byte budget for the block (default 2000); omissions "
                         "are reported, never silent")
 
-    p = _add(sub, "inject", _cmd_inject, help="machine mode for hooks: JSON or silence")
+    p = _add(sub, "inject", _cmd_inject, channel=Channel.MACHINE, help="machine mode for hooks: JSON or silence")
     p.add_argument("--path")
     # dest kept off "command" for clarity; dispatch no longer keys on
     # args.command (set_defaults(func=...), #180, archived scar 0014).
@@ -4150,7 +4239,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     # Dispatch via the subparser's set_defaults(func=...), never via
     # args.command, which any same-dest flag could shadow (#180, scar 0014).
-    return args.func(args)
+    output.bind(resolve_channel(args))
+    try:
+        return args.func(args)
+    finally:
+        output.bind(None)
 
 
 if __name__ == "__main__":

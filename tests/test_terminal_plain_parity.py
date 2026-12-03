@@ -39,8 +39,18 @@ def term(monkeypatch, request):
 
 
 def _plain_lines(capsys, fn, *args):
+    """What a pipe receives from a plain renderer (scar 0008). stdout is not a
+    terminal, and the console is the worst case, one that would colour and
+    expand if rich were ever involved, as FORCE_COLOR=1 makes it. The plain
+    text must come out untouched anyway."""
     capsys.readouterr()
-    fn(*args)
+    saved = output.console, output.is_tty
+    output.console = Console(force_terminal=True, color_system="standard", width=40)
+    output.is_tty = lambda: False
+    try:
+        fn(*args)
+    finally:
+        output.console, output.is_tty = saved
     return capsys.readouterr().out.splitlines()
 
 

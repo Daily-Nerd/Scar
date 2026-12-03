@@ -2,10 +2,10 @@
 
 Each read command builds a structured data object, then routes it here:
 
-1. ``--json``           → ``json.dumps(data, indent=2)``, the stable machine contract.
+1. machine channel     → ``json.dumps(data, indent=2)``, the stable machine contract.
 2. ``sys.stdout.isatty()`` → the Rich renderer (Table/Panel/colour). Pretty path.
-3. otherwise (piped / captured / non-tty) → the legacy plain ``print()`` output,
-   byte-for-byte unchanged.
+3. otherwise (piped / captured / non-tty) → the plain renderer, whose lines
+   ``say`` writes straight to stdout, byte-for-byte what a bare print gave.
 
 Critical invariant: Rich must NEVER run in the non-tty branch. Rich wraps and
 truncates to ~80 cols, which would break the long-path substring assertions the
@@ -19,12 +19,24 @@ import json
 import sys
 from typing import Any, Callable
 
-from rich.console import Console
-
 # One shared console for every Rich-rendered surface, keeps width/colour policy
-# in a single place. ``file`` is resolved lazily by Rich at print time, so tests
-# that swap sys.stdout (capsys) still capture output.
-console = Console()
+# in a single place. It is built on first use, not at import: scar.output is
+# imported by modules the hook hot path reaches (installer), and the hot path
+# stays stdlib-only. ``file`` is resolved lazily by Rich at print time, so tests
+# that swap sys.stdout (capsys) still capture output; tests may also replace
+# ``output.console`` outright.
+
+def __getattr__(name: str) -> Any:
+    if name == "console":
+        from rich.console import Console
+
+        globals()["console"] = Console()
+        return globals()["console"]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _console() -> Any:
+    return globals().get("console") or __getattr__("console")
 
 
 def is_tty() -> bool:
@@ -33,18 +45,59 @@ def is_tty() -> bool:
     return sys.stdout.isatty()
 
 
+# --- Output channels (#481) ----------------------------------------------------
+#
+# Every subcommand declares once, where its subparser is registered, whether its
+# output is for a person or for a machine (cli.Channel). ``main`` binds the
+# resolved channel here for the length of the command, and this module refuses
+# to cross it: ``say`` / ``show`` are the human writers, ``machine`` is the
+# plain one that never touches rich (scar 0008). Unbound (a library caller, a
+# test calling a handler directly) nothing is refused.
+
+class ChannelError(RuntimeError):
+    """A command wrote to the channel it did not declare."""
+
+
+_bound: str | None = None
+
+
+def bind(channel: str | None) -> None:
+    """Set the channel of the running command ("human", "machine"), or None."""
+    global _bound
+    _bound = channel
+
+
+def bound() -> str | None:
+    return _bound
+
+
+def _only(channel: str) -> None:
+    if _bound is not None and _bound != channel:
+        raise ChannelError(
+            f"{channel} output written by a command bound to the {_bound} channel")
+
+
+def machine(text: str = "", *, end: str = "\n") -> None:
+    """Plain stdout for a machine reader (JSON, hook output, markdown a CI step
+    parses). Never rich: no wrapping, no markup, no colour."""
+    _only("machine")
+    sys.stdout.write(text + end)
+
+
 def render(
     *,
     data: Any,
-    json_flag: bool,
     tty: Callable[[], None],
     plain: Callable[[], None],
 ) -> None:
-    """Dispatch one command's output the 3 ways. ``data`` is the structured
+    """Dispatch one command's output the 3 ways. The machine branch is chosen
+    only by the bound channel (``bind``), never by an argument: a caller that
+    never bound one (a direct call from a test or a library) gets the human
+    branches. ``data`` is the structured
     object (only consumed by the JSON branch); ``tty`` and ``plain`` are
     zero-arg renderers that close over the shared console / legacy print lines."""
-    if json_flag:
-        print(json.dumps(data, indent=2))
+    if _bound == "machine":
+        machine(json.dumps(data, indent=2))
         return
     if is_tty():
         tty()
@@ -62,6 +115,11 @@ def render(
 # * markup is only ever built with ``fmt()``, whose first argument is a literal
 #   written at the call site and whose values are data;
 # * ``Markup`` marks a fragment that is already safe to hand to rich.
+#
+# Emoji codes are the same hazard: rich turns ":fire:" into a picture while it
+# parses markup, and has no escape for it, so a title, a path or a slice such
+# as "a[0:x:2]" would change. Every parse here passes emoji=False. No template
+# in scar writes an emoji code, so nothing is lost.
 #
 # A value is never escaped with backslashes: that scheme breaks at the edges
 # (a trailing backslash or bracket combines with the literal that follows it).
@@ -139,22 +197,50 @@ def _render(value: Any, highlight: bool = False) -> Any:
         return value
     from rich.text import Text
 
-    text = Text.from_markup(value) if isinstance(value, Markup) else Text(value)
+    text = Text.from_markup(value, emoji=False) if isinstance(value, Markup) else Text(value)
     text.plain = text.plain.translate(_RESTORE)
-    return console.highlighter(text) if highlight else text
+    return _console().highlighter(text) if highlight else text
+
+
+def _plain_text(value: Any) -> str:
+    """The text a pipe receives for a value: what a bare print gave it. A
+    Markup is stripped of its tags, a bare str is data and passes untouched,
+    anything else renders as its own text."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        if isinstance(value, Markup):
+            from rich.text import Text
+
+            value = Text.from_markup(value, emoji=False).plain
+        return value.translate(_RESTORE)
+    return getattr(value, "plain", None) or str(value)
 
 
 def say(value: Any = "", **kwargs: Any) -> None:
-    """Print one line (or renderable) on the shared console."""
-    console.print(_render(value, highlight=True), **kwargs)
+    """Print one line. On a terminal it goes through the shared console, with
+    colour. When stdout is not a terminal it is written as plain text straight
+    to stdout, rich never involved (scar 0008): no wrapping, no colour, no
+    tab expansion, byte for byte what a bare print gave a pipe."""
+    _only("human")
+    if not is_tty():
+        sys.stdout.write(_plain_text(value) + kwargs.get("end", "\n"))
+        return
+    kwargs.setdefault("soft_wrap", True)
+    _console().print(_render(value, highlight=True), **kwargs)
 
 
 def show(renderable: Any, **kwargs: Any) -> None:
     """Print a rich object built by ``table`` / ``panel``. A bare string is
-    refused: use ``say`` for text."""
+    refused: use ``say`` for text. Off a terminal, rich text is written as its
+    plain text; tables and panels are only built by the terminal renderers."""
     if isinstance(renderable, str):
         raise TypeError("show() takes a rich renderable; use say() for text")
-    console.print(renderable, **kwargs)
+    _only("human")
+    if not is_tty() and hasattr(renderable, "plain"):
+        sys.stdout.write(renderable.plain + kwargs.get("end", "\n"))
+        return
+    _console().print(renderable, **kwargs)
 
 
 def panel(body: Any, *, title: Any = None, subtitle: Any = None, fit: bool = False,

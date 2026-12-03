@@ -14,6 +14,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import output
+
 CLAUDE_DIR = Path.home() / ".claude"
 HOOKS_DIR = CLAUDE_DIR / "hooks"
 SETTINGS = CLAUDE_DIR / "settings.json"
@@ -107,7 +109,7 @@ def save_settings(settings: dict, dry: bool) -> None:
     else:
         backup_note = ""
     SETTINGS.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-    print(f"  settings.json written{backup_note}")
+    output.say(output.fmt("  settings.json written{}", backup_note))
 
 
 def is_ours(group: dict) -> bool:
@@ -178,7 +180,7 @@ def _remove_legacy_scripts(dry: bool) -> None:
     for name in LEGACY_SCRIPTS:
         path = HOOKS_DIR / name
         if path.exists():
-            print(f"[migrate] remove legacy script {path}")
+            output.say(output.fmt("{} remove legacy script {}", output.bracketed("migrate"), path))
             if not dry:
                 path.unlink()
 
@@ -186,11 +188,11 @@ def _remove_legacy_scripts(dry: bool) -> None:
 def install(dry: bool = False) -> int:
     scar_path = find_scar()
     if not scar_path:
-        print("scar binary not found on PATH.")
+        output.say("scar binary not found on PATH.")
         if os.environ.get("VIRTUAL_ENV"):
-            print("Note: an active venv is ignored on purpose, hooks must "
+            output.say("Note: an active venv is ignored on purpose, hooks must "
                   "bind to a stable install, not a venv shim (scar 0003).")
-        print("Install it first: uv tool install scar-cli")
+        output.say("Install it first: uv tool install scar-cli")
         return 1
     settings = load_settings()
     hooks_cfg = settings.setdefault("hooks", {})
@@ -201,13 +203,19 @@ def install(dry: bool = False) -> int:
         ours = [g for g in groups if owns_kind(g, kind)]
         desired = _entry(spec, scar_path)
         if ours == [desired]:
-            print(f"[{kind}] settings: up-to-date ({spec['event']})")
+            output.say(output.fmt(
+                "{} settings: up-to-date ({})",
+                output.bracketed(kind), spec['event']))
             continue
         if ours:
-            print(f"[{kind}] settings: migrate legacy entry -> scar hook {kind}")
+            output.say(output.fmt(
+                "{} settings: migrate legacy entry -> scar hook {}",
+                output.bracketed(kind), kind))
             hooks_cfg[spec["event"]] = [g for g in groups if not owns_kind(g, kind)]
         else:
-            print(f"[{kind}] settings: register under {spec['event']}")
+            output.say(output.fmt(
+                "{} settings: register under {}",
+                output.bracketed(kind), spec['event']))
         hooks_cfg[spec["event"]].append(desired)
         changed = True
     _remove_legacy_scripts(dry)
@@ -216,11 +224,12 @@ def install(dry: bool = False) -> int:
     if not dry:
         missing = _missing_after_write()
         if missing:
-            print("install: FAILED, these hooks are not in the written "
-                  f"settings: {', '.join(missing)}")
+            output.say(output.fmt(
+                "install: FAILED, these hooks are not in the written settings: {}",
+                ', '.join(missing)))
             return 1
-    print("install: done" + (" (dry-run, nothing written)" if dry else
-          f". All hooks route through {scar_path}."))
+    tail = " (dry-run, nothing written)" if dry else f". All hooks route through {scar_path}."
+    output.say(output.fmt("install: done{}", tail))
     return 0
 
 
@@ -245,7 +254,9 @@ def uninstall(dry: bool = False) -> int:
         groups = hooks_cfg.get(spec["event"], [])
         keep = [g for g in groups if not is_ours(g)]
         if len(keep) != len(groups):
-            print(f"[{spec['kind']}] settings: removing from {spec['event']}")
+            output.say(output.fmt(
+                "{} settings: removing from {}",
+                output.bracketed(spec['kind']), spec['event']))
             hooks_cfg[spec["event"]] = keep
             if not keep:
                 del hooks_cfg[spec["event"]]
@@ -253,14 +264,14 @@ def uninstall(dry: bool = False) -> int:
     _remove_legacy_scripts(dry)
     if changed:
         save_settings(settings, dry)
-    print("uninstall: done" + (" (dry-run, nothing written)" if dry else
-          ". Scars themselves (.scars/ in repos) are untouched."))
+    tail = " (dry-run, nothing written)" if dry else ". Scars themselves (.scars/ in repos) are untouched."
+    output.say(output.fmt("uninstall: done{}", tail))
     return 0
 
 
 def status() -> int:
     scar_path = find_scar()
-    print(f"scar binary: {scar_path or 'NOT FOUND (uv tool install scar-cli)'}")
+    output.say(output.fmt("scar binary: {}", scar_path or 'NOT FOUND (uv tool install scar-cli)'))
     hooks_cfg = load_settings().get("hooks", {})
     for spec in HOOKS:
         ours = [g for g in hooks_cfg.get(spec["event"], [])
@@ -271,7 +282,7 @@ def status() -> int:
                                              for command in commands)
         state = ("legacy (run install to migrate)" if legacy
                  else "installed" if ours else "not installed")
-        print(f"{spec['kind']:16} {spec['event']:13} {state}")
+        output.say(output.fmt("{:16} {:13} {}", spec['kind'], spec['event'], state))
     return 0
 
 
@@ -327,11 +338,11 @@ def _hooks_externally_managed(repo: Path) -> str | None:
 def git_hook_install(repo: Path, dry: bool = False) -> int:
     scar_path = find_scar()
     if not scar_path:
-        print("scar binary not found on PATH.")
+        output.say("scar binary not found on PATH.")
         if os.environ.get("VIRTUAL_ENV"):
-            print("Note: an active venv is ignored on purpose, hooks must "
+            output.say("Note: an active venv is ignored on purpose, hooks must "
                   "bind to a stable install, not a venv shim (scar 0003).")
-        print("Install it first: uv tool install scar-cli")
+        output.say("Install it first: uv tool install scar-cli")
         return 1
 
     # 2>/dev/null: a stale binary (installed hook, older global scar without
@@ -342,14 +353,14 @@ def git_hook_install(repo: Path, dry: bool = False) -> int:
 
     reason = _hooks_externally_managed(repo)
     if reason:
-        print(f"[git-hook] skipped: {reason}.")
-        print("  Add this line to your managed post-commit hook yourself:")
-        print(f"    {line}")
+        output.say(output.fmt("{} skipped: {}.", output.bracketed("git-hook"), reason))
+        output.say("  Add this line to your managed post-commit hook yourself:")
+        output.say(output.fmt("    {}", line))
         return 0
 
     git_dir = _repo_git_dir(repo)
     if git_dir is None:
-        print(f"[git-hook] {repo} is not a git repository.")
+        output.say(output.fmt("{} {} is not a git repository.", output.bracketed("git-hook"), repo))
         return 1
 
     hooks_dir = git_dir / "hooks"
@@ -358,16 +369,18 @@ def git_hook_install(repo: Path, dry: bool = False) -> int:
     if hook_path.exists():
         content = hook_path.read_text(encoding="utf-8")
         if GIT_HOOK_MARKER in content:
-            print(f"[git-hook] {hook_path}: up-to-date")
+            output.say(output.fmt("{} {}: up-to-date", output.bracketed("git-hook"), hook_path))
             return 0
-        print(f"[git-hook] {hook_path}: appending scar draft-check trigger")
+        output.say(output.fmt(
+            "{} {}: appending scar draft-check trigger",
+            output.bracketed("git-hook"), hook_path))
         if not dry:
             new_content = content if content.endswith("\n") else content + "\n"
             new_content += line + "\n"
             hook_path.write_text(new_content, encoding="utf-8")
         return 0
 
-    print(f"[git-hook] {hook_path}: create (post-commit)")
+    output.say(output.fmt("{} {}: create (post-commit)", output.bracketed("git-hook"), hook_path))
     if not dry:
         hooks_dir.mkdir(parents=True, exist_ok=True)
         hook_path.write_text(f"#!/bin/sh\n{line}\n", encoding="utf-8")
@@ -378,17 +391,19 @@ def git_hook_install(repo: Path, dry: bool = False) -> int:
 def git_hook_uninstall(repo: Path, dry: bool = False) -> int:
     git_dir = _repo_git_dir(repo)
     if git_dir is None:
-        print(f"[git-hook] {repo} is not a git repository.")
+        output.say(output.fmt("{} {} is not a git repository.", output.bracketed("git-hook"), repo))
         return 1
 
     hook_path = git_dir / "hooks" / GIT_HOOK_NAME
     if not hook_path.exists():
-        print(f"[git-hook] {hook_path}: not installed")
+        output.say(output.fmt("{} {}: not installed", output.bracketed("git-hook"), hook_path))
         return 0
 
     content = hook_path.read_text(encoding="utf-8")
     if GIT_HOOK_MARKER not in content:
-        print(f"[git-hook] {hook_path}: no scar draft-check line found")
+        output.say(output.fmt(
+            "{} {}: no scar draft-check line found",
+            output.bracketed("git-hook"), hook_path))
         return 0
 
     kept = [ln for ln in content.splitlines(keepends=True)
@@ -397,34 +412,36 @@ def git_hook_uninstall(repo: Path, dry: bool = False) -> int:
 
     if dry:
         verb = "would remove the file (ours only)" if not remaining else "would remove our line"
-        print(f"[git-hook] {hook_path}: {verb}")
+        output.say(output.fmt("{} {}: {}", output.bracketed("git-hook"), hook_path, verb))
         return 0
 
     if not remaining:
         hook_path.unlink()
-        print(f"[git-hook] {hook_path}: removed (the file was ours only)")
+        output.say(output.fmt(
+            "{} {}: removed (the file was ours only)",
+            output.bracketed("git-hook"), hook_path))
     else:
         hook_path.write_text("".join(kept), encoding="utf-8")
-        print(f"[git-hook] {hook_path}: removed our line")
+        output.say(output.fmt("{} {}: removed our line", output.bracketed("git-hook"), hook_path))
     return 0
 
 
 def git_hook_status(repo: Path) -> int:
     reason = _hooks_externally_managed(repo)
     if reason:
-        print(f"git-hook: externally managed ({reason})")
+        output.say(output.fmt("git-hook: externally managed ({})", reason))
         return 0
     git_dir = _repo_git_dir(repo)
     if git_dir is None:
-        print(f"git-hook: {repo} is not a git repository")
+        output.say(output.fmt("git-hook: {} is not a git repository", repo))
         return 0
     hook_path = git_dir / "hooks" / GIT_HOOK_NAME
     if not hook_path.exists():
-        print(f"git-hook: not installed ({hook_path})")
+        output.say(output.fmt("git-hook: not installed ({})", hook_path))
         return 0
     content = hook_path.read_text(encoding="utf-8")
     state = "installed" if GIT_HOOK_MARKER in content else "post-commit exists, not ours"
-    print(f"git-hook: {state} ({hook_path})")
+    output.say(output.fmt("git-hook: {} ({})", state, hook_path))
     return 0
 
 
@@ -484,29 +501,33 @@ def _save_cascade_config(path: Path, config: dict, dry: bool) -> None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-    print(f"  {path} written")
+    output.say(output.fmt("  {} written", path))
 
 
 def cascade_install(repo: Path, dry: bool = False) -> int:
     scar_path = find_scar()
     if not scar_path:
-        print("scar binary not found on PATH.")
+        output.say("scar binary not found on PATH.")
         if os.environ.get("VIRTUAL_ENV"):
-            print("Note: an active venv is ignored on purpose, hooks must "
+            output.say("Note: an active venv is ignored on purpose, hooks must "
                   "bind to a stable install, not a venv shim (scar 0003).")
-        print("Install it first: uv tool install scar-cli")
+        output.say("Install it first: uv tool install scar-cli")
         return 1
 
     path = repo / CASCADE_CONFIG_RELPATH
     config = _load_cascade_config(path)
     if config is None:
-        print(f"[cascade] {path} exists but is not valid JSON, left untouched. "
-              "Fix or remove it, then re-run.")
+        output.say(output.fmt(
+            "{} {} exists but is not valid JSON, left untouched. Fix or remove "
+            "it, then re-run.",
+            output.bracketed("cascade"), path))
         return 1
 
     hooks_cfg = config.setdefault("hooks", {})
     if not isinstance(hooks_cfg, dict):
-        print(f"[cascade] {path} has a non-object 'hooks' key, left untouched.")
+        output.say(output.fmt(
+            "{} {} has a non-object 'hooks' key, left untouched.",
+            output.bracketed("cascade"), path))
         return 1
 
     desired = _cascade_entry(scar_path)
@@ -516,11 +537,11 @@ def cascade_install(repo: Path, dry: bool = False) -> int:
         entries = entries if isinstance(entries, list) else []
         ours = [e for e in entries if _cascade_is_ours(e)]
         if ours == [desired]:
-            print(f"[cascade] {event}: up-to-date")
+            output.say(output.fmt("{} {}: up-to-date", output.bracketed("cascade"), event))
             hooks_cfg[event] = entries
             continue
         verb = "update" if ours else "register"
-        print(f"[cascade] {event}: {verb}")
+        output.say(output.fmt("{} {}: {}", output.bracketed("cascade"), event, verb))
         # Foreign hooks keep their order and their position relative to each
         # other; ours is appended so a team lint/format hook still runs first.
         hooks_cfg[event] = [e for e in entries if not _cascade_is_ours(e)] + [desired]
@@ -528,9 +549,9 @@ def cascade_install(repo: Path, dry: bool = False) -> int:
 
     if changed:
         _save_cascade_config(path, config, dry)
-    print("cascade install: done" + (" (dry-run, nothing written)" if dry else
-          f". All {len(CASCADE_EVENTS)} Cascade hooks route through {scar_path}."))
-    print("  Note: Cascade does not load hooks in a Restricted Mode workspace: "
+    tail = " (dry-run, nothing written)" if dry else f". All {len(CASCADE_EVENTS)} Cascade hooks route through {scar_path}."
+    output.say(output.fmt("cascade install: done{}", tail))
+    output.say("  Note: Cascade does not load hooks in a Restricted Mode workspace: "
           "there they silently no-op.")
     return 0
 
@@ -539,11 +560,15 @@ def cascade_uninstall(repo: Path, dry: bool = False) -> int:
     path = repo / CASCADE_CONFIG_RELPATH
     config = _load_cascade_config(path)
     if config is None:
-        print(f"[cascade] {path} is not valid JSON, left untouched.")
+        output.say(output.fmt(
+            "{} {} is not valid JSON, left untouched.",
+            output.bracketed("cascade"), path))
         return 1
     hooks_cfg = config.get("hooks")
     if not isinstance(hooks_cfg, dict):
-        print(f"[cascade] {path}: nothing of ours to remove")
+        output.say(output.fmt(
+            "{} {}: nothing of ours to remove",
+            output.bracketed("cascade"), path))
         return 0
 
     changed = False
@@ -553,7 +578,7 @@ def cascade_uninstall(repo: Path, dry: bool = False) -> int:
             continue
         keep = [e for e in entries if not _cascade_is_ours(e)]
         if len(keep) != len(entries):
-            print(f"[cascade] {event}: removing")
+            output.say(output.fmt("{} {}: removing", output.bracketed("cascade"), event))
             changed = True
         if keep:
             hooks_cfg[event] = keep
@@ -562,17 +587,17 @@ def cascade_uninstall(repo: Path, dry: bool = False) -> int:
 
     if changed:
         _save_cascade_config(path, config, dry)
-    print("cascade uninstall: done" + (" (dry-run, nothing written)" if dry else
-          ". Scars themselves (.scars/ in repos) are untouched."))
+    tail = " (dry-run, nothing written)" if dry else ". Scars themselves (.scars/ in repos) are untouched."
+    output.say(output.fmt("cascade uninstall: done{}", tail))
     return 0
 
 
 def cascade_status(repo: Path) -> int:
     path = repo / CASCADE_CONFIG_RELPATH
-    print(f"cascade config: {path}")
+    output.say(output.fmt("cascade config: {}", path))
     config = _load_cascade_config(path)
     if config is None:
-        print("  not valid JSON, install would refuse to touch it")
+        output.say("  not valid JSON, install would refuse to touch it")
         return 0
     hooks_cfg = config.get("hooks")
     hooks_cfg = hooks_cfg if isinstance(hooks_cfg, dict) else {}
@@ -580,8 +605,8 @@ def cascade_status(repo: Path) -> int:
         entries = hooks_cfg.get(event)
         entries = entries if isinstance(entries, list) else []
         state = "installed" if any(_cascade_is_ours(e) for e in entries) else "not installed"
-        print(f"{event:17} {state}")
-    print("  Note: hooks do not load in a Restricted Mode workspace.")
+        output.say(output.fmt("{:17} {}", event, state))
+    output.say("  Note: hooks do not load in a Restricted Mode workspace.")
     return 0
 
 
@@ -728,13 +753,13 @@ def codex_plugin_channels() -> list[Path]:
 def _warn_duplicate_channels(paths: list[Path], config: Path) -> None:
     if not paths:
         return
-    print("  WARNING: Scar is wired into Codex through TWO channels. Both "
+    output.say("  WARNING: Scar is wired into Codex through TWO channels. Both "
           "fire on the same tool call, so every firing is counted twice and "
           "each scar is injected twice (#250):")
-    print(f"    1. {config}")
+    output.say(output.fmt("    1. {}", config))
     for i, path in enumerate(paths, start=2):
-        print(f"    {i}. {path}  (Codex plugin)")
-    print("  Disable one. Either remove the Scar plugin in Codex, or run "
+        output.say(output.fmt("    {}. {}  (Codex plugin)", i, path))
+    output.say("  Disable one. Either remove the Scar plugin in Codex, or run "
           "`scar hook uninstall --runtime codex` and keep the plugin.")
 
 
@@ -783,9 +808,9 @@ def _save_codex_config(path: Path, config: dict, dry: bool) -> None:
     if path.exists():
         backup = path.with_name(f"{path.name}.scar-backup-{int(time.time())}")
         shutil.copy2(path, backup)
-        print(f"  backup: {backup.name}")
+        output.say(output.fmt("  backup: {}", backup.name))
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-    print(f"  {path} written")
+    output.say(output.fmt("  {} written", path))
 
 
 def _codex_missing_after_write(path: Path) -> list[str]:
@@ -808,23 +833,27 @@ def _codex_missing_after_write(path: Path) -> list[str]:
 def codex_install(dry: bool = False) -> int:
     scar_path = find_scar()
     if not scar_path:
-        print("scar binary not found on PATH.")
+        output.say("scar binary not found on PATH.")
         if os.environ.get("VIRTUAL_ENV"):
-            print("Note: an active venv is ignored on purpose, hooks must "
+            output.say("Note: an active venv is ignored on purpose, hooks must "
                   "bind to a stable install, not a venv shim (scar 0003).")
-        print("Install it first: uv tool install scar-cli")
+        output.say("Install it first: uv tool install scar-cli")
         return 1
 
     path = codex_config_path()
     config = _load_codex_config(path)
     if config is None:
-        print(f"[codex] {path} exists but is not valid JSON, left untouched. "
-              "Fix or remove it, then re-run.")
+        output.say(output.fmt(
+            "{} {} exists but is not valid JSON, left untouched. Fix or remove "
+            "it, then re-run.",
+            output.bracketed("codex"), path))
         return 1
 
     hooks_cfg = config.setdefault("hooks", {})
     if not isinstance(hooks_cfg, dict):
-        print(f"[codex] {path} has a non-object 'hooks' key, left untouched.")
+        output.say(output.fmt(
+            "{} {} has a non-object 'hooks' key, left untouched.",
+            output.bracketed("codex"), path))
         return 1
 
     changed = False
@@ -835,11 +864,12 @@ def codex_install(dry: bool = False) -> int:
         ours = [g for g in groups if _codex_owns_kind(g, kind)]
         desired = _entry(spec, scar_path)
         if ours == [desired]:
-            print(f"[{kind}] hooks.json: up-to-date ({event})")
+            output.say(output.fmt("{} hooks.json: up-to-date ({})", output.bracketed(kind), event))
             hooks_cfg[event] = groups
             continue
-        print(f"[{kind}] hooks.json: "
-              f"{'update' if ours else 'register'} under {event}")
+        output.say(output.fmt(
+            "{} hooks.json: {} under {}",
+            output.bracketed(kind), 'update' if ours else 'register', event))
         # Foreign entries keep their relative order; ours is appended so a
         # tool that was already there still runs first.
         hooks_cfg[event] = [g for g in groups
@@ -851,15 +881,16 @@ def codex_install(dry: bool = False) -> int:
     if not dry:
         missing = _codex_missing_after_write(path)
         if missing:
-            print("codex install: FAILED, these hooks are not in the written "
-                  f"file: {', '.join(missing)}")
+            output.say(output.fmt(
+                "codex install: FAILED, these hooks are not in the written file: {}",
+                ', '.join(missing)))
             return 1
-    print("codex install: done" + (" (dry-run, nothing written)" if dry else
-          f". All {len(CODEX_HOOKS)} Codex hooks route through {scar_path}."))
-    print("  NOT ACTIVE YET: Codex runs a hook only once you have trusted its "
+    tail = " (dry-run, nothing written)" if dry else f". All {len(CODEX_HOOKS)} Codex hooks route through {scar_path}."
+    output.say(output.fmt("codex install: done{}", tail))
+    output.say("  NOT ACTIVE YET: Codex runs a hook only once you have trusted its "
           "definition. Open `/hooks` in Codex, review these entries, and trust "
           "them. Until then Codex skips them silently, no error is printed.")
-    print("  Re-trust after every scar upgrade that changes a hook definition.")
+    output.say("  Re-trust after every scar upgrade that changes a hook definition.")
     _warn_duplicate_channels(codex_plugin_channels(), path)
     return 0
 
@@ -868,11 +899,13 @@ def codex_uninstall(dry: bool = False) -> int:
     path = codex_config_path()
     config = _load_codex_config(path)
     if config is None:
-        print(f"[codex] {path} is not valid JSON, left untouched.")
+        output.say(output.fmt(
+            "{} {} is not valid JSON, left untouched.",
+            output.bracketed("codex"), path))
         return 1
     hooks_cfg = config.get("hooks")
     if not isinstance(hooks_cfg, dict):
-        print(f"[codex] {path}: nothing of ours to remove")
+        output.say(output.fmt("{} {}: nothing of ours to remove", output.bracketed("codex"), path))
         return 0
 
     changed = False
@@ -883,7 +916,9 @@ def codex_uninstall(dry: bool = False) -> int:
             continue
         keep = [g for g in groups if not _codex_is_ours(g)]
         if len(keep) != len(groups):
-            print(f"[{spec['kind']}] hooks.json: removing from {event}")
+            output.say(output.fmt(
+                "{} hooks.json: removing from {}",
+                output.bracketed(spec['kind']), event))
             changed = True
         if keep:
             hooks_cfg[event] = keep
@@ -892,9 +927,9 @@ def codex_uninstall(dry: bool = False) -> int:
 
     if changed:
         _save_codex_config(path, config, dry)
-    print("codex uninstall: done" + (" (dry-run, nothing written)" if dry else
-          ". Scars themselves (.scars/ in repos) are untouched."))
-    print("  Codex keeps its own trust record for hooks it has seen; removing "
+    tail = " (dry-run, nothing written)" if dry else ". Scars themselves (.scars/ in repos) are untouched."
+    output.say(output.fmt("codex uninstall: done{}", tail))
+    output.say("  Codex keeps its own trust record for hooks it has seen; removing "
           "them here is enough to stop them running.")
     return 0
 
@@ -902,11 +937,11 @@ def codex_uninstall(dry: bool = False) -> int:
 def codex_status() -> int:
     scar_path = find_scar()
     path = codex_config_path()
-    print(f"scar binary: {scar_path or 'NOT FOUND (uv tool install scar-cli)'}")
-    print(f"codex config: {path}")
+    output.say(output.fmt("scar binary: {}", scar_path or 'NOT FOUND (uv tool install scar-cli)'))
+    output.say(output.fmt("codex config: {}", path))
     config = _load_codex_config(path)
     if config is None:
-        print("  not valid JSON, install would refuse to touch it")
+        output.say("  not valid JSON, install would refuse to touch it")
         return 0
     hooks_cfg = config.get("hooks")
     hooks_cfg = hooks_cfg if isinstance(hooks_cfg, dict) else {}
@@ -915,8 +950,8 @@ def codex_status() -> int:
         groups = groups if isinstance(groups, list) else []
         state = ("installed" if any(_codex_owns_kind(g, spec["kind"])
                                     for g in groups) else "not installed")
-        print(f"{spec['kind']:22} {spec['event']:13} {state}")
-    print("  `installed` means present in the file. Codex additionally "
+        output.say(output.fmt("{:22} {:13} {}", spec['kind'], spec['event'], state))
+    output.say("  `installed` means present in the file. Codex additionally "
           "requires the definition to be trusted in `/hooks` before it runs; "
           "an untrusted hook is skipped silently.")
     _warn_duplicate_channels(codex_plugin_channels(), path)
@@ -941,31 +976,34 @@ def _skill_source() -> Path:
 def skill_install(host: str = "claude", dry: bool = False) -> int:
     src = _skill_source()
     if not src.is_dir():
-        print(f"skill source not found: {src}")
+        output.say(output.fmt("skill source not found: {}", src))
         return 1
     root = skill_dest(host)
     dest = root / SKILL_NAME
-    print(f"[skill] install {SKILL_NAME} -> {dest}")
+    output.say(output.fmt("{} install {} -> {}", output.bracketed("skill"), SKILL_NAME, dest))
     if dry:
-        print("install: done (dry-run, nothing written)")
+        output.say("install: done (dry-run, nothing written)")
         return 0
     root.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(src, dest)
-    print("install: done.")
+    output.say("install: done.")
     return 0
 
 
 def skill_uninstall(host: str = "claude", dry: bool = False) -> int:
     dest = skill_dest(host) / SKILL_NAME
     if not dest.exists():
-        print(f"[skill] {SKILL_NAME}: not installed ({host})")
+        output.say(output.fmt(
+            "{} {}: not installed ({})",
+            output.bracketed("skill"), SKILL_NAME, host))
         return 0
-    print(f"[skill] remove {dest}")
+    output.say(output.fmt("{} remove {}", output.bracketed("skill"), dest))
     if not dry:
         shutil.rmtree(dest)
-    print("uninstall: done" + (" (dry-run, nothing written)" if dry else "."))
+    tail = " (dry-run, nothing written)" if dry else "."
+    output.say(output.fmt("uninstall: done{}", tail))
     return 0
 
 
@@ -980,5 +1018,7 @@ def skill_status(host: str | None = None) -> int:
     for name in ((host,) if host else SKILL_HOSTS):
         dest = skill_dest(name) / SKILL_NAME
         state = "installed" if dest.exists() else "not installed"
-        print(f"skill {SKILL_NAME} [{name}]: {state} ({dest})")
+        output.say(output.fmt(
+            "skill {} {}: {} ({})",
+            SKILL_NAME, output.bracketed(name), state, dest))
     return 0

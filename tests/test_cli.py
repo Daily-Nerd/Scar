@@ -482,14 +482,14 @@ def test_agent_config_unknown_target_raises_value_error():
 
 
 def test_cmd_agent_catches_unknown_target_and_returns_one(capsys):
-    """_cmd_agent's try/except → return 1 net. NOTE: main(["agent","config",
+    """_cmd_agent_config's try/except → return 1 net. NOTE: main(["agent","config",
     "bogus"]) cannot reach it — argparse choices= rejects 'bogus' with
     SystemExit(2) first — so the catch is exercised via a forged namespace."""
     import argparse
 
-    from scar.cli import _cmd_agent
+    from scar.cli import _cmd_agent_config
     ns = argparse.Namespace(agent_command="config", target="bogus")
-    assert _cmd_agent(ns) == 1
+    assert _cmd_agent_config(ns) == 1
     assert "bogus" in capsys.readouterr().out
 
 
@@ -5073,3 +5073,40 @@ def test_lint_candidate_uncompilable_pattern_errors_without_dead_warning(repo, c
     assert rc != 0
     assert len(_shape_msgs(data, "invalid pattern anchor")) == 1
     assert _shape_msgs(data, DEAD_CAND_PAT) == []
+
+
+# --- indented human lines are pinned (#481): a hand conversion once dropped them ---
+
+def test_gc_firing_log_line_keeps_its_indent(repo, capsys, monkeypatch):
+    init_scars(repo)
+    monkeypatch.setenv("SCAR_STATE_DIR", str(repo / "state"))
+    assert main(["gc"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "  firing log: dropped 0 line(s) (kept newest 10000)" in lines
+
+
+def test_stats_advisory_line_keeps_its_indent(repo, capsys, monkeypatch):
+    init_scars(repo)
+    (repo / ".scars" / "0001-a.deadend.md").write_text(_active_scar(1, "Scar one"))
+    monkeypatch.setenv("SCAR_STATE_DIR", str(repo / "state"))
+    _write_firing_log(repo / "state", [
+        {"ts": f"2026-06-10T10:00:{i:02d}", "repo": str(repo), "target": "src/a.py",
+         "scar_ids": [1], "count": 1} for i in range(25)])
+    assert main(["stats"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any(ln.startswith("  advisory: #1 = 100% of firings, ") for ln in lines), lines
+
+
+def test_harvest_write_dead_path_skip_line_keeps_its_indent(harvest_repo, capsys):
+    init_scars(harvest_repo)
+    assert main(["harvest", str(harvest_repo), "--write", "5"]) == 0
+    dead = [ln for ln in capsys.readouterr().out.splitlines() if "no live tracked path" in ln]
+    assert dead and all(ln.startswith("  skipped ") for ln in dead)
+
+
+def test_harvest_write_existing_skip_line_keeps_its_indent(harvest_write_repo, capsys):
+    assert main(["harvest", str(harvest_write_repo), "--write", "2"]) == 0
+    capsys.readouterr()
+    assert main(["harvest", str(harvest_write_repo), "--write", "2"]) == 0
+    again = [ln for ln in capsys.readouterr().out.splitlines() if "already exist" in ln]
+    assert again and all(ln.startswith("  skipped ") for ln in again)

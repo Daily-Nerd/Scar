@@ -100,6 +100,7 @@ def term(monkeypatch):
     buf = io.StringIO()
     monkeypatch.setattr(out, "console", Console(
         file=buf, force_terminal=True, color_system="standard", width=200))
+    monkeypatch.setattr(out, "is_tty", lambda: True)  # this is the terminal branch
     return buf
 
 
