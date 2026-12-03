@@ -2,10 +2,10 @@
 
 Each read command builds a structured data object, then routes it here:
 
-1. ``--json``           → ``json.dumps(data, indent=2)``, the stable machine contract.
+1. machine channel     → ``json.dumps(data, indent=2)``, the stable machine contract.
 2. ``sys.stdout.isatty()`` → the Rich renderer (Table/Panel/colour). Pretty path.
-3. otherwise (piped / captured / non-tty) → the legacy plain ``print()`` output,
-   byte-for-byte unchanged.
+3. otherwise (piped / captured / non-tty) → the plain renderer, whose lines
+   ``say`` writes straight to stdout, byte-for-byte what a bare print gave.
 
 Critical invariant: Rich must NEVER run in the non-tty branch. Rich wraps and
 truncates to ~80 cols, which would break the long-path substring assertions the
@@ -19,12 +19,24 @@ import json
 import sys
 from typing import Any, Callable
 
-from rich.console import Console
-
 # One shared console for every Rich-rendered surface, keeps width/colour policy
-# in a single place. ``file`` is resolved lazily by Rich at print time, so tests
-# that swap sys.stdout (capsys) still capture output.
-console = Console()
+# in a single place. It is built on first use, not at import: scar.output is
+# imported by modules the hook hot path reaches (installer), and the hot path
+# stays stdlib-only. ``file`` is resolved lazily by Rich at print time, so tests
+# that swap sys.stdout (capsys) still capture output; tests may also replace
+# ``output.console`` outright.
+
+def __getattr__(name: str) -> Any:
+    if name == "console":
+        from rich.console import Console
+
+        globals()["console"] = Console()
+        return globals()["console"]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _console() -> Any:
+    return globals().get("console") or __getattr__("console")
 
 
 def is_tty() -> bool:
@@ -75,14 +87,13 @@ def machine(text: str = "", *, end: str = "\n") -> None:
 def render(
     *,
     data: Any,
-    json_flag: bool,
     tty: Callable[[], None],
     plain: Callable[[], None],
 ) -> None:
     """Dispatch one command's output the 3 ways. ``data`` is the structured
     object (only consumed by the JSON branch); ``tty`` and ``plain`` are
     zero-arg renderers that close over the shared console / legacy print lines."""
-    if json_flag:
+    if _bound == "machine":
         machine(json.dumps(data, indent=2))
         return
     if is_tty():
@@ -180,25 +191,48 @@ def _render(value: Any, highlight: bool = False) -> Any:
 
     text = Text.from_markup(value) if isinstance(value, Markup) else Text(value)
     text.plain = text.plain.translate(_RESTORE)
-    return console.highlighter(text) if highlight else text
+    return _console().highlighter(text) if highlight else text
+
+
+def _plain_text(value: Any) -> str:
+    """The text a pipe receives for a value: what a bare print gave it. A
+    Markup is stripped of its tags, a bare str is data and passes untouched,
+    anything else renders as its own text."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        if isinstance(value, Markup):
+            from rich.text import Text
+
+            value = Text.from_markup(value).plain
+        return value.translate(_RESTORE)
+    return getattr(value, "plain", None) or str(value)
 
 
 def say(value: Any = "", **kwargs: Any) -> None:
-    """Print one line (or renderable) on the shared console. A line stays one
-    line: soft_wrap keeps a path or a command copy-pasteable, and keeps a pipe
-    byte-identical to what a bare print gave it. Tables and panels wrap."""
+    """Print one line. On a terminal it goes through the shared console, with
+    colour. When stdout is not a terminal it is written as plain text straight
+    to stdout, rich never involved (scar 0008): no wrapping, no colour, no
+    tab expansion, byte for byte what a bare print gave a pipe."""
     _only("human")
+    if not is_tty():
+        sys.stdout.write(_plain_text(value) + kwargs.get("end", "\n"))
+        return
     kwargs.setdefault("soft_wrap", True)
-    console.print(_render(value, highlight=True), **kwargs)
+    _console().print(_render(value, highlight=True), **kwargs)
 
 
 def show(renderable: Any, **kwargs: Any) -> None:
     """Print a rich object built by ``table`` / ``panel``. A bare string is
-    refused: use ``say`` for text."""
+    refused: use ``say`` for text. Off a terminal, rich text is written as its
+    plain text; tables and panels are only built by the terminal renderers."""
     if isinstance(renderable, str):
         raise TypeError("show() takes a rich renderable; use say() for text")
     _only("human")
-    console.print(renderable, **kwargs)
+    if not is_tty() and hasattr(renderable, "plain"):
+        sys.stdout.write(renderable.plain + kwargs.get("end", "\n"))
+        return
+    _console().print(renderable, **kwargs)
 
 
 def panel(body: Any, *, title: Any = None, subtitle: Any = None, fit: bool = False,

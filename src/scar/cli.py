@@ -66,23 +66,27 @@ NO_STORE_MESSAGE = "no .scars/ directory found (walked up to repo root). Run: sc
 
 
 def _refuse(args, message: str) -> int:
-    """An early exit that has no result to report. Under --json it is still
-    JSON, `{"error": message}` (SPEC section 9), so a consumer that asked for
-    machine output never has to parse prose. Returns the exit code."""
-    if getattr(args, "json", False):
-        output.machine(json.dumps({"error": message}, indent=2))
+    """An early exit that has no result to report. What it says follows the
+    channel the command was bound to (#481), never a flag read again here: on
+    the machine channel it is `{"error": message}` (SPEC section 9), so a
+    consumer that asked for machine output never has to parse prose, except
+    for --review-queue whose output is a plain markdown file. Returns the exit
+    code."""
+    if output.bound() == Channel.MACHINE.value:
+        if getattr(args, "review_queue", False):
+            output.machine(message)
+        else:
+            output.machine(json.dumps({"error": message}, indent=2))
     else:
         output.say(message)
     return 1
 
 
-def _require_store(start: Path | None = None, *, json_flag: bool = False) -> ScarStore | None:
+def _require_store(args, start: Path | None = None) -> ScarStore | None:
+    """The store, or None after reporting its absence on the command's channel."""
     store = ScarStore.discover(start or Path.cwd())
     if store is None:
-        if json_flag:
-            output.machine(json.dumps({"error": NO_STORE_MESSAGE}, indent=2))
-        else:
-            output.say(NO_STORE_MESSAGE)
+        _refuse(args, NO_STORE_MESSAGE)
     return store
 
 
@@ -128,8 +132,7 @@ def _cmd_init(args) -> int:
             output.say("  wire your agent:     scar hook install        (Claude Code)")
             output.say("                       scar hook install --git  (any agent, git-native)")
 
-    output.render(data=data, json_flag=False,
-                  tty=lambda: _init_rich(data), plain=plain)
+    output.render(data=data, tty=lambda: _init_rich(data), plain=plain)
     return 0
 
 
@@ -807,7 +810,7 @@ _QUEUE_BODY_LIMIT = 65000
 
 
 def _cmd_lint(args) -> int:
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     files = store._scar_files() + store.candidates()
@@ -1083,8 +1086,7 @@ def _cmd_lint(args) -> int:
         # queue is empty so a workflow can close its issue on `-s queue.md`.
         output.machine(_review_queue_markdown(store, data), end="")
     else:
-        output.render(data=data, json_flag=getattr(args, "json", False),
-                      tty=lambda: _lint_rich(data),
+        output.render(data=data, tty=lambda: _lint_rich(data),
                       plain=lambda: _lint_plain(data))
 
     if failed:
@@ -1099,7 +1101,7 @@ def _cmd_lint(args) -> int:
 
 
 def _cmd_status(args) -> int:
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     active, broken, cands = store.active(), store.broken(), store.pending_candidates()
@@ -1147,8 +1149,7 @@ def _cmd_status(args) -> int:
         },
     }
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _status_rich(data),
+    output.render(data=data, tty=lambda: _status_rich(data),
                   plain=lambda: _status_plain(data))
     return 0
 
@@ -1192,7 +1193,7 @@ def _resolve_candidate(store: ScarStore, arg: str) -> tuple[Path | None, str]:
 
 
 def _cmd_promote(args) -> int:
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     # #377: validate EVERY file before promoting ANY. One refused file means
@@ -1298,8 +1299,7 @@ def _promote_one(store: ScarStore, target: Path, args, reviewer: str,
             "reviewer_given": args.reviewer, "git_user_name": git_name,
             "signed": org is not None}
 
-    output.render(data=data, json_flag=False,
-                  tty=lambda: _promote_rich(data),
+    output.render(data=data, tty=lambda: _promote_rich(data),
                   plain=lambda: _promote_plain(data))
     return 0
 
@@ -1320,7 +1320,7 @@ def _resign_result(args, scar_id: int, message: str, *, touch_spent: bool = Fals
         if no_touch:
             output.say(output.fmt("[dim]no touch was requested[/]"))
 
-    output.render(data=data, json_flag=args.json, tty=tty, plain=plain)
+    output.render(data=data, tty=tty, plain=plain)
     return 1
 
 
@@ -1329,7 +1329,7 @@ def _cmd_resign(args) -> int:
     act and receipt it carries. Every refusal that can be made without a person
     is made before the touch; the file is only ever written after the checker
     accepted the act."""
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     try:
@@ -1359,7 +1359,7 @@ def _cmd_resign(args) -> int:
         output.say(output.fmt("[green]signed[/] -> [bold]{}[/]", rel))
         output.say(output.fmt("a person's presence was proven"))
 
-    output.render(data=data, json_flag=args.json, tty=tty, plain=plain)
+    output.render(data=data, tty=tty, plain=plain)
     return 0
 
 
@@ -1378,10 +1378,10 @@ def _cmd_check(args) -> int:
             diff_text = args.diff
 
     if diff_text is not None:
-        store = _require_store()
+        store = _require_store(args)
         label = "diff"
     elif args.path:
-        store = _require_store(Path(args.path[0]).resolve())
+        store = _require_store(args, Path(args.path[0]).resolve())
         label = ", ".join(args.path)
     else:
         output.say("check requires a path or --diff")
@@ -1424,8 +1424,7 @@ def _cmd_check(args) -> int:
         for v in violations:
             output.say(output.fmt("VIOLATION scar #{} on {}: {}", v.scar.id, v.path, v.scar.title))
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _check_rich(label, hits, violations), plain=plain)
+    output.render(data=data, tty=lambda: _check_rich(label, hits, violations), plain=plain)
 
     if getattr(args, "exit_code", False) and (hits or violations):
         return 1
@@ -1445,7 +1444,7 @@ def _cmd_sweep(args) -> int:
     """Run every active/challenged scar's violation regex over the tracked tree
     as it stands (#326). Read-only: writes no firing-log row, because a sweep is
     not an edit. Reports and exits 0; --exit-code turns a hit into exit 1."""
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     ctx = _repo_context(store)
@@ -1483,8 +1482,7 @@ def _cmd_sweep(args) -> int:
             output.say(output.fmt("  {}", h["excerpt"].strip()))
         output.say(summary)
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _sweep_rich(found, summary), plain=plain)
+    output.render(data=data, tty=lambda: _sweep_rich(found, summary), plain=plain)
     if getattr(args, "exit_code", False) and found:
         return 1
     return 0
@@ -1505,7 +1503,7 @@ def _archive_candidate(args) -> int:
     """Archive a candidate in place (#377): the file keeps its name and sits
     in candidates/ with status archived, so history stays and promote refuses
     it. The date and reason land in an evidence note."""
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     path, err = _resolve_candidate(store, args.id)
@@ -1531,7 +1529,7 @@ def _cmd_reactivate(args) -> int:
     anchor is still dead, judged as orphan detection judges it, since the next
     `scar orphan` would report it again at once. A scar whose act needs a new
     signature is told so: `scar resign` signs it, as for any active scar."""
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     found = next(((f, s) for f, s in store.parsed() if s.id == args.id), None)
@@ -1577,7 +1575,7 @@ def _act_followup(store: ScarStore, path: Path) -> list[str]:
 
 
 def _cmd_transition(args, new_status: str) -> int:
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
     try:
@@ -1766,8 +1764,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
         "refused": [{"scar_id": sid, "reason": reason, "touch_spent": spent}
                     for sid, reason, spent in refused],
     }
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _orphan_fix_rich(data), plain=lambda: _orphan_fix_plain(data))
+    output.render(data=data, tty=lambda: _orphan_fix_rich(data), plain=lambda: _orphan_fix_plain(data))
     # A batch with a refusal is not a clean success: a human has work to do.
     return 1 if refused else 0
 
@@ -1778,7 +1775,7 @@ def _cmd_orphan(args) -> int:
     actor; --fix-renames rewrites dead-but-renamed anchor lines (also opt-in,
     also recording the actor, #109). Neither is gated on a person: only a
     signed scar needs a presence touch, and CI is simply not given the flag."""
-    store = _require_store(json_flag=getattr(args, "json", False))
+    store = _require_store(args)
     if store is None:
         return 1
     ctx = _repo_context(store)
@@ -1823,8 +1820,7 @@ def _cmd_orphan(args) -> int:
                     "orphan (still firing on survivors).",
                     len(partial)))
 
-        output.render(data=data, json_flag=getattr(args, "json", False),
-                      tty=lambda: _orphan_rich(findings, partial), plain=plain)
+        output.render(data=data, tty=lambda: _orphan_rich(findings, partial), plain=plain)
         return 0
 
     # --apply: persist. Records the actor; never wire into CI/lint (advisory).
@@ -1849,7 +1845,7 @@ def _cmd_orphan(args) -> int:
             "anchors-live-again hint will surface if the code returns)",
             rel))
 
-    output.render(data=data, json_flag=getattr(args, "json", False), tty=plain, plain=plain)
+    output.render(data=data, tty=plain, plain=plain)
     return 0
 
 
@@ -2079,8 +2075,7 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
                     if refusal else []),
     }
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _reanchor_apply_rich(data, args.id),
+    output.render(data=data, tty=lambda: _reanchor_apply_rich(data, args.id),
                   plain=lambda: _reanchor_apply_plain(data, args.id))
     return 1 if refusal else 0
 
@@ -2090,7 +2085,7 @@ def _cmd_reanchor(args) -> int:
     orphaned/partial-rot scars, orphan recovery v1 (#111). Read-only by
     default; --apply records the actor, rewrites one reviewed scar at a time, and never
     touches status (same posture as `orphan --fix-renames`)."""
-    store = _require_store(json_flag=getattr(args, "json", False))
+    store = _require_store(args)
     if store is None:
         return 1
     ctx = _repo_context(store)
@@ -2106,8 +2101,7 @@ def _cmd_reanchor(args) -> int:
 
     proposals, pattern_diag = _reanchor_collect(store, ctx, store.root)
     data = _reanchor_data(proposals, pattern_diag)
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _reanchor_rich(data),
+    output.render(data=data, tty=lambda: _reanchor_rich(data),
                   plain=lambda: _reanchor_plain(data))
     return 0
 
@@ -2166,7 +2160,7 @@ def _cmd_brief(args) -> int:
 
 def _cmd_why(args) -> int:
     """History of pain for a path: every scar that anchors it, any status."""
-    store = _require_store(Path(args.path).resolve())
+    store = _require_store(args, Path(args.path).resolve())
     if store is None:
         return 1
     rel = str(Path(args.path).resolve().relative_to(store.root))
@@ -2185,8 +2179,7 @@ def _cmd_why(args) -> int:
         if not records:
             output.say(output.fmt("no recorded pain for {}", rel))
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _why_rich(rel, records), plain=plain)
+    output.render(data=data, tty=lambda: _why_rich(rel, records), plain=plain)
     return 0
 
 
@@ -2967,7 +2960,7 @@ def _cmd_stats(args) -> int:
     if getattr(args, "repo", None):
         return _stats_repo_set(records, log_path, args, window)
 
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
 
@@ -3030,14 +3023,13 @@ def _cmd_stats(args) -> int:
             output.say(output.fmt("  {}", line))
         for adv in data["advisories"]:
             output.say(output.fmt(
-                "advisory: #{} = {}% of firings, {}",
+                "  advisory: #{} = {}% of firings, {}",
                 adv['id'], int(adv['share'] * 100), adv['note']))
         output.say(output.fmt("  {}", RETRIEVAL_FLOOR_NOTE))
         output.say("  note: firing + violation counts, whether the agent honored an "
               "injected scar is unobservable from inside the hook")
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _stats_rich(data), plain=plain)
+    output.render(data=data, tty=lambda: _stats_rich(data), plain=plain)
     return 0
 
 
@@ -3085,8 +3077,7 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
               "two different scars")
         output.say(output.fmt("  {}", RETRIEVAL_FLOOR_NOTE))
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _stats_all_repos_rich(data, log_path), plain=plain)
+    output.render(data=data, tty=lambda: _stats_all_repos_rich(data, log_path), plain=plain)
     return 0
 
 
@@ -3141,8 +3132,7 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
         output.say("  note: scars are counted per (repo, id); ids are not merged "
               "across repos and rates are computed from pooled counts")
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=plain, plain=plain)
+    output.render(data=data, tty=plain, plain=plain)
     return 0
 
 
@@ -3157,7 +3147,7 @@ def _cmd_gc(args) -> int:
     from .hooks import _state_dir, firing_log_path, fp_log_path
     from . import gc as gc_mod
 
-    store = _require_store()
+    store = _require_store(args)
     if store is None:
         return 1
 
@@ -3184,7 +3174,7 @@ def _cmd_gc(args) -> int:
             "scar gc: {} {} stale marker(s) (older than {}d) in {}",
             verb, data['removed_markers'], args.days, state_dir))
         output.say(output.fmt(
-            "firing log: {} {} line(s) (kept newest {})",
+            "  firing log: {} {} line(s) (kept newest {})",
             fverb, dropped_firings, args.max_firings))
         output.say(output.fmt("  {} candidate(s) pending review", len(candidates)))
         for c in candidates:
@@ -3194,8 +3184,7 @@ def _cmd_gc(args) -> int:
         for line in _fp_log_lines(fp_log):
             output.say(output.fmt("  {}", line))
 
-    output.render(data=data, json_flag=getattr(args, "json", False),
-                  tty=lambda: _gc_rich(data, days=args.days,
+    output.render(data=data, tty=lambda: _gc_rich(data, days=args.days,
                                        max_firings=args.max_firings, state_dir=state_dir),
                   plain=plain)
     return 0
@@ -3224,8 +3213,7 @@ def _cmd_draft_check(args) -> int:
         data = {"triggered": result.triggered, **result.signal_counts()}
 
         if not result.triggered:
-            output.render(data=data, json_flag=getattr(args, "json", False),
-                          tty=lambda: None, plain=lambda: None)
+            output.render(data=data, tty=lambda: None, plain=lambda: None)
             return 0
 
         store = ScarStore.discover(repo)
@@ -3241,7 +3229,7 @@ def _cmd_draft_check(args) -> int:
         def tty():
             output.show(output.panel(text, title="scar draft-check", border_style="yellow"))
 
-        output.render(data=data, json_flag=getattr(args, "json", False), tty=tty, plain=plain)
+        output.render(data=data, tty=tty, plain=plain)
 
         if args.from_hook:
             draftcheck.touch_throttle(state_dir, repo)
@@ -3584,12 +3572,12 @@ def _harvest_write(repo: Path, args) -> int:
         output.say(output.fmt("  {}", name))
     if skipped_dead:
         output.say(output.fmt(
-            "skipped {} candidate(s) with no live tracked path (would be "
+            "  skipped {} candidate(s) with no live tracked path (would be "
             "orphans at birth): {}",
             len(skipped_dead), ', '.join(skipped_dead)))
     if skipped_existing:
         output.say(output.fmt(
-            "skipped {}, file(s) already exist: {}",
+            "  skipped {}, file(s) already exist: {}",
             len(skipped_existing), ', '.join(sorted(set(skipped_existing)))))
     if written:
         output.say("  next: review each draft, then `scar promote` it, or delete it")
@@ -3636,7 +3624,6 @@ def _cmd_harvest(args) -> int:
                 output.say(_harvest_line(key, c))
 
         output.render(data={"top": [{"section": k, **c} for k, c in top]},
-                      json_flag=False,
                       tty=lambda: _harvest_top_rich(repo.name, total, top),
                       plain=plain_top)
         return 0
@@ -3652,8 +3639,7 @@ def _cmd_harvest(args) -> int:
                 output.say(_harvest_line(key, c))
             output.say()
 
-    output.render(data=result, json_flag=False,
-                  tty=lambda: _harvest_rich(repo.name, total, result),
+    output.render(data=result, tty=lambda: _harvest_rich(repo.name, total, result),
                   plain=plain_all)
     return 0
 
@@ -3666,8 +3652,7 @@ def _cmd_agent_doctor(args) -> int:
         for line in lines:
             output.say(line)
 
-    output.render(data={"doctor": lines}, json_flag=False,
-                  tty=lambda: _agent_doctor_rich(lines), plain=plain)
+    output.render(data={"doctor": lines}, tty=lambda: _agent_doctor_rich(lines), plain=plain)
     return 0
 
 

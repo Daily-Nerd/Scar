@@ -38,12 +38,27 @@ def _leaves(parser, path=()):
             yield from _leaves(sub, path + (name,))
 
 
+_STDOUT_METHODS = {"write", "writelines", "buffer", "flush"}
+
+
+def _is_stdout(node):
+    """sys.stdout, or a bare name imported from sys."""
+    return ((isinstance(node, ast.Attribute) and node.attr == "stdout"
+             and isinstance(node.value, ast.Name) and node.value.id == "sys")
+            or (isinstance(node, ast.Name) and node.id == "stdout"))
+
+
 def _is_bare_stdout(node):
-    """print(...) with no file=, or sys.stdout used directly."""
+    """A write to stdout that does not go through scar.output: print() with no
+    file= or with file=sys.stdout, sys.stdout.write and friends, or importing
+    stdout from sys. Reading the terminal (sys.stdout.isatty) is not a write."""
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print":
-        return not any(k.arg == "file" for k in node.keywords)
-    return (isinstance(node, ast.Attribute) and node.attr == "stdout"
-            and isinstance(node.value, ast.Name) and node.value.id == "sys")
+        file = next((k.value for k in node.keywords if k.arg == "file"), None)
+        return file is None or _is_stdout(file)
+    if isinstance(node, ast.Attribute) and node.attr in _STDOUT_METHODS:
+        return _is_stdout(node.value)
+    return isinstance(node, ast.ImportFrom) and node.module == "sys" and any(
+        a.name == "stdout" for a in node.names)
 
 
 def _bare_stdout_writes(source):
@@ -68,14 +83,35 @@ def _reachable(functions, entry):
     return seen
 
 
-def _rich_reached(functions, entry):
-    """Lines where a handler reaches rich: any scar.output call but machine()."""
+def _output_aliases(source):
+    """How scar.output is spelled in a module: the names bound to the module,
+    and the names bound to one of its functions (other than machine)."""
+    modules, functions = {"output"}, {}
+    for n in ast.walk(ast.parse(source)):
+        if isinstance(n, ast.ImportFrom):
+            if (n.module or "").split(".")[-1] == "output":
+                for a in n.names:
+                    if a.name != "machine":
+                        functions[a.asname or a.name] = a.name
+            else:
+                modules.update(a.asname or a.name for a in n.names if a.name == "output")
+        elif isinstance(n, ast.Import):
+            modules.update(a.asname or a.name for a in n.names if a.name.endswith("output"))
+    return modules, functions
+
+
+def _rich_reached(functions, entry, source=CLI_SOURCE):
+    """Lines where a handler reaches rich: any scar.output call but machine(),
+    however output was imported."""
+    modules, direct = _output_aliases(source)
     found = []
     for name in sorted(_reachable(functions, entry)):
         for n in ast.walk(functions[name]):
             if (isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
-                    and n.value.id == "output" and n.attr != "machine"):
+                    and n.value.id in modules and n.attr != "machine"):
                 found.append((n.lineno, f"{name} reaches output.{n.attr}"))
+            elif isinstance(n, ast.Name) and n.id in direct:
+                found.append((n.lineno, f"{name} reaches output.{direct[n.id]}"))
     return found
 
 
@@ -205,3 +241,110 @@ def test_main_binds_the_declared_channel(capsys, tmp_path, monkeypatch):
 def test_the_resolved_channel_of_a_mixed_command(argv, expected):
     args = cli.build_parser().parse_args(argv)
     assert cli.resolve_channel(args) == expected
+
+
+# --- the guard covers the package, not only cli.py (#481) -----------------------
+
+PACKAGE = Path(cli.__file__).parent
+# Hot-path modules print the machine output themselves and must never import
+# rich, directly or through scar.output (AGENTS.md: the hook path is stdlib-only).
+MACHINE_MODULES = {"hooks", "cascade", "codex", "mcp"}
+# The one place stdout is written on purpose.
+OUTPUT_MODULE = "output"
+
+
+@pytest.mark.parametrize("src", [
+    'def h(a):\n    print("x", file=sys.stdout)\n',
+    'def h(a):\n    sys.stdout.write("x")\n',
+    'def h(a):\n    sys.stdout.buffer.write(b"x")\n',
+    'from sys import stdout\n',
+    'def h(a):\n    print("x", file=stdout)\n',
+])
+def test_the_guard_catches_every_way_to_write_stdout_bare(src):
+    assert _bare_stdout_writes(src)
+
+
+@pytest.mark.parametrize("src", [
+    'def h(a):\n    return sys.stdout.isatty()\n',
+    'def h(a):\n    print("e", file=sys.stderr)\n',
+])
+def test_the_guard_leaves_reading_the_terminal_and_stderr_alone(src):
+    assert not _bare_stdout_writes(src)
+
+
+@pytest.mark.parametrize("src", [
+    'from .output import say\ndef h(a):\n    say("x")\n',
+    'from . import output as o\ndef h(a):\n    o.say("x")\n',
+    'from .output import say as s\ndef h(a):\n    s("x")\n',
+    'import scar.output as o\ndef h(a):\n    o.show(1)\n',
+])
+def test_the_guard_resolves_how_output_was_imported(src):
+    assert _rich_reached(_functions(src), "h", source=src)
+
+
+def _modules():
+    return sorted(p for p in PACKAGE.glob("*.py") if p.stem != OUTPUT_MODULE)
+
+
+def test_no_human_module_writes_stdout_bare():
+    offences = []
+    for path in _modules():
+        if path.stem in MACHINE_MODULES:
+            continue
+        offences += [f"{path.name}:{n}: {why}"
+                     for n, why in _bare_stdout_writes(path.read_text(encoding="utf-8"))]
+    assert not offences, "\n".join(offences)
+
+
+def _imports_output_or_rich(source):
+    for n in ast.walk(ast.parse(source)):
+        if isinstance(n, ast.ImportFrom):
+            names = {a.name for a in n.names}
+            if (n.module or "").split(".")[-1] == OUTPUT_MODULE or OUTPUT_MODULE in names:
+                return True
+            if (n.module or "").split(".")[0] == "rich":
+                return True
+        if isinstance(n, ast.Import) and any(
+                a.name.split(".")[0] == "rich" or a.name.endswith(OUTPUT_MODULE) for a in n.names):
+            return True
+    return False
+
+
+def test_a_machine_module_never_imports_output_or_rich():
+    offenders = [p.name for p in _modules() if p.stem in MACHINE_MODULES
+                 and _imports_output_or_rich(p.read_text(encoding="utf-8"))]
+    assert not offenders, offenders
+
+
+def test_only_the_human_modules_import_output():
+    allowed = {"cli", "installer"}
+    offenders = [p.name for p in _modules() if p.stem not in allowed
+                 and _imports_output_or_rich(p.read_text(encoding="utf-8"))]
+    assert not offenders, offenders
+
+
+def test_the_machine_module_list_is_real():
+    assert {p.stem for p in _modules()} >= MACHINE_MODULES
+
+
+# --- scar 0008 end to end: FORCE_COLOR must not reach a pipe (#481) ---------------
+
+
+@pytest.mark.parametrize("argv", [["status"], ["lint"], ["gc"], ["hook", "status"],
+                                  ["skill", "status"], ["agent", "doctor"], ["orphan"]])
+def test_a_human_command_piped_through_a_colouring_console_prints_no_escape(
+        argv, tmp_path, monkeypatch, capsys):
+    import subprocess
+    from rich.console import Console
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cli.main(["init"])
+    capsys.readouterr()
+    monkeypatch.setattr(output, "console", Console(force_terminal=True, color_system="standard"))
+    monkeypatch.setattr(output, "is_tty", lambda: False)
+    cli.main(argv)
+    out = capsys.readouterr().out
+    assert out.strip()
+    assert "\x1b" not in out
