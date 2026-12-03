@@ -1,8 +1,12 @@
-"""The hook hot path stays stdlib-only (AGENTS.md), rich is for the human CLI.
+"""Importing these modules does not import rich (#481).
 
 installer.py is reached from the session-notice hook (precheck_installed) and
 also prints for the human `hook` / `skill` commands through scar.output, so
 importing scar.output must not import rich: the console is built on first use.
+This is a statement about the modules, not about the `scar hook <kind>`
+process: that goes through cli.py, which imports rich_argparse, so the process
+loads rich anyway (on main too). What it guarantees is that these modules add
+no rich import of their own to the hook path.
 """
 import subprocess
 import sys

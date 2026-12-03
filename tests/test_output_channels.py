@@ -348,3 +348,26 @@ def test_a_human_command_piped_through_a_colouring_console_prints_no_escape(
     out = capsys.readouterr().out
     assert out.strip()
     assert "\x1b" not in out
+
+
+# --- a scar whose text looks like emoji codes reaches a pipe as written (#481) -----
+
+
+def test_why_and_check_pipe_a_scar_with_emoji_like_text_unchanged(tmp_path, monkeypatch, capsys):
+    import subprocess
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
+    (tmp_path / "a.py").write_text("x = 1\n")
+    cli.main(["init"])
+    (tmp_path / ".scars" / "0001-a.deadend.md").write_text(
+        "---\nid: 1\ntype: deadend\ntitle: keep :fire: path alive\nseverity: medium\n"
+        "confidence: 0.8\ncreated: 2026-06-10\nauthors: [\"claude-code\"]\nanchors:\n"
+        "  - path: a.py\nevidence:\n  - commit: abc1234\nstatus: active\n---\n\n"
+        "body :fire: and :smile:\n")
+    capsys.readouterr()
+    for argv in (["why", "a.py"], ["check", "a.py"], ["status"]):
+        assert cli.main(argv) == 0
+        out = capsys.readouterr().out
+        assert ":fire:" in out, argv
+        assert "\U0001f525" not in out and "\U0001f604" not in out, argv

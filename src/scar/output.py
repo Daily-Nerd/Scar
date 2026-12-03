@@ -90,7 +90,10 @@ def render(
     tty: Callable[[], None],
     plain: Callable[[], None],
 ) -> None:
-    """Dispatch one command's output the 3 ways. ``data`` is the structured
+    """Dispatch one command's output the 3 ways. The machine branch is chosen
+    only by the bound channel (``bind``), never by an argument: a caller that
+    never bound one (a direct call from a test or a library) gets the human
+    branches. ``data`` is the structured
     object (only consumed by the JSON branch); ``tty`` and ``plain`` are
     zero-arg renderers that close over the shared console / legacy print lines."""
     if _bound == "machine":
@@ -112,6 +115,11 @@ def render(
 # * markup is only ever built with ``fmt()``, whose first argument is a literal
 #   written at the call site and whose values are data;
 # * ``Markup`` marks a fragment that is already safe to hand to rich.
+#
+# Emoji codes are the same hazard: rich turns ":fire:" into a picture while it
+# parses markup, and has no escape for it, so a title, a path or a slice such
+# as "a[0:x:2]" would change. Every parse here passes emoji=False. No template
+# in scar writes an emoji code, so nothing is lost.
 #
 # A value is never escaped with backslashes: that scheme breaks at the edges
 # (a trailing backslash or bracket combines with the literal that follows it).
@@ -189,7 +197,7 @@ def _render(value: Any, highlight: bool = False) -> Any:
         return value
     from rich.text import Text
 
-    text = Text.from_markup(value) if isinstance(value, Markup) else Text(value)
+    text = Text.from_markup(value, emoji=False) if isinstance(value, Markup) else Text(value)
     text.plain = text.plain.translate(_RESTORE)
     return _console().highlighter(text) if highlight else text
 
@@ -204,7 +212,7 @@ def _plain_text(value: Any) -> str:
         if isinstance(value, Markup):
             from rich.text import Text
 
-            value = Text.from_markup(value).plain
+            value = Text.from_markup(value, emoji=False).plain
         return value.translate(_RESTORE)
     return getattr(value, "plain", None) or str(value)
 

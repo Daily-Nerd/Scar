@@ -93,3 +93,30 @@ def test_say_still_colours_on_a_terminal(monkeypatch, capsys):
     monkeypatch.setattr(out, "is_tty", lambda: True)
     out.say(out.fmt("[red]x[/]"))
     assert "\x1b[" in buf.getvalue()
+
+
+# --- data is never markup and never an emoji code (#481, scar 0031) ----------------
+
+EMOJI_LIKE = [":fire:", "keep :fire: path alive", "body :smile: and :fire:", "a[0:x:2]",
+              "t:100:", "slice a[0:x:2] and t:100:", ":+1: :-1:"]
+
+
+@pytest.mark.parametrize("value", EMOJI_LIKE)
+def test_a_value_survives_fmt_off_a_terminal_without_emoji(colour_console, capsys, value):
+    colour_console.say(colour_console.fmt("{}", value))
+    assert capsys.readouterr().out == value + "\n"
+
+
+@pytest.mark.parametrize("value", EMOJI_LIKE)
+def test_a_value_survives_fmt_on_a_terminal_without_emoji(monkeypatch, value):
+    import io
+    import re
+    from scar import output as out
+    buf = io.StringIO()
+    monkeypatch.setattr(out, "console", Console(file=buf, force_terminal=True,
+                                                color_system="standard", width=200))
+    monkeypatch.setattr(out, "is_tty", lambda: True)
+    out.say(out.fmt("[red]label[/] {}", value))
+    out.show(out.panel(out.fmt("{}", value), title=out.fmt("{}", value)))
+    text = re.sub(r"\x1b\[[0-9;]*m", "", buf.getvalue())
+    assert text.count(value) == 3, text
