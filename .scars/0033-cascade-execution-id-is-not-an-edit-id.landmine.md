@@ -1,21 +1,24 @@
 ---
-id: 0
+id: 33
 type: landmine
 title: Cascade's execution_id is one agent turn, and using it as edit_id makes the log reader merge real edits
 severity: high
 confidence: 0.8
 created: 2026-12-01
 authors: ["claude-code"]
+promoted_by: Kibukx
+promoted_by_source: git-config-interactive
+promoted_from: candidates/cascade-execution-id-is-not-an-edit-id.md
 anchors:
   - path: src/scar/cascade.py
-violation: "get\(.execution_id"
 evidence:
   - issue: 310
   - issue: 250
 expires:
   condition: "Cascade hook payloads gain a documented per-tool-call identifier"
   review_after: 2027-06-01
-status: candidate
+violation: "get\(.execution_id"
+status: active
 ---
 
 Windsurf rows carry no `edit_id` (#310). The obvious fill is the Cascade

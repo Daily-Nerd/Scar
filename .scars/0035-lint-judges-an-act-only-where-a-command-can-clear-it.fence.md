@@ -1,11 +1,14 @@
 ---
-id: 0
+id: 35
 type: fence
 title: Lint judges a scar's act only for statuses a command can sign or move to signable; archived is skipped on purpose
 severity: medium
 confidence: 0.8
 created: 2026-12-01
 authors: ["claude-code"]
+promoted_by: Kibukx
+promoted_by_source: git-config-interactive
+promoted_from: candidates/lint-judges-an-act-only-where-a-command-can-clear-it.md
 anchors:
   - path: src/scar/model.py
   - path: src/scar/lint.py
@@ -16,7 +19,7 @@ evidence:
 expires:
   condition: "archived stops being terminal, or a command can sign an archived scar"
   review_after: 2027-12-01
-status: candidate
+status: active
 ---
 
 `downgrade_findings` skips the act checks (unreadable, stale, missing at or
