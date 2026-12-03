@@ -45,5 +45,8 @@ def _isolate_scar_state(tmp_path_factory, monkeypatch):
     """
     for name in [k for k in os.environ if k.startswith("SCAR_")]:
         monkeypatch.delenv(name, raising=False)
+    # Defense in depth: host detection takes its environment as an argument,
+    # but the installers still read CODEX_HOME at call time.
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.setenv("SCAR_STATE_DIR",
                        str(tmp_path_factory.mktemp("scar-state")))

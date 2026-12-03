@@ -1124,12 +1124,17 @@ def test_cascade_in_a_linked_worktree_uses_the_worktree_root(tmp_path, monkeypat
     assert not (wt / "sub" / ".windsurf").exists()
 
 
-def test_cascade_status_and_uninstall_outside_a_repo_touch_nothing(tmp_path, monkeypatch):
+def test_cascade_status_and_uninstall_outside_a_repo_touch_nothing(tmp_path, monkeypatch, capsys):
     loose = tmp_path / "loose"
     (loose / ".windsurf").mkdir(parents=True)
     ours = json.dumps({"hooks": {"pre_write_code": [{"command": "scar cascade-hook"}]}})
     (loose / ".windsurf" / "hooks.json").write_text(ours, encoding="utf-8")
     monkeypatch.chdir(loose)
+    here = Path.cwd()
     assert main(["hook", "status", "--runtime", "windsurf"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"[cascade] needs a git repo: {here} is not inside one, no cascade config to read."]
     assert main(["hook", "uninstall", "--runtime", "windsurf"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"[cascade] needs a git repo: {here} is not inside one, nothing to remove."]
     assert (loose / ".windsurf" / "hooks.json").read_text() == ours

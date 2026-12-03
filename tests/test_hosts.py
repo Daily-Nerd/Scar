@@ -46,15 +46,16 @@ def test_codex_home_env_is_spec_data_shared_with_the_installer(tmp_path, monkeyp
     custom = tmp_path / "elsewhere"
     custom.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(custom))
-    by = {h.name: h for h in hosts.detect_hosts(tmp_path, None, path_env=_nobin(tmp_path))}
+    by = {h.name: h for h in hosts.detect_hosts(
+        tmp_path, None, path_env=_nobin(tmp_path), env={"CODEX_HOME": str(custom)})}
     assert by["codex"].present and by["codex"].signal == str(custom)
     assert installer.codex_home() == custom
 
 
 def test_empty_codex_home_env_falls_back_to_the_home_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv("CODEX_HOME", "")
     (tmp_path / ".codex").mkdir()
-    by = {h.name: h for h in hosts.detect_hosts(tmp_path, None, path_env=_nobin(tmp_path))}
+    by = {h.name: h for h in hosts.detect_hosts(
+        tmp_path, None, path_env=_nobin(tmp_path), env={"CODEX_HOME": ""})}
     assert by["codex"].signal == str(tmp_path / ".codex")
 
 
@@ -190,7 +191,7 @@ def test_windsurf_accepts_a_worktree_dot_git_file(tmp_path):
     assert by["windsurf"].present and by["windsurf"].blocker is None
 
 
-def test_in_git_repo_false_when_resolve_raises_oserror(tmp_path, monkeypatch):
+def test_repo_root_none_when_resolve_raises_oserror(tmp_path, monkeypatch):
     # A path that cannot be resolved (e.g. a symlink loop) must read as "not
     # a git repo", not blow up the caller.
     def _boom(self):
@@ -339,8 +340,8 @@ def test_resolve_channels_settings_for_codex_when_hooks_owned(tmp_path, monkeypa
     monkeypatch.setattr(installer, "CLAUDE_DIR", claude)
     monkeypatch.setattr(installer, "SETTINGS", claude / "settings.json")
     monkeypatch.setattr(installer, "codex_hooks_present", lambda: True)
-    monkeypatch.setenv("CODEX_HOME", str(codex_dir))
-    found = hosts.detect_hosts(tmp_path, None, path_env=str(tmp_path))
+    found = hosts.detect_hosts(tmp_path, None, path_env=str(tmp_path),
+                               env={"CODEX_HOME": str(codex_dir)})
     by = {h.name: h for h in hosts.resolve_channels(found, claude_dir=claude, repo=None)}
     assert by["codex"].channel == "settings"
 
@@ -494,7 +495,7 @@ def test_all_flag_zero_candidates_reports_and_installs_nothing():
 
 
 def test_nested_cwd_counts_as_inside_the_git_repo(tmp_path, monkeypatch):
-    # in_git_repo walks up; checking only the cwd would block every subdir.
+    # repo_root walks up; checking only the cwd would block every subdir.
     from scar import installer
     home = tmp_path / "home"
     (home / ".codeium" / "windsurf").mkdir(parents=True)
@@ -554,3 +555,21 @@ def test_repo_root_of_a_linked_worktree_is_the_worktree_root(tmp_path):
     (wt / "deep").mkdir(parents=True)
     (wt / ".git").write_text("gitdir: /elsewhere/.git/worktrees/wt\n", encoding="utf-8")
     assert hosts.repo_root(wt / "deep") == wt.resolve()
+
+
+def test_detection_depends_only_on_the_env_argument(tmp_path, monkeypatch):
+    # The environment is an injected input like `home` and `path_env`: an
+    # ambient CODEX_HOME must neither leak in nor be needed.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    ambient = tmp_path / "ambient"
+    ambient.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(ambient))
+    kw = dict(path_env=_nobin(tmp_path))
+    with_env = {h.name: h for h in hosts.detect_hosts(
+        tmp_path, None, env={"CODEX_HOME": str(elsewhere)}, **kw)}
+    without = {h.name: h for h in hosts.detect_hosts(tmp_path, None, env={}, **kw)}
+    default = {h.name: h for h in hosts.detect_hosts(tmp_path, None, **kw)}
+    assert with_env["codex"].signal == str(elsewhere)
+    assert not without["codex"].present
+    assert not default["codex"].present

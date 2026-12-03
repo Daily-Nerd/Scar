@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Literal
+from collections.abc import Mapping
 
 
 @dataclass
@@ -122,9 +123,9 @@ def repo_root(start: Path) -> Path | None:
     return None
 
 
-def _signal(spec: _Spec, home: Path, which_path: str) -> str:
+def _signal(spec: _Spec, home: Path, which_path: str, env: Mapping[str, str]) -> str:
     """The install signal for one host, or "" when none. Home-scoped only."""
-    env_dir = os.environ.get(spec.home_env) if spec.home_env else None
+    env_dir = env.get(spec.home_env) if spec.home_env else None
     cfgs = [Path(env_dir)] if env_dir else [home / rel for rel in spec.home_dirs]
     for cfg in cfgs:
         if cfg.is_dir():
@@ -140,11 +141,16 @@ def detect_hosts(
     *,
     kind: str = "hook",
     path_env: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> list[Host]:
+    """Pure: every input is an argument. `env` is the environment mapping the
+    caller reads host variables from (the CLI passes os.environ); None means
+    an empty one, so an ambient variable can never change a result."""
+    environ = env if env is not None else {}
     which_path = path_env if path_env is not None else os.environ.get("PATH", "")
     found: list[Host] = []
     for spec in _SPECS:
-        signal = _signal(spec, home, which_path)
+        signal = _signal(spec, home, which_path, environ)
         wirable = spec.skill_ok if kind == "skill" else spec.hook_ok
         hint = None
         if not wirable:
