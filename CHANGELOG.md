@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.2](https://github.com/Daily-Nerd/Scar/compare/v0.37.1...v0.37.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **cli:** every command declares its output channel, and human output always goes through rich ([#482](https://github.com/Daily-Nerd/Scar/issues/482)) ([fa15524](https://github.com/Daily-Nerd/Scar/commit/fa155248575e9de42fd57cba4bee10cbb56a604e)), closes [#481](https://github.com/Daily-Nerd/Scar/issues/481)
+
 ## [0.37.1](https://github.com/Daily-Nerd/Scar/compare/v0.37.0...v0.37.1) (2026-12-02)
 
 
