@@ -339,3 +339,72 @@ def test_reanchor_apply_item_keys_and_types(tmp_path, monkeypatch, capsys):
     (refused,) = json.loads(capsys.readouterr().out)["refused"]
     assert {"scar_id", "reason", "touch_spent"} <= set(refused)
     assert isinstance(refused["scar_id"], int) and refused["touch_spent"] is False
+
+
+# SPEC §9.3 draft-check: the keys of EVERY path, not just the one the shared
+# fixture happens to reach. A skip object carries `triggered` (null when no
+# verdict was computed) and `reason` only; counts exist only when something
+# was analyzed. Equality on purpose: "counts absent when nothing was
+# analyzed" is a stated part of the contract.
+_COUNTS = {"revert_language", "revert_commits", "reset_hard", "churn"}
+
+
+def _run(work, *args):
+    subprocess.run(["git", "-C", str(work), *args], check=True, capture_output=True)
+
+
+def _draft_world(case, tmp_path, monkeypatch):
+    from scar import draftcheck
+    monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    argv = ["draft-check", "--json"]
+    if case == "not_git_repo":
+        return argv
+    _run(work, "init", "-q")
+    _run(work, "config", "user.email", "t@t.t")
+    _run(work, "config", "user.name", "t")
+    if case != "no_store":
+        init_scars(work)
+    (work / "a.py").write_text("1")
+    _run(work, "add", "-A")
+    _run(work, "commit", "-q", "-m",
+         "add a thing" if case == "not_triggered" else "revert the auth change")
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    if case == "throttled":
+        monkeypatch.setattr(draftcheck, "is_throttled", lambda *a, **k: True)
+        argv.append("--from-hook")
+    elif case == "error_before_verdict":
+        monkeypatch.setattr(draftcheck, "analyze", boom)
+    elif case == "error_after_verdict":
+        monkeypatch.setattr(draftcheck, "contract_text", boom)
+    return argv
+
+
+DRAFT_CHECK_PATH_KEYS = {
+    "not_git_repo": {"triggered", "reason"},
+    "throttled": {"triggered", "reason"},
+    "error_before_verdict": {"triggered", "reason"},
+    "no_store": {"triggered", "reason"} | _COUNTS,
+    "error_after_verdict": {"triggered", "reason"} | _COUNTS,
+    "not_triggered": {"triggered"} | _COUNTS,
+    "triggered": {"triggered", "message"} | _COUNTS,
+}
+
+
+@pytest.mark.parametrize("case", sorted(DRAFT_CHECK_PATH_KEYS))
+def test_draft_check_keys_on_every_path(case, tmp_path, monkeypatch, capsys):
+    argv = _draft_world(case, tmp_path, monkeypatch)
+    assert main(argv) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert set(data) == DRAFT_CHECK_PATH_KEYS[case]
+    if case in ("not_git_repo", "throttled", "error_before_verdict"):
+        assert data["triggered"] is None      # no verdict: never a confident false
+    else:
+        assert isinstance(data["triggered"], bool)
+        assert all(isinstance(data[k], int) for k in _COUNTS)
+    if "reason" in data:
+        assert data["reason"] in {"not_git_repo", "throttled", "no_store", "error"}

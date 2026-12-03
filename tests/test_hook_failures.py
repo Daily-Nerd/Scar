@@ -446,9 +446,94 @@ def _records(handler):
                for n in ast.walk(handler))
 
 
+def _suppress_catch_alls(source):
+    """Yield (function, call-node) for every broad `suppress(...)` call, wherever
+    it sits: a `with` item, an assignment (`q = suppress(Exception); with q:`),
+    an argument (`stack.enter_context(...)`, `partial(suppress, Exception)`).
+    It is a silent catch-all in another spelling: a handler cannot record what it
+    never sees, so unlike `except` it can never pass by calling
+    record_hook_failure.
+
+    Name resolution is file-wide, not scope-aware: an alias bound in one
+    function is also honoured in another, so a false positive is possible. It
+    fails loud (a named finding), never silent, which is the right direction.
+
+    Resolved statically, file-wide and by name: `import contextlib [as c]`,
+    `from contextlib import suppress [as q]` / `import *`, assignment aliases of
+    suppress (`quiet = suppress`) and of the exception class (`E = Exception`,
+    `builtins.Exception`, tuples and starred tuples holding one). Broad means
+    Exception or BaseException. NOT resolvable without running the code, and so
+    not claimed: a class or `suppress` arriving as a parameter or from another
+    module, getattr()/dict lookups, classes built at run time."""
+    tree = ast.parse(source)
+    ctx_mods, builtin_mods = set(), set()   # names bound to contextlib / builtins
+    suppress_names = set()                  # names bound to contextlib.suppress
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            ctx_mods |= {a.asname or a.name for a in node.names if a.name == "contextlib"}
+            builtin_mods |= {a.asname or a.name for a in node.names if a.name == "builtins"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "contextlib":
+            for a in node.names:
+                if a.name in ("suppress", "*"):
+                    suppress_names.add(a.asname or "suppress")
+    broad_names = {"Exception", "BaseException"}   # names bound to a broad class
+    broad_seqs = set()                              # names bound to a tuple/list of them
+
+    def is_suppress_ref(n):
+        return ((isinstance(n, ast.Name) and n.id in suppress_names)
+                or (isinstance(n, ast.Attribute) and n.attr == "suppress"
+                    and isinstance(n.value, ast.Name) and n.value.id in ctx_mods))
+
+    def is_broad(n):
+        if isinstance(n, ast.Starred):
+            return is_broad(n.value)
+        if isinstance(n, ast.Name):
+            return n.id in broad_names or n.id in broad_seqs
+        if isinstance(n, ast.Attribute):
+            return (n.attr in ("Exception", "BaseException")
+                    and isinstance(n.value, ast.Name) and n.value.id in builtin_mods)
+        if isinstance(n, (ast.Tuple, ast.List)):
+            return any(is_broad(e) for e in n.elts)
+        return False
+
+    assigns = [(t.id, node.value) for node in ast.walk(tree)
+               if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+               for t in (node.targets if isinstance(node, ast.Assign) else [node.target])
+               if isinstance(t, ast.Name)]
+    for _ in range(len(assigns) + 1):              # fixpoint over alias chains
+        before = (len(suppress_names), len(broad_names), len(broad_seqs))
+        for name, value in assigns:
+            if is_suppress_ref(value):
+                suppress_names.add(name)
+            elif isinstance(value, (ast.Tuple, ast.List)) and is_broad(value):
+                broad_seqs.add(name)
+            elif is_broad(value):
+                broad_names.add(name)
+        if before == (len(suppress_names), len(broad_names), len(broad_seqs)):
+            break
+
+    def flagged(call):
+        if is_suppress_ref(call.func):
+            return any(is_broad(a) for a in call.args)
+        # suppress handed to something else, with a broad class: partial(...)
+        return (any(is_suppress_ref(a) for a in call.args)
+                and any(is_broad(a) for a in call.args))
+
+    def walk(node, fn):
+        for child in ast.iter_child_nodes(node):
+            inner = (child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     else fn)
+            if isinstance(child, ast.Call) and flagged(child):
+                yield fn, child
+            yield from walk(child, inner)
+    yield from walk(tree, "<module>")
+
+
 def _unclassified(module, source):
-    return [(module, fn, h.lineno) for fn, h in _catch_alls(source)
-            if (module, fn) not in OUT_OF_SCOPE and not _records(h)]
+    return ([(module, fn, h.lineno) for fn, h in _catch_alls(source)
+             if (module, fn) not in OUT_OF_SCOPE and not _records(h)]
+            + [(module, fn, w.lineno) for fn, w in _suppress_catch_alls(source)
+               if (module, fn) not in OUT_OF_SCOPE])
 
 
 def test_every_catch_all_records_or_is_pinned_out_of_scope():
@@ -522,3 +607,62 @@ def test_entrypoint_fails_open_on_hostile_payload(argv, payload, repo, monkeypat
     assert main(argv) == 0  # no exception escapes, no block on garbage
     for row in _failures():  # anything swallowed was recorded under a real name
         assert row["hook"] in {a[-1] for a in ENTRYPOINTS}
+
+
+# ---------------------------------------------------------------------------
+# The guard sees `suppress` too: it is a silent catch-all in another spelling
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("source", [
+    "import contextlib\ndef f():\n    with contextlib.suppress(Exception):\n        pass\n",
+    "from contextlib import suppress\ndef f():\n    with suppress(Exception):\n        pass\n",
+    "from contextlib import suppress as quiet\ndef f():\n    with quiet(Exception):\n        pass\n",
+    "import contextlib as cl\ndef f():\n    with cl.suppress(BaseException):\n        pass\n",
+    "import contextlib\ndef f():\n    with contextlib.suppress(OSError, Exception):\n        pass\n",
+    "import contextlib\nasync def f():\n    async with contextlib.suppress(Exception):\n        pass\n",
+    # Not a With item: built first, entered later (the call is what is broad)
+    "import contextlib\ndef f():\n    q = contextlib.suppress(Exception)\n    with q:\n        pass\n",
+    "import contextlib\ndef f():\n    with ExitStack() as s:\n"
+    "        s.enter_context(contextlib.suppress(Exception))\n",
+    "from contextlib import suppress\ndef f():\n    return partial(suppress, Exception)\n",
+    # `suppress` itself aliased by assignment, then called
+    "from contextlib import suppress\nquiet = suppress\ndef f():\n    with quiet(Exception):\n        pass\n",
+    "import contextlib\nquiet = contextlib.suppress\ndef f():\n    with quiet(BaseException):\n        pass\n",
+    "from contextlib import suppress\na = suppress\nb = a\ndef f():\n    with b(Exception):\n        pass\n",
+    "from contextlib import *\ndef f():\n    with suppress(Exception):\n        pass\n",
+    # the exception class aliased, spelled via builtins, or hidden in a tuple
+    "from contextlib import suppress\nE = Exception\ndef f():\n    with suppress(E):\n        pass\n",
+    "from contextlib import suppress\ndef f():\n    E = BaseException\n    with suppress(E):\n        pass\n",
+    "from contextlib import suppress\nimport builtins\ndef f():\n    with suppress(builtins.Exception):\n        pass\n",
+    "from contextlib import suppress\nimport builtins as b\ndef f():\n    with suppress(b.BaseException):\n        pass\n",
+    "from contextlib import suppress\ndef f():\n    with suppress(*(Exception,)):\n        pass\n",
+    "from contextlib import suppress\nBROAD = (OSError, Exception)\ndef f():\n    with suppress(*BROAD):\n        pass\n",
+    "from contextlib import suppress\ndef f():\n    with suppress((OSError, Exception)):\n        pass\n",
+])
+def test_the_guard_flags_a_suppress_catch_all(source):
+    assert [fn for _m, fn, _l in _unclassified("x.py", source)] == ["f"]
+
+
+@pytest.mark.parametrize("source", [
+    "import contextlib\ndef f():\n    with contextlib.suppress(OSError):\n        pass\n",
+    "from contextlib import suppress\ndef f():\n    with suppress(FileNotFoundError, ValueError):\n        pass\n",
+    "def suppress(x):\n    return x\ndef f():\n    with suppress(Exception):\n        pass\n",
+    "import contextlib\nE = OSError\ndef f():\n    with contextlib.suppress(E):\n        pass\n",
+    "from contextlib import suppress\nquiet = suppress\ndef f():\n    with quiet(OSError):\n        pass\n",
+    "from contextlib import suppress\nimport builtins\ndef f():\n    with suppress(builtins.OSError, *(KeyError,)):\n        pass\n",
+    "def suppress(*a):\n    return a\nquiet = suppress\ndef f():\n    return quiet(Exception)\n",
+])
+def test_the_guard_leaves_a_narrow_suppress_alone(source):
+    assert _unclassified("x.py", source) == []
+
+
+# What no static guard can resolve, stated rather than claimed: the class or
+# `suppress` arriving as a function parameter or an import from another module
+# (`from .errors import BROAD`), a lookup through getattr()/a dict
+# (`getattr(contextlib, "suppress")(Exception)`), or an exception class built at
+# run time. None of these appears in src/; a reviewer catches them, this guard
+# does not pretend to. Pinned so nobody reads the list above as complete.
+def test_the_guard_does_not_claim_dynamic_forms():
+    dynamic = ("import contextlib\ndef f(broad):\n    with contextlib.suppress(broad):\n"
+               "        pass\n")
+    assert _unclassified("x.py", dynamic) == []

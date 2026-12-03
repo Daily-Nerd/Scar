@@ -82,7 +82,10 @@ def repo_toplevel(start: Path) -> Path | None:
     """The repo's working-tree root, or None when *start* is not inside a git
     repo (or git itself is unusable there), the one non-git-degrades-silently
     check every other function here assumes has already passed."""
-    proc = _git(start, "rev-parse", "--show-toplevel")
+    try:
+        proc = _git(start, "rev-parse", "--show-toplevel")
+    except OSError:
+        return None  # git is not installed or not runnable: "git unusable here"
     if proc.returncode != 0:
         return None
     out = proc.stdout.strip()
