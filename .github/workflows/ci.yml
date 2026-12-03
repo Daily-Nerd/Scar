@@ -160,7 +160,7 @@ jobs:
   #  - review-queue: true. Its sync step creates labels and creates, edits and
   #    closes an issue, and a pull request must not write. The weekly run in
   #    scar-review-queue.yml covers it after merge.
-  #  - scar-version (PyPI install). It needs a published release, so it cannot
+  #  - The PyPI install mode (the pinned-version input). It needs a published release, so it cannot
   #    test the code under review, and it adds network flakiness to every PR.
   #    The install spec is chosen in one place (the `source` job in scar.yml),
   #    which both modes pass through; only the `scar-cli==X` string itself is
