@@ -6,6 +6,7 @@ from a flag. The invocations are derived from the registry: every way a
 command's ``machine_when`` can come true, so a command added later is covered.
 """
 import argparse
+import contextlib
 import io
 import json
 import subprocess
@@ -158,20 +159,36 @@ def _widen(argv):
     return out
 
 
+def _canonical(argv):
+    """An invocation by its positionals and its option groups (a flag with its
+    value), so the same flags in another order count once."""
+    head, groups = [], []
+    for tok in argv:
+        if tok.startswith("--"):
+            groups.append([tok])
+        elif groups:
+            groups[-1].append(tok)
+        else:
+            head.append(tok)
+    return tuple(head), frozenset(tuple(g) for g in groups)
+
+
 def _refusal_argvs():
-    seen = []
+    seen = {}
     for argv in INVOCATIONS:
         if argv[0] == "draft-check" or not any(f in argv for f in MACHINE_FLAGS):
             continue
         # two steps, so a flag next to a value (--apply with --id 999999) is reached
         for v in [w for step in _widen(argv) for w in _widen(step)]:
-            if v not in seen:
+            key = _canonical(v)
+            if key not in seen:
                 try:
-                    cli.build_parser().parse_args(v)
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        cli.build_parser().parse_args(v)
                 except SystemExit:
                     continue    # argparse owns this one: usage on stderr, exit 2
-                seen.append(v)
-    return seen
+                seen[key] = v
+    return list(seen.values())
 
 
 REFUSAL_ARGVS = _refusal_argvs()
@@ -205,6 +222,7 @@ def test_a_mixed_command_refusal_is_machine_output_with_the_human_exit_code(
     rc = cli.main(argv)               # a ChannelError would propagate from here
     out, err = capsys.readouterr()
     assert "Traceback" not in err and "ChannelError" not in err
+    assert rc == 0 or err == ""       # SPEC 9.6: a refusal leaves stderr empty
     assert "\x1b" not in out
     if "--review-queue" not in argv:
         json.loads(out)               # exactly one JSON document, refusal or result

@@ -3247,9 +3247,9 @@ def _cmd_draft_check(args) -> int:
         # the hook gets none so it never pollutes a commit.
         record_hook_failure("draft-check", exc)
         if not args.from_hook:
-            print(f"scar draft-check: internal error ({type(exc).__name__}: "
-                  f"{str(exc)[:200]}), recorded in {hook_failures_path()}; "
-                  "exit code stays 0", file=sys.stderr)
+            output.diagnostic(f"scar draft-check: internal error ({type(exc).__name__}: "
+                              f"{str(exc)[:200]}), recorded in {hook_failures_path()}; "
+                              "exit code stays 0")
         return 0
 
 

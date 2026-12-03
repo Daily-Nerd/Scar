@@ -452,7 +452,9 @@ covers a missing `.scars/`, git unavailable, a required argument left out
 not eligible, a refused transition, and a bad `stats` window (`--since` /
 `--until` not a date, or `--since` after `--until`; a person still reads those
 two on stderr). The guaranteed keys above are those of a successful run, so a
-consumer checks for `error` first.
+consumer checks for `error` first. A diagnostic line a command writes to stderr
+on an exit-0 path (`output.diagnostic`) is neither output nor a refusal:
+consumers ignore stderr, and stdout carries the contract.
 
 ### 9.7 A demotion says why
 

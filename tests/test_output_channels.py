@@ -169,16 +169,16 @@ def test_a_machine_command_never_reaches_rich():
 # or reached as ``mod.fn``), outside those two human-only roles it fails on any
 # ``print(...)``, any ``sys.stdout`` / ``sys.stderr`` write, ``sys.exit``, and
 # any ``say`` / ``show`` / ``_console`` / ``console`` reached through
-# ``scar.output`` however it was imported or aliased (``o = output``).
+# ``scar.output`` however it was imported or aliased (``o = output``), and
+# ``raise SystemExit``. ``output.diagnostic`` (advisory stderr) is the one
+# allowed writer. Not caught, left to the runtime matrix: ``getattr(output,
+# "say")``, ``p = print``, ``builtins.print``, ``os.write(2, ...)``, methods.
 # What stays runtime-only: it cannot know whether ``_refuse`` itself is given a
 # sensible message, whether a handler returns the human path's exit code, or
 # writes through a helper in another module; tests/test_channel_no_store.py runs
 # every refusal the parser lets through, in three repo states, for those.
 
 _HUMAN_WRITERS = {"say", "show", "_console", "console"}
-# A stderr diagnostic that exits 0 is advisory, not a refusal (#117); draft-check's
-# output paths belong to #489. Remove this entry when that lands.
-_ADVISORY_STDERR = {"_cmd_draft_check"}
 
 
 def _render_roles(fn, aliases):
@@ -219,6 +219,9 @@ def _machine_branch_writes(functions, entry, predicate="", source=CLI_SOURCE):
         fn = functions[name]
         aliases = _output_names(fn, modules)
         role_names, role_lambdas = _render_roles(fn, aliases)
+        streams = {t.id for n in ast.walk(fn) if isinstance(n, ast.Assign)
+                   and isinstance(n.value, ast.Attribute) and n.value.attr in ("stdout", "stderr")
+                   for t in n.targets if isinstance(t, ast.Name)}
 
         def visit(node):
             if isinstance(node, ast.Lambda) and id(node) in role_lambdas:
@@ -240,16 +243,18 @@ def _machine_branch_writes(functions, entry, predicate="", source=CLI_SOURCE):
             if isinstance(node, ast.Call):
                 f = node.func
                 if isinstance(f, ast.Name) and f.id == "print":
-                    if not (name in _ADVISORY_STDERR and any(
-                            k.arg == "file" and getattr(k.value, "attr", "") == "stderr"
-                            for k in node.keywords)):
-                        found.append((line, f"{name}: print outside the human branch"))
+                    found.append((line, f"{name}: print outside the human branch"))
                 elif (isinstance(f, ast.Attribute) and f.attr == "exit"
                       and getattr(f.value, "id", "") == "sys"):
                     found.append((line, f"{name}: sys.exit"))
                 elif (isinstance(f, ast.Attribute) and f.attr in ("write", "writelines")
-                      and isinstance(f.value, ast.Attribute) and f.value.attr in ("stdout", "stderr")):
-                    found.append((line, f"{name}: direct {f.value.attr} write"))
+                      and ((isinstance(f.value, ast.Attribute)
+                            and f.value.attr in ("stdout", "stderr"))
+                           or (isinstance(f.value, ast.Name) and f.value.id in streams))):
+                    found.append((line, f"{name}: direct stream write"))
+            if (isinstance(node, ast.Raise) and isinstance(node.exc, (ast.Name, ast.Call))
+                    and getattr(getattr(node.exc, "func", node.exc), "id", "") == "SystemExit"):
+                found.append((line, f"{name}: raise SystemExit"))
             if (isinstance(node, ast.Attribute) and node.attr in _HUMAN_WRITERS
                     and isinstance(node.value, ast.Name) and node.value.id in aliases):
                 found.append((line, f"{name}: output.{node.attr} outside the human branch"))
@@ -277,7 +282,11 @@ def test_a_mixed_command_refuses_only_through_the_channel_aware_helper():
         offences += [f"scar {' '.join(path)}: line {n}: {why}"
                      for n, why in _machine_branch_writes(
                          functions, p.get_default("func").__name__, when.__name__)]
-    assert not offences, "\n".join(offences)
+    assert not offences, (
+        "a machine_when command must not write on its own; use _refuse(args, msg) for a "
+        "refusal, output.diagnostic(text) for an advisory line on stderr, and output.say/"
+        "show only inside the tty=/plain= closures given to output.render:\n"
+        + "\n".join(offences))
 
 
 def _mixed(src, predicate=""):
@@ -301,6 +310,10 @@ def _mixed(src, predicate=""):
     "def h(args):\n    sys.stderr.write('no')\n    return 1\n",
     "def h(args):\n    sys.stdout.write('no')\n    return 1\n",
     "def h(args):\n    sys.exit(1)\n",
+    "def h(args):\n    raise SystemExit(1)\n",
+    "def h(args):\n    err = sys.stderr\n    err.write('no')\n    return 1\n",
+    # draft-check is no longer a name the guard knows: a raw stderr line fails there too
+    "def _cmd_draft_check(args):\n    print('e', file=sys.stderr)\n    return 1\n",
     # the shared console, bypassing say
     "def h(args):\n    output._console().print('no')\n    return 1\n",
     # a helper reached as an attribute, as a callback argument, or by a nested call
@@ -314,7 +327,8 @@ def _mixed(src, predicate=""):
     "from .output import say\ndef h(args):\n    say('x')\n    return 1\n",
 ])
 def test_the_mixed_guard_catches(src):
-    assert _mixed(src)
+    entry = "_cmd_draft_check" if "_cmd_draft_check" in src else "h"
+    assert _machine_branch_writes(_functions(src), entry, source=src)
 
 
 @pytest.mark.parametrize("src", [
@@ -326,15 +340,14 @@ def test_the_mixed_guard_catches(src):
     "    output.render(data={}, tty=plain, plain=plain)\n    return 0\n",
     # the machine writer and the refusal owner
     "def h(args):\n    output.machine('{}')\n    return _refuse(args, 'no')\n",
-    # a stderr diagnostic that exits 0 stays out of draft-check's way
-    "def _cmd_draft_check(args):\n    print('e', file=sys.stderr)\n    return 0\n",
+    # the one owner of an advisory line on stderr
+    "def h(args):\n    output.diagnostic('e')\n    return 0\n",
     # the branch a predicate keeps human
     "def h(args):\n    if not when(args):\n        return life(args)\n    return 0\n"
     "def life(args):\n    output.say('x')\n    return 1\n",
 ])
 def test_the_mixed_guard_leaves_the_human_roles_alone(src):
-    entry = "_cmd_draft_check" if "_cmd_draft_check" in src else "h"
-    assert not _machine_branch_writes(_functions(src), entry, "when", source=src)
+    assert not _machine_branch_writes(_functions(src), "h", "when", source=src)
 
 
 def test_every_handler_is_found_in_cli():
@@ -554,3 +567,20 @@ def test_why_and_check_pipe_a_scar_with_emoji_like_text_unchanged(tmp_path, monk
         out = capsys.readouterr().out
         assert ":fire:" in out, argv
         assert "\U0001f525" not in out and "\U0001f604" not in out, argv
+
+
+# --- output.diagnostic: advisory text for stderr, on either channel (#494) ----------
+
+
+@pytest.mark.parametrize("channel", [None, "human", "machine"])
+def test_a_diagnostic_goes_to_stderr_only_on_any_channel(channel, capsys):
+    output.bind(channel)
+    output.diagnostic("careful")
+    out, err = capsys.readouterr()
+    assert (out, err) == ("", "careful\n")
+
+
+def test_a_diagnostic_is_dropped_when_there_is_no_stderr(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stderr", None)
+    output.diagnostic("careful")
+    assert capsys.readouterr().out == ""
