@@ -151,7 +151,10 @@ def _widen(argv):
             out.append(argv + [a.option_strings[0]])
         if (a.option_strings and isinstance(a, argparse._StoreAction)
                 and a.option_strings[0] not in argv and a.choices is None):
-            out.append(argv + [a.option_strings[0], "!bad"])
+            # argparse rejects a non-number for an int option, so a number the
+            # handler may refuse (zero, negative, an id nothing carries) is tried.
+            for value in (("0", "-1", "999999") if a.type is int else ("!bad",)):
+                out.append(argv + [a.option_strings[0], value])
     return out
 
 
@@ -160,7 +163,8 @@ def _refusal_argvs():
     for argv in INVOCATIONS:
         if argv[0] == "draft-check" or not any(f in argv for f in MACHINE_FLAGS):
             continue
-        for v in _widen(argv):
+        # two steps, so a flag next to a value (--apply with --id 999999) is reached
+        for v in [w for step in _widen(argv) for w in _widen(step)]:
             if v not in seen:
                 try:
                     cli.build_parser().parse_args(v)
