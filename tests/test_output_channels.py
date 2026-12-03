@@ -154,6 +154,131 @@ def test_a_machine_command_never_reaches_rich():
     assert not offences, "\n".join(offences)
 
 
+# --- a mixed command refuses through one owner (#494) ---------------------------
+#
+# A handler with ``machine_when`` runs on either channel, so a message it writes
+# straight to the human writer raises ChannelError the day a flag flips the
+# channel. Only the code that runs on the human branch may use say / show: the
+# closures handed to ``output.render`` (``plain`` / ``tty``) and, for ``hook``,
+# the branch guarded by the predicate itself. Everything else, refusals above
+# all, goes through ``_refuse``, which reads the bound channel. A refusal that
+# is written to stderr leaves a machine reader with an empty stdout, so it
+# counts too. tests/test_channel_no_store.py runs the refusals for real.
+
+
+def _is_output_call(node):
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "output"
+            and node.func.attr in ("say", "show"))
+
+
+def _is_stderr_print(node):
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "print"):
+        return False
+    file = next((k.value for k in node.keywords if k.arg == "file"), None)
+    return (isinstance(file, ast.Attribute) and file.attr == "stderr")
+
+
+def _returns_nonzero(stmt):
+    return (isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Constant)
+            and stmt.value.value not in (0, None))
+
+
+def _machine_branch_writes(functions, entry, predicate="", refusal="_refuse"):
+    """Writes to the human channel (say / show) or refusals on stderr that a
+    mixed handler makes outside its human-only code: nested defs and lambdas
+    (the render closures) are skipped, as is the body of ``if not <predicate>``;
+    module-level functions it calls directly are followed."""
+    found, seen, todo = [], set(), [entry]
+    while todo:
+        name = todo.pop()
+        if name in seen or name == refusal or name not in functions:
+            continue
+        seen.add(name)
+
+        def walk(stmts):
+            for i, stmt in enumerate(stmts):
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if (isinstance(stmt, ast.If) and isinstance(stmt.test, ast.UnaryOp)
+                        and isinstance(stmt.test.op, ast.Not)
+                        and isinstance(stmt.test.operand, ast.Call)
+                        and getattr(stmt.test.operand.func, "id", None) == predicate):
+                    walk(stmt.orelse)
+                    continue
+                blocks = [getattr(stmt, f) for f in ("body", "orelse", "finalbody")
+                          if isinstance(getattr(stmt, f, None), list)]
+                blocks += [h.body for h in getattr(stmt, "handlers", [])]
+                shallow = [n for f, v in ast.iter_fields(stmt)
+                           if not isinstance(v, list) or f not in ("body", "orelse", "finalbody", "handlers")
+                           for n in (v if isinstance(v, list) else [v]) if isinstance(n, ast.AST)]
+                for top in shallow:
+                    for n in _walk_no_closures(top):
+                        if _is_output_call(n):
+                            found.append((n.lineno, f"{name}: output.{n.func.attr} outside the human branch"))
+                        elif (_is_stderr_print(n) and i + 1 < len(stmts)
+                              and _returns_nonzero(stmts[i + 1])):
+                            found.append((n.lineno, f"{name}: refusal on stderr"))
+                        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+                            todo.append(n.func.id)
+                for b in blocks:
+                    walk(b)
+
+        walk(functions[name].body)
+    return found
+
+
+def _walk_no_closures(node):
+    yield node
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.Lambda, ast.FunctionDef)):
+            continue
+        yield from _walk_no_closures(child)
+
+
+def test_a_mixed_command_refuses_only_through_the_channel_aware_helper():
+    functions = _functions(CLI_SOURCE)
+    offences = []
+    for path, p in _leaves(cli.build_parser()):
+        when = p.get_default("machine_when")
+        if when is None:
+            continue
+        offences += [f"scar {' '.join(path)}: line {n}: {why}"
+                     for n, why in _machine_branch_writes(
+                         functions, p.get_default("func").__name__, when.__name__)]
+    assert not offences, "\n".join(offences)
+
+
+def test_the_mixed_guard_catches_an_inline_refusal():
+    src = ("def h(args):\n    if not args.path:\n        output.say('no')\n        return 1\n")
+    assert _machine_branch_writes(_functions(src), "h")
+
+
+def test_the_mixed_guard_catches_a_refusal_on_stderr():
+    src = ("def h(args):\n    print('no', file=sys.stderr)\n    return 1\n")
+    assert _machine_branch_writes(_functions(src), "h")
+
+
+def test_the_mixed_guard_follows_a_helper_the_handler_calls_directly():
+    src = ("def h(args):\n    return helper()\n"
+           "def helper():\n    output.say('x')\n    return 1\n")
+    assert _machine_branch_writes(_functions(src), "h")
+
+
+def test_the_mixed_guard_leaves_the_human_branch_alone():
+    src = ("def h(args):\n    def plain():\n        output.say('x')\n"
+           "    output.render(data={}, tty=plain, plain=lambda: output.say('y'))\n"
+           "    return _refuse(args, 'no')\n")
+    assert not _machine_branch_writes(_functions(src), "h")
+
+
+def test_the_mixed_guard_skips_the_branch_a_predicate_keeps_human():
+    src = ("def h(args):\n    if not when(args):\n        return life(args)\n    return 0\n"
+           "def life(args):\n    output.say('x')\n    return 1\n")
+    assert not _machine_branch_writes(_functions(src), "h", "when")
+
+
 def test_every_handler_is_found_in_cli():
     functions = _functions(CLI_SOURCE)
     for path, p in _leaves(cli.build_parser()):
