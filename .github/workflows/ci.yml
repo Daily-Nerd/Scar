@@ -147,6 +147,37 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fake-home"
           HOME="$RUNNER_TEMP/fake-home" uv run pytest tests/test_conformance_round_trip.py -q -rs
 
+  # The reusable workflow consumers call, run the way a consumer calls it, at
+  # the ref under review (#488). Until this job existed nothing on a pull
+  # request ran scar.yml, so a broken edit merged and shipped with the next tag
+  # to every consumer that bumps its pin. A local `uses:` resolves to the PR's
+  # merge commit, and from-checkout installs that same source.
+  #
+  # Two legs: the defaults, and sweep: true (the optional second step). Matrix
+  # legs are supported for reusable-workflow jobs.
+  #
+  # Deliberately not exercised here:
+  #  - review-queue: true. Its sync step creates labels and creates, edits and
+  #    closes an issue, and a pull request must not write. The weekly run in
+  #    scar-review-queue.yml covers it after merge.
+  #  - The PyPI install mode (the pinned-version input). It needs a published release, so it cannot
+  #    test the code under review, and it adds network flakiness to every PR.
+  #    The install spec is chosen in one place (the `source` job in scar.yml),
+  #    which both modes pass through; only the `scar-cli==X` string itself is
+  #    untested until a consumer or a release check runs it.
+  scar-workflow:
+    name: scar.yml (sweep=${{ matrix.sweep }})
+    strategy:
+      fail-fast: false
+      matrix:
+        sweep: [false, true]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/scar.yml
+    with:
+      from-checkout: true
+      sweep: ${{ matrix.sweep }}
+
   # Aggregator. Branch protection requires the context "Tests + scar lint", so
   # that name must survive: renaming it would leave every PR waiting on a check
   # that no longer exists, and giving both matrix legs the same name would let a
@@ -155,7 +186,7 @@ jobs:
   # required check can be treated as satisfied.
   test:
     name: Tests + scar lint
-    needs: [matrix-tests, lint, conformance]
+    needs: [matrix-tests, lint, conformance, scar-workflow]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -164,5 +195,6 @@ jobs:
           tests="${{ needs.matrix-tests.result }}"
           lint="${{ needs.lint.result }}"
           conformance="${{ needs.conformance.result }}"
-          echo "matrix-tests: $tests / lint: $lint / conformance: $conformance"
-          [ "$tests" = "success" ] && [ "$lint" = "success" ] && [ "$conformance" = "success" ] || exit 1
+          scarwf="${{ needs.scar-workflow.result }}"
+          echo "matrix-tests: $tests / lint: $lint / conformance: $conformance / scar-workflow: $scarwf"
+          [ "$tests" = "success" ] && [ "$lint" = "success" ] && [ "$conformance" = "success" ] && [ "$scarwf" = "success" ] || exit 1
