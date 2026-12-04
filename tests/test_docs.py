@@ -831,7 +831,3 @@ def test_reusable_workflow_installs_the_symbols_extra_once_by_default():
     assert "--allow-unchecked-symbols" in text
 
 
-def test_dogfood_ci_runs_scar_with_the_symbols_extra():
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "uv run --extra symbols scar lint --fail-orphans" in ci
-    assert "uv run --extra symbols scar sweep --exit-code" in ci

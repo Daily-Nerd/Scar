@@ -45,6 +45,8 @@ from .orphan import (
     detect_symbol_drift,
     still_orphaned,
     unchecked_symbol_scars,
+    unchecked_symbol_verdicts,
+    UncheckedVerdicts,
 )
 from .reanchor import (
     dead_symbol_anchors,
@@ -202,11 +204,12 @@ def _partial_rot_reason(finding) -> str:
             + _violation_migration_hint(finding))
 
 
-def _symbols_unchecked_text(ids) -> str:
+def _symbols_unchecked_text(ids, files=()) -> str:
     """One-per-run note that orphan detection kept symbol-anchored scars alive
     without checking them (#337). The per-file lint warning already says to
-    install the extra; this says what orphan detection did about it."""
-    listed = ", ".join(f"#{i}" for i in ids)
+    install the extra; this says what orphan detection did about it. A scar
+    without an id is named by its file (#492)."""
+    listed = ", ".join([f"#{i}" for i in ids] + list(files))
     return (f"orphan detection could not check the symbol anchors of scar(s) "
             f"{listed} without the [symbols] extra, so it counted them as live")
 
@@ -463,9 +466,11 @@ def _lint_report(data: dict) -> _Report:
     for h in data["reverse_hints"]:
         lines.append(f"HINT: scar #{h['id']} is marked orphaned but its anchors live "
                      f"again; run scar reactivate {h['id']} --reason ... to make it fire again")
-    if data["symbols_unchecked"]:
+    if data["symbols_unchecked"] or data.get("symbols_unchecked_files"):
         lines.append("HINT symbols-unchecked: "
-                     + _symbols_unchecked_text(data["symbols_unchecked"]))
+                     + _symbols_unchecked_text(
+                         data["symbols_unchecked"],
+                         data.get("symbols_unchecked_files", [])))
     # firing-count review (#274): the count is the signal, so print it
     # even though the scar is otherwise healthy.
     for r in data["firing_review"]:
@@ -769,6 +774,10 @@ def _review_queue_markdown(store, data: dict) -> str:
         add(ue["scar_id"], "evidence commit unreachable", "scar why <path>")
     for r in data["revivals"]:
         add(r["scar_id"], "archived but revives_if matches again", "scar why <path>")
+    for g in data.get("gates_refused", []):
+        for sid in g["scar_ids"]:
+            add(sid, f"--{g['gate']} cannot judge it without the [symbols] extra",
+                "scar-cli[symbols]", " or pass --allow-unchecked-symbols")
     for rd in data["review_due"]:
         add(rd["id"], f"review_after {rd['review_after']} passed",
             f"scar archive {rd['id']} --reason \"...\"", " or bump review_after")
@@ -813,6 +822,33 @@ def _review_queue_markdown(store, data: dict) -> str:
 
 # Under GitHub's 65536-character issue body cap, with headroom.
 _QUEUE_BODY_LIMIT = 65000
+
+
+def _lint_gates_refused(args, verdicts) -> list[dict]:
+    """The gates this run must refuse to judge (#492), one entry per gate, each
+    naming the scars whose verdict rests on symbol anchors nobody could check.
+    A gate that was not asked for, or that --allow-unchecked-symbols released,
+    never refuses. The predicate belongs to orphan.py; this only formats it."""
+    if getattr(args, "allow_unchecked_symbols", False):
+        return []
+    asked = (("fail-orphans", getattr(args, "fail_orphans", False), verdicts.orphans,
+              "the orphan verdict"),
+             ("fail-partial-rot", getattr(args, "fail_partial_rot", False),
+              verdicts.partial_rot, "the partial-rot verdict"))
+    refused = []
+    for gate, on, scars, what in asked:
+        if on and scars:
+            refused.append({
+                "gate": gate,
+                "scar_ids": [u.scar_id for u in scars if u.scar_id is not None],
+                "files": [u.file for u in scars],
+                "reason": (f"cannot judge {what} of scar(s) "
+                           + ", ".join(u.label for u in scars)
+                           + " without the [symbols] extra. Install it "
+                           "(scar-cli[symbols]) or pass --allow-unchecked-symbols "
+                           "to count their symbol anchors as live."),
+            })
+    return refused
 
 
 def _cmd_lint(args) -> int:
@@ -912,11 +948,12 @@ def _cmd_lint(args) -> int:
     ctx = _repo_context(store)
     if ctx is None:
         orphans, partial, reverse_hints, drift, revivals = [], [], [], [], []
-        symbols_unchecked = []
+        unchecked, verdicts = [], UncheckedVerdicts()
     else:
         # Without the [symbols] extra, orphan detection keeps symbol-anchored
         # scars alive unchecked (#337); say so once for the run.
-        symbols_unchecked = unchecked_symbol_scars(store)
+        unchecked = unchecked_symbol_scars(store)
+        verdicts = unchecked_symbol_verdicts(store, ctx)
         orphans = detect_orphans(store, ctx, repo=store.root)
         partial = detect_partial_rot(store, ctx, repo=store.root)
         revivals = detect_revivals(store, ctx)
@@ -1054,6 +1091,8 @@ def _cmd_lint(args) -> int:
     if shallow:
         unreachable = []
 
+    gates_refused = _lint_gates_refused(args, verdicts)
+
     data = {
         "files": len(files),
         "findings": [{"file": rel, "level": fi.level, "message": fi.message}
@@ -1066,7 +1105,9 @@ def _cmd_lint(args) -> int:
                           "sha": d.sha, "similarity": d.similarity} for d in drift],
         "revivals": [{"scar_id": r.scar_id, "predicate": r.predicate} for r in revivals],
         "reverse_hints": [{"id": s.id} for s in reverse_hints],
-        "symbols_unchecked": symbols_unchecked,
+        "symbols_unchecked": [u.scar_id for u in unchecked if u.scar_id is not None],
+        "symbols_unchecked_files": [u.file for u in unchecked if u.scar_id is None],
+        "gates_refused": gates_refused,
         "firing_review": [{"scar_id": r.scar_id, "count": r.count,
                            "threshold": r.threshold, "since": r.since,
                            "undated": r.undated, "reason": r.reason()}
@@ -1099,18 +1140,13 @@ def _cmd_lint(args) -> int:
         return 1
     if orphans and getattr(args, "fail_orphans", False):
         return 1
-    # #492: a gate that judges orphans must have checked every anchor kind in
-    # the store. Symbol anchors it could not read are not "live", so the gate
-    # refuses rather than reporting a zero that means "could not see".
-    if (symbols_unchecked and getattr(args, "fail_orphans", False)
-            and not getattr(args, "allow_unchecked_symbols", False)):
-        output.diagnostic(
-            "scar lint --fail-orphans: cannot judge orphans for the symbol "
-            "anchors of scar(s) "
-            + ", ".join(f"#{i}" for i in symbols_unchecked)
-            + " without the [symbols] extra. Install it "
-            "(scar-cli[symbols]) or pass --allow-unchecked-symbols to accept "
-            "counting them as live.")
+    # #492: a gate must have checked every anchor kind its verdict rests on.
+    # The verdict is in the report; a person also reads why on stderr, but the
+    # machine channel keeps stderr empty on a failing exit (SPEC 9.6).
+    if gates_refused:
+        if output.bound() != Channel.MACHINE.value:
+            for g in gates_refused:
+                output.diagnostic(f"scar lint --{g['gate']}: {g['reason']}")
         return 1
     if partial and getattr(args, "fail_partial_rot", False):
         return 1
@@ -4030,9 +4066,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fail-orphans", action="store_true",
                    help="exit non-zero when any scar is orphan-detected")
     p.add_argument("--allow-unchecked-symbols", action="store_true",
-                   help="with --fail-orphans: do not fail when symbol anchors "
-                        "could not be checked because the [symbols] extra is "
-                        "missing (they are counted as live)")
+                   help="with --fail-orphans or --fail-partial-rot: do not fail "
+                        "when symbol anchors could not be checked because the "
+                        "[symbols] extra is missing (they are counted as live)")
     p.add_argument("--fail-partial-rot", action="store_true",
                    help="exit non-zero when any scar has a dead anchor among live "
                         "ones (passes when git is unavailable, like --fail-orphans)")

@@ -1185,8 +1185,14 @@ def test_fail_orphans_json_keeps_one_object_and_fails_without_the_extra(
     _lint_repo(tmp_path, monkeypatch, scar_ids=(1,), source=_UNPARSED_SRC)
     assert main(["lint", "--json", "--fail-orphans"]) == 1
     cap = capsys.readouterr()
-    assert json.loads(cap.out)["symbols_unchecked"] == [1]
-    assert "#1" in cap.err
+    data = json.loads(cap.out)
+    assert data["symbols_unchecked"] == [1]
+    # SPEC 9.6: the verdict rides in the object, stderr stays empty on exit 1.
+    assert cap.err == ""
+    assert [g["gate"] for g in data["gates_refused"]] == ["fail-orphans"]
+    assert data["gates_refused"][0]["scar_ids"] == [1]
+    assert data["gates_refused"][0]["files"] == [".scars/0001-x.landmine.md"]
+    assert "--allow-unchecked-symbols" in data["gates_refused"][0]["reason"]
 
 
 def test_allow_unchecked_symbols_opts_out_of_the_refusal(
@@ -1230,3 +1236,147 @@ def test_fail_orphans_fails_a_renamed_symbol_with_the_extra(
     _real_commit(repo, "rename detect")
     assert main(["lint", "--fail-orphans"]) == 1
     assert "WARNING orphan-detected: scar #1" in capsys.readouterr().out
+
+
+# --- the refusal is per gate and rests on the right predicate (#492) ---
+
+_MIXED_SCAR = """---
+id: {id}
+type: landmine
+title: mixed anchors {id}
+severity: medium
+confidence: 0.8
+created: 2026-12-03
+authors: [test]
+anchors:
+  - path: src/mod.py
+  - symbol: src/mod.py::gone_symbol
+evidence:
+  - note: t
+status: active
+---
+
+Body.
+"""
+
+
+def _mixed_repo(tmp_path: Path, monkeypatch) -> Path:
+    """A live path anchor beside a symbol anchor that resolves nowhere."""
+    _real_git_repo(tmp_path)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "mod.py").write_text(_UNPARSED_SRC)
+    init_scars(tmp_path)
+    (tmp_path / ".scars" / "0001-x.landmine.md").write_text(_MIXED_SCAR.format(id=1))
+    _real_commit(tmp_path, "init")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_a_live_path_anchor_settles_the_orphan_verdict_without_the_extra(
+        tmp_path, monkeypatch, capsys):
+    """The symbol anchor cannot change an orphan verdict a live path anchor
+    already made, so --fail-orphans has nothing to refuse."""
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _mixed_repo(tmp_path, monkeypatch)
+    assert main(["lint", "--fail-orphans"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_fail_partial_rot_refuses_an_undecidable_symbol_anchor_without_the_extra(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _mixed_repo(tmp_path, monkeypatch)
+    assert main(["lint", "--fail-partial-rot"]) == 1
+    cap = capsys.readouterr()
+    assert "0 partial-rot" in cap.out
+    assert "#1" in cap.err and "--allow-unchecked-symbols" in cap.err
+
+
+def test_allow_unchecked_symbols_releases_fail_partial_rot_too(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _mixed_repo(tmp_path, monkeypatch)
+    assert main(["lint", "--fail-partial-rot", "--allow-unchecked-symbols"]) == 0
+
+
+def test_fail_partial_rot_json_names_its_gate_and_keeps_stderr_empty(
+        tmp_path, monkeypatch, capsys):
+    import json
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _mixed_repo(tmp_path, monkeypatch)
+    assert main(["lint", "--json", "--fail-orphans", "--fail-partial-rot"]) == 1
+    cap = capsys.readouterr()
+    assert cap.err == ""
+    assert [g["gate"] for g in json.loads(cap.out)["gates_refused"]] == [
+        "fail-partial-rot"]
+
+
+def test_review_queue_carries_the_refusal_and_keeps_stderr_empty(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _lint_repo(tmp_path, monkeypatch, scar_ids=(1,), source=_UNPARSED_SRC)
+    assert main(["lint", "--review-queue", "--fail-orphans"]) == 1
+    cap = capsys.readouterr()
+    assert cap.err == ""
+    assert "scar 1" in cap.out and "[symbols]" in cap.out
+
+
+def test_no_gate_flag_means_no_refusal_object(tmp_path, monkeypatch, capsys):
+    import json
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _mixed_repo(tmp_path, monkeypatch)
+    assert main(["lint", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["gates_refused"] == []
+
+
+def test_unchecked_verdicts_split_by_what_settles_each_gate(tmp_path, monkeypatch):
+    from scar.orphan import unchecked_symbol_verdicts
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    repo = _mixed_repo(tmp_path, monkeypatch)
+    (repo / ".scars" / "0002-y.landmine.md").write_text(
+        _ISSUE_SCAR.format(id=2))          # symbol-only: orphan verdict undecided
+    store = ScarStore.discover(repo)
+    ctx = _make_repo_context(["src/mod.py"], {"src/mod.py": _UNPARSED_SRC})
+    v = unchecked_symbol_verdicts(store, ctx)
+    assert [u.scar_id for u in v.orphans] == [2]
+    assert [u.scar_id for u in v.partial_rot] == [1]
+
+
+def test_unchecked_verdicts_are_empty_with_the_extra(tmp_path, monkeypatch):
+    from scar.orphan import unchecked_symbol_verdicts
+    monkeypatch.setattr(symbols, "symbols_available", lambda: True)
+    repo = _mixed_repo(tmp_path, monkeypatch)
+    v = unchecked_symbol_verdicts(ScarStore.discover(repo), _make_repo_context([], {}))
+    assert v.orphans == () and v.partial_rot == ()
+
+
+def test_an_id_less_scar_is_named_by_its_file(tmp_path, monkeypatch, capsys):
+    from scar.orphan import unchecked_symbol_scars
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    repo = _mixed_repo(tmp_path, monkeypatch)
+    (repo / ".scars" / "0001-x.landmine.md").write_text(
+        _MIXED_SCAR.format(id=1).replace("id: 1\n", ""))
+    [u] = unchecked_symbol_scars(ScarStore.discover(repo))
+    assert u.scar_id is None and u.label == ".scars/0001-x.landmine.md"
+
+
+@symbols_extra
+def test_fail_partial_rot_fails_a_dead_symbol_beside_a_live_path_with_the_extra(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    _mixed_repo(tmp_path, monkeypatch)
+    assert main(["lint", "--fail-partial-rot"]) == 1
+    cap = capsys.readouterr()
+    assert "HINT partial-rot" in cap.out and cap.err == ""
+
+
+def test_the_unchecked_hint_names_an_id_less_scar_by_file_not_none():
+    from scar.cli import _symbols_unchecked_text
+    text = _symbols_unchecked_text([3], [".scars/0001-x.landmine.md"])
+    assert "#3, .scars/0001-x.landmine.md" in text and "None" not in text

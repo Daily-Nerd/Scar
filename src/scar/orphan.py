@@ -255,13 +255,73 @@ def anchors_all_dead(scar: Scar, ctx: RepoContext,
     return True
 
 
-def unchecked_symbol_scars(store: ScarStore) -> list[int | None]:
-    """Ids of firing scars whose symbol anchors orphan detection could not
-    check because the [symbols] extra is absent (#337). Empty when it is
+@dataclass(frozen=True)
+class UncheckedScar:
+    """A firing scar a gate could not judge: *file* is its repo-relative path,
+    so a scar without an id (a lint error, but still parsed) is named too."""
+    scar_id: int | None
+    file: str
+
+    @property
+    def label(self) -> str:
+        return f"#{self.scar_id}" if self.scar_id is not None else self.file
+
+
+@dataclass(frozen=True)
+class UncheckedVerdicts:
+    """Scars whose verdict for one gate rests on symbol anchors nobody could
+    check (#492). Empty for both when the [symbols] extra is installed."""
+    orphans: tuple[UncheckedScar, ...] = ()
+    partial_rot: tuple[UncheckedScar, ...] = ()
+
+
+def unchecked_symbol_scars(store: ScarStore) -> list[UncheckedScar]:
+    """Firing scars whose symbol anchors orphan detection could not check
+    because the [symbols] extra is absent (#337). Empty when it is
     installed. Lint reports these once per run, not once per scar."""
     if symbols.symbols_available():
         return []
-    return [scar.id for _source, scar in store.firing() if scar.symbol_anchors]
+    return [UncheckedScar(scar.id, _self_rel(store, source) or str(source))
+            for source, scar in store.firing() if scar.symbol_anchors]
+
+
+def _non_symbol_anchor_live(scar: Scar, ctx: RepoContext,
+                            self_path: str | None) -> bool:
+    """True when a command, path or pattern anchor of *scar* is live: the
+    anchors that can be judged without the [symbols] extra."""
+    if scar.command_anchors:
+        return True
+    if any(_path_anchor_live(a, ctx.tracked_paths) for a in scar.path_anchors):
+        return True
+    return any(_pattern_anchor_live(p, ctx, exclude_path=self_path)
+               for p in scar.pattern_anchors)
+
+
+def unchecked_symbol_verdicts(store: ScarStore, ctx: RepoContext) -> UncheckedVerdicts:
+    """The scars each lint gate must refuse to judge without the [symbols]
+    extra (#492). The one owner of the predicate; the CLI never approximates it.
+
+    --fail-orphans: the orphan verdict rests on the symbol anchors when every
+    other anchor is dead or absent. A live path, pattern or command anchor
+    settles it (not an orphan whatever the symbols say).
+
+    --fail-partial-rot: partial rot is a dead anchor beside a live one, so with
+    a live non-symbol anchor an unchecked symbol anchor could be the dead one.
+    """
+    if symbols.symbols_available():
+        return UncheckedVerdicts()
+    orphans: list[UncheckedScar] = []
+    partial: list[UncheckedScar] = []
+    for source, scar in store.firing():
+        if not scar.symbol_anchors:
+            continue
+        rel = _self_rel(store, source)
+        entry = UncheckedScar(scar.id, rel or str(source))
+        if _non_symbol_anchor_live(scar, ctx, rel):
+            partial.append(entry)
+        else:
+            orphans.append(entry)
+    return UncheckedVerdicts(tuple(orphans), tuple(partial))
 
 
 def still_orphaned(store: ScarStore, ctx: RepoContext, source: Path, scar: Scar) -> bool:
