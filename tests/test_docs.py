@@ -406,8 +406,8 @@ def test_scar_dogfoods_its_own_gate():
     assert "from-checkout: true" in queue
     assert "uvx" not in queue
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "uv run scar lint --fail-orphans" in ci
-    assert "uv run scar sweep --exit-code" in ci
+    assert "uv run --extra symbols scar lint --fail-orphans" in ci
+    assert "uv run --extra symbols scar sweep --exit-code" in ci
 
 
 SITE_CONFIG = ROOT / "website" / "docusaurus.config.ts"
