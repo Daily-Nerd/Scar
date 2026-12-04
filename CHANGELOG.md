@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.37.3](https://github.com/Daily-Nerd/Scar/compare/v0.37.2...v0.37.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **cli:** draft-check --json prints one object on every path ([#493](https://github.com/Daily-Nerd/Scar/issues/493)) ([4cdc5dc](https://github.com/Daily-Nerd/Scar/commit/4cdc5dcf8d187b538d3befdb4fa2f241e535fa63))
+* **cli:** machine-channel commands report argument errors as JSON instead of a ChannelError traceback ([#495](https://github.com/Daily-Nerd/Scar/issues/495)) ([bc986b2](https://github.com/Daily-Nerd/Scar/commit/bc986b2ceb47429afd9dfe808c8f4694108441cb)), closes [#494](https://github.com/Daily-Nerd/Scar/issues/494)
+* **hosts:** host presence means one thing for hooks and skills, and the repo guard lives at the writer ([#485](https://github.com/Daily-Nerd/Scar/issues/485)) ([34125a7](https://github.com/Daily-Nerd/Scar/commit/34125a74c8b7514e0979f3c6025d8ffc0c4dbf50)), closes [#484](https://github.com/Daily-Nerd/Scar/issues/484)
+
 ## [0.37.2](https://github.com/Daily-Nerd/Scar/compare/v0.37.1...v0.37.2) (2026-12-03)
 
 

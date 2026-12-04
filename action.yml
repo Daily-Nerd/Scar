@@ -22,7 +22,7 @@ inputs:
   version:
     description: "scar-cli version to install. Defaults to the release this action ships in, so the ref you pin decides the version."
     required: false
-    default: '0.37.2' # x-release-please-version
+    default: '0.37.3' # x-release-please-version
   args:
     description: "Extra `scar lint` flags, split on whitespace with no quoting and no glob expansion. The CI flags have their own inputs, so most callers leave this empty."
     required: false
