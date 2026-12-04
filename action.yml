@@ -22,7 +22,7 @@ inputs:
   version:
     description: "scar-cli version to install. Defaults to the release this action ships in, so the ref you pin decides the version."
     required: false
-    default: '0.37.3' # x-release-please-version
+    default: '0.38.0' # x-release-please-version
   symbols:
     description: "Install scar with the [symbols] extra so symbol anchors are checked. Set false only when the extra cannot be installed: lint then passes --allow-unchecked-symbols (scar-cli newer than 0.37.3; older versions have no such gate) and counts symbol anchors as live."
     required: false
