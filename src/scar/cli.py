@@ -3751,12 +3751,10 @@ def _detect(kind: str):
 
 def _run_hook_installers(names: list[str], repo: Path, dry: bool) -> int:
     """Worst exit code wins: one host failing must not be reported as success."""
-    from . import hosts
     rc = 0
     for name in names:
         output.say(output.fmt("== {}", name))
-        if name in hosts.hook_runtimes():
-            rc = max(rc, hosts.run_hook(name, "install", repo, dry))
+        rc = max(rc, hosts.run_hook(name, "install", repo, dry))
     return rc
 
 

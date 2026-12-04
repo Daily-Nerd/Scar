@@ -584,6 +584,8 @@ def _hook_specs():
 def test_every_hook_wirable_host_has_a_full_lifecycle_in_the_installer():
     from scar import installer
     wirable = _hook_specs()
+    # Intentional canary: adding or dropping a hook host should be a conscious
+    # edit of this list, next to the spec row that causes it.
     assert [s.name for s in wirable] == ["claude", "codex", "windsurf"]
     for spec in wirable:
         lc = spec.hook_lifecycle
@@ -641,3 +643,29 @@ def test_run_hook_rejects_a_host_without_hook_wiring(tmp_path):
     import pytest
     with pytest.raises(KeyError):
         hosts.run_hook("cursor", "install", tmp_path, dry=False)
+
+
+def test_lifecycle_calling_convention_binds_to_every_installer_function(tmp_path):
+    import inspect
+    from scar import installer
+    for spec in _hook_specs():
+        for kind in ("install", "uninstall", "status"):
+            fn_name, args, kwargs = hosts.hook_call(spec, kind, tmp_path, True)
+            sig = inspect.signature(getattr(installer, fn_name))
+            sig.bind(*args, **kwargs)  # TypeError here = row does not fit
+            assert (args == (tmp_path,)) is (spec.hook_scope == "repo"), spec.name
+            assert kwargs == ({} if kind == "status" else {"dry": True}), spec.name
+
+
+def test_a_row_whose_installer_functions_do_not_fit_the_convention_fails_to_bind(tmp_path):
+    import inspect
+    import pytest
+    from scar import installer
+    # codex_install takes no repo, but this fake row claims repo scope.
+    bad = hosts._Spec("x", (".x",), "x", True, hook_scope="repo",
+                      hook_channel=lambda *a: None,
+                      hook_lifecycle=hosts.HookLifecycle(
+                          "codex_install", "codex_uninstall", "codex_status"))
+    fn_name, args, kwargs = hosts.hook_call(bad, "install", tmp_path, False)
+    with pytest.raises(TypeError):
+        inspect.signature(getattr(installer, fn_name)).bind(*args, **kwargs)

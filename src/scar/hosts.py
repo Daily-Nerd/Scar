@@ -137,6 +137,15 @@ def hook_runtimes() -> tuple[str, ...]:
     return tuple(s.name for s in _SPECS if s.hook_ok)
 
 
+def hook_call(spec: _Spec, kind: str, repo: Path, dry: bool) -> tuple[str, tuple, dict]:
+    """The one calling convention for a host's lifecycle functions: (installer
+    function name, positional args, keyword args). Repo first for a repo-scoped
+    host, `dry=` for install and uninstall, nothing else for status."""
+    lead = (repo,) if spec.hook_scope == "repo" else ()
+    kwargs = {} if kind == "status" else {"dry": dry}
+    return getattr(spec.hook_lifecycle, kind), lead, kwargs
+
+
 def run_hook(name: str, kind: str, repo: Path, dry: bool) -> int:
     """Run one host's hook install, uninstall or status. KeyError when the
     host is unknown or has no hook wiring. The installer import is lazy."""
@@ -144,9 +153,8 @@ def run_hook(name: str, kind: str, repo: Path, dry: bool) -> int:
     spec = next((s for s in _SPECS if s.name == name and s.hook_lifecycle), None)
     if spec is None:
         raise KeyError(name)
-    fn = getattr(installer, getattr(spec.hook_lifecycle, kind))
-    lead = (repo,) if spec.hook_scope == "repo" else ()
-    return fn(*lead) if kind == "status" else fn(*lead, dry=dry)
+    fn_name, args, kwargs = hook_call(spec, kind, repo, dry)
+    return getattr(installer, fn_name)(*args, **kwargs)
 
 
 def repo_root(start: Path) -> Path | None:
