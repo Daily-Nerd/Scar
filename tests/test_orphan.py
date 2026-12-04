@@ -1159,3 +1159,74 @@ def test_lint_reports_dead_symbol_as_partial_rot_plain_and_json(
     data = json.loads(capsys.readouterr().out)
     assert len(data["partial_rot"]) == 1
     assert data["partial_rot"][0]["dead_symbol_anchors"] == ["src/mod.py::detect"]
+
+
+# --- the gate must not count "could not check" as live (#492) ---
+
+
+def test_fail_orphans_refuses_unchecked_symbol_anchors_without_the_extra(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _lint_repo(tmp_path, monkeypatch, scar_ids=(1, 2), source=_UNPARSED_SRC)
+    assert main(["lint", "--fail-orphans"]) == 1
+    cap = capsys.readouterr()
+    assert "0 orphan(s)" in cap.out
+    assert "#1, #2" in cap.err
+    assert "[symbols]" in cap.err
+    assert "--allow-unchecked-symbols" in cap.err
+
+
+def test_fail_orphans_json_keeps_one_object_and_fails_without_the_extra(
+        tmp_path, monkeypatch, capsys):
+    import json
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _lint_repo(tmp_path, monkeypatch, scar_ids=(1,), source=_UNPARSED_SRC)
+    assert main(["lint", "--json", "--fail-orphans"]) == 1
+    cap = capsys.readouterr()
+    assert json.loads(cap.out)["symbols_unchecked"] == [1]
+    assert "#1" in cap.err
+
+
+def test_allow_unchecked_symbols_opts_out_of_the_refusal(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _lint_repo(tmp_path, monkeypatch, scar_ids=(1,), source=_UNPARSED_SRC)
+    assert main(["lint", "--fail-orphans", "--allow-unchecked-symbols"]) == 0
+    cap = capsys.readouterr()
+    assert cap.out.count("HINT symbols-unchecked:") == 1
+    assert "--allow-unchecked-symbols" not in cap.err
+
+
+def test_unchecked_symbols_without_fail_orphans_stay_a_hint(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _lint_repo(tmp_path, monkeypatch, scar_ids=(1,), source=_UNPARSED_SRC)
+    assert main(["lint"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+@symbols_extra
+def test_fail_orphans_passes_live_symbol_anchors_with_the_extra(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    _lint_repo(tmp_path, monkeypatch)
+    assert main(["lint", "--fail-orphans"]) == 0
+    cap = capsys.readouterr()
+    assert "symbols-unchecked" not in cap.out
+    assert cap.err == ""
+
+
+@symbols_extra
+def test_fail_orphans_fails_a_renamed_symbol_with_the_extra(
+        tmp_path, monkeypatch, capsys):
+    """The break #492 is about: rename the symbol and the gate goes red."""
+    from scar.cli import main
+    repo = _lint_repo(tmp_path, monkeypatch)
+    (repo / "src" / "mod.py").write_text("def other():\n    pass\n")
+    _real_commit(repo, "rename detect")
+    assert main(["lint", "--fail-orphans"]) == 1
+    assert "WARNING orphan-detected: scar #1" in capsys.readouterr().out

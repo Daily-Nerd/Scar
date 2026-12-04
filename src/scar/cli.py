@@ -1099,6 +1099,19 @@ def _cmd_lint(args) -> int:
         return 1
     if orphans and getattr(args, "fail_orphans", False):
         return 1
+    # #492: a gate that judges orphans must have checked every anchor kind in
+    # the store. Symbol anchors it could not read are not "live", so the gate
+    # refuses rather than reporting a zero that means "could not see".
+    if (symbols_unchecked and getattr(args, "fail_orphans", False)
+            and not getattr(args, "allow_unchecked_symbols", False)):
+        output.diagnostic(
+            "scar lint --fail-orphans: cannot judge orphans for the symbol "
+            "anchors of scar(s) "
+            + ", ".join(f"#{i}" for i in symbols_unchecked)
+            + " without the [symbols] extra. Install it "
+            "(scar-cli[symbols]) or pass --allow-unchecked-symbols to accept "
+            "counting them as live.")
+        return 1
     if partial and getattr(args, "fail_partial_rot", False):
         return 1
     if reviews and getattr(args, "fail_firing_review", False):
@@ -4016,6 +4029,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = _add(sub, "lint", _cmd_lint, channel=Channel.HUMAN, machine_when=_when_json_or_review_queue, help="validate every scar and candidate")
     p.add_argument("--fail-orphans", action="store_true",
                    help="exit non-zero when any scar is orphan-detected")
+    p.add_argument("--allow-unchecked-symbols", action="store_true",
+                   help="with --fail-orphans: do not fail when symbol anchors "
+                        "could not be checked because the [symbols] extra is "
+                        "missing (they are counted as live)")
     p.add_argument("--fail-partial-rot", action="store_true",
                    help="exit non-zero when any scar has a dead anchor among live "
                         "ones (passes when git is unavailable, like --fail-orphans)")

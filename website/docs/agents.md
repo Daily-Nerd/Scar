@@ -213,7 +213,8 @@ The workflow checks out your repository with `fetch-depth: 0` (evidence reachabi
 |---|---|---|---|
 | `scar-version` | string | none, one of `scar-version` or `from-checkout` | `scar-cli` version to install from PyPI. Use the release the `@vX.Y.Z` ref points at. Consumers pin this. |
 | `from-checkout` | boolean | `false`, one of `scar-version` or `from-checkout` | Install scar from the checked-out repository instead of PyPI. For running a checkout of Scar itself or a fork. Giving both inputs, or neither, fails the job before anything installs. |
-| `fail-orphans` | boolean | `true` | `scar lint --fail-orphans`: fail when every anchor of a scar resolves to nothing. |
+| `symbols` | boolean | `true` | Install scar with the `[symbols]` extra so symbol anchors are checked. With `false` the extra is not installed and lint passes `--allow-unchecked-symbols`, counting symbol anchors as live. |
+| `fail-orphans` | boolean | `true` | `scar lint --fail-orphans`: fail when every anchor of a scar resolves to nothing. Also fails when symbol anchors exist and the extra is missing, since they could not be checked. |
 | `fail-partial-rot` | boolean | `false` | `scar lint --fail-partial-rot`: fail when a scar has a dead anchor among live ones. |
 | `sweep` | boolean | `false` | Also run `scar sweep --exit-code`: every armed `violation:` pattern over the whole tree. Runs even when lint failed. |
 | `review-queue` | boolean | `false` | Keep one rolling issue in sync with `scar lint --review-queue` (see [Review queue](#review-queue)). The calling job must grant `issues: write`. |

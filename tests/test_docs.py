@@ -817,3 +817,21 @@ def test_relative_links_in_root_docs_resolve():
                 if path and not (ROOT / name).parent.joinpath(path).exists():
                     broken.append(f"{name}:{number}: {target}")
     assert not broken, "broken relative links:\n" + "\n".join(broken)
+
+
+def test_reusable_workflow_installs_the_symbols_extra_once_by_default():
+    """#492: the extra is part of the install spec, computed in the source job
+    only. symbols: false opts out and tells lint to accept unchecked anchors."""
+    inputs = _workflow_inputs()
+    assert inputs["symbols"]["type"] == "boolean"
+    assert inputs["symbols"]["default"] == "true"
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert text.count('extra="[symbols]"') == 1, "the spec is computed once"
+    assert 'from=.$extra' in text and 'from=scar-cli$extra==$SCAR_VERSION' in text
+    assert "--allow-unchecked-symbols" in text
+
+
+def test_dogfood_ci_runs_scar_with_the_symbols_extra():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "uv run --extra symbols scar lint --fail-orphans" in ci
+    assert "uv run --extra symbols scar sweep --exit-code" in ci

@@ -87,12 +87,14 @@ jobs:
       # this gate makes that class of rot unmergeable. It runs the code under
       # review (uv run), not a release, and is at least as strict as the
       # reusable workflow's defaults (.github/workflows/scar.yml, #449): an
-      # orphaned scar fails, and every armed violation pattern is swept.
+      # orphaned scar fails, and every armed violation pattern is swept. Both
+      # run with the [symbols] extra, because without it symbol anchors are
+      # unchecked and --fail-orphans refuses (#492).
       - name: scar lint
-        run: uv run scar lint --fail-orphans
+        run: uv run --extra symbols scar lint --fail-orphans
 
       - name: scar sweep
-        run: uv run scar sweep --exit-code
+        run: uv run --extra symbols scar sweep --exit-code
 
   lint:
     name: lint (ruff)
