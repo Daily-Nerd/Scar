@@ -573,3 +573,99 @@ def test_detection_depends_only_on_the_env_argument(tmp_path, monkeypatch):
     assert with_env["codex"].signal == str(elsewhere)
     assert not without["codex"].present
     assert not default["codex"].present
+
+
+# --- hook lifecycle comes from the spec (#490) ---------------------------------
+
+def _hook_specs():
+    return [s for s in hosts._SPECS if s.hook_ok]
+
+
+def test_every_hook_wirable_host_has_a_full_lifecycle_in_the_installer():
+    from scar import installer
+    wirable = _hook_specs()
+    # Intentional canary: adding or dropping a hook host should be a conscious
+    # edit of this list, next to the spec row that causes it.
+    assert [s.name for s in wirable] == ["claude", "codex", "windsurf"]
+    for spec in wirable:
+        lc = spec.hook_lifecycle
+        assert lc is not None, spec.name
+        for fn in (lc.install, lc.uninstall, lc.status):
+            assert callable(getattr(installer, fn)), (spec.name, fn)
+
+
+def test_a_host_without_hook_wiring_has_no_lifecycle():
+    for spec in hosts._SPECS:
+        assert (spec.hook_lifecycle is not None) is spec.hook_ok, spec.name
+
+
+def test_a_spec_row_with_a_hook_probe_but_no_lifecycle_is_refused():
+    import pytest
+    with pytest.raises(ValueError):
+        hosts._Spec("x", (".x",), "x", True, hook_channel=lambda *a: None)
+    with pytest.raises(ValueError):
+        hosts._Spec("x", (".x",), "x", True,
+                    hook_lifecycle=hosts.HookLifecycle("a", "b", "c"))
+
+
+def test_runtime_choices_are_derived_from_the_spec():
+    assert hosts.hook_runtimes() == tuple(s.name for s in _hook_specs())
+
+
+def test_the_hook_parser_offers_exactly_the_spec_runtimes():
+    import argparse
+    from scar import cli
+    parser = cli.build_parser()
+    subs = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    rt = next(a for a in subs.choices["hook"]._actions if "--runtime" in a.option_strings)
+    assert tuple(rt.choices) == hosts.hook_runtimes()
+
+
+def test_run_hook_dispatches_each_kind_through_the_spec(monkeypatch, tmp_path):
+    from scar import installer
+    calls = []
+    for fn in ("install", "uninstall", "status", "codex_install", "codex_uninstall",
+               "codex_status", "cascade_install", "cascade_uninstall", "cascade_status"):
+        monkeypatch.setattr(installer, fn,
+                            lambda *a, _n=fn, **k: calls.append((_n, a, k)) or 7)
+    expect = {"claude": ("", ()), "codex": ("codex_", ()),
+              "windsurf": ("cascade_", (tmp_path,))}
+    for name, (prefix, lead) in expect.items():
+        for kind in ("install", "uninstall", "status"):
+            calls.clear()
+            assert hosts.run_hook(name, kind, tmp_path, dry=True) == 7
+            (fn, args, kw), = calls
+            assert fn == prefix + kind and args == lead
+            assert kw == ({"dry": True} if kind != "status" else {})
+
+
+def test_run_hook_rejects_a_host_without_hook_wiring(tmp_path):
+    import pytest
+    with pytest.raises(KeyError):
+        hosts.run_hook("cursor", "install", tmp_path, dry=False)
+
+
+def test_lifecycle_calling_convention_binds_to_every_installer_function(tmp_path):
+    import inspect
+    from scar import installer
+    for spec in _hook_specs():
+        for kind in ("install", "uninstall", "status"):
+            fn_name, args, kwargs = hosts.hook_call(spec, kind, tmp_path, True)
+            sig = inspect.signature(getattr(installer, fn_name))
+            sig.bind(*args, **kwargs)  # TypeError here = row does not fit
+            assert (args == (tmp_path,)) is (spec.hook_scope == "repo"), spec.name
+            assert kwargs == ({} if kind == "status" else {"dry": True}), spec.name
+
+
+def test_a_row_whose_installer_functions_do_not_fit_the_convention_fails_to_bind(tmp_path):
+    import inspect
+    import pytest
+    from scar import installer
+    # codex_install takes no repo, but this fake row claims repo scope.
+    bad = hosts._Spec("x", (".x",), "x", True, hook_scope="repo",
+                      hook_channel=lambda *a: None,
+                      hook_lifecycle=hosts.HookLifecycle(
+                          "codex_install", "codex_uninstall", "codex_status"))
+    fn_name, args, kwargs = hosts.hook_call(bad, "install", tmp_path, False)
+    with pytest.raises(TypeError):
+        inspect.signature(getattr(installer, fn_name)).bind(*args, **kwargs)

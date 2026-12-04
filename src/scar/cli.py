@@ -59,7 +59,7 @@ from .actor import Actor, resolve_actor
 from .store import (ScarStore, SignedRecordWouldChange, init_scars, read_scar,
                     read_scar_text, sanitize_signal_text, slugify)
 from .violation_evidence import is_violation_summary
-from . import clock, config, output, signedpromote
+from . import clock, config, hosts, output, signedpromote
 
 
 NO_STORE_MESSAGE = "no .scars/ directory found (walked up to repo root). Run: scar init"
@@ -3751,16 +3751,10 @@ def _detect(kind: str):
 
 def _run_hook_installers(names: list[str], repo: Path, dry: bool) -> int:
     """Worst exit code wins: one host failing must not be reported as success."""
-    from .installer import cascade_install, codex_install, install
     rc = 0
     for name in names:
         output.say(output.fmt("== {}", name))
-        if name == "claude":
-            rc = max(rc, install(dry=dry))
-        elif name == "codex":
-            rc = max(rc, codex_install(dry=dry))
-        elif name == "windsurf":
-            rc = max(rc, cascade_install(repo, dry=dry))
+        rc = max(rc, hosts.run_hook(name, "install", repo, dry))
     return rc
 
 
@@ -3824,21 +3818,12 @@ def _plugin_refusal(subject: str, target: str) -> None:
 
 
 def _cmd_hook_lifecycle(args) -> int:
-    from . import hosts
     from .installer import (
         CLAUDE_DIR,
-        cascade_install,
-        cascade_status,
-        cascade_uninstall,
-        codex_install,
-        codex_status,
-        codex_uninstall,
         git_hook_install,
         git_hook_status,
         git_hook_uninstall,
-        install,
         status,
-        uninstall,
     )
     dry = args.dry_run
     if (rc := _lifecycle_flag_guard(args)) is not None:
@@ -3860,18 +3845,7 @@ def _cmd_hook_lifecycle(args) -> int:
             and hosts.claude_plugin_enabled(CLAUDE_DIR)):
         _plugin_refusal("hooks are", "~/.claude/settings.json")
         return 0
-    if runtime == "codex":
-        return {"install": lambda: codex_install(dry=dry),
-                "uninstall": lambda: codex_uninstall(dry=dry),
-                "status": codex_status}[args.kind]()
-    if runtime == "windsurf":
-        repo = Path.cwd()
-        return {"install": lambda: cascade_install(repo, dry=dry),
-                "uninstall": lambda: cascade_uninstall(repo, dry=dry),
-                "status": lambda: cascade_status(repo)}[args.kind]()
-    return {"install": lambda: install(dry=dry),
-            "uninstall": lambda: uninstall(dry=dry),
-            "status": status}[args.kind]()
+    return hosts.run_hook(runtime, args.kind, Path.cwd(), dry)
 
 
 def _cmd_skill_lifecycle(args) -> int:
@@ -4186,7 +4160,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with install/uninstall/status: target this repo's "
                              ".git/hooks/post-commit trigger for `scar draft-check` "
                              "(#117) instead of Claude Code's settings.json")
-    target.add_argument("--runtime", choices=["claude", "codex", "windsurf"],
+    target.add_argument("--runtime", choices=list(hosts.hook_runtimes()),
                         default=None,
                         help="with install/uninstall/status: which runtime to wire. "
                              "Omitted: detect installed hosts and ask (install), or "
