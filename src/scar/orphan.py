@@ -211,6 +211,18 @@ def _symbol_anchor_live(anchor: str, ctx: RepoContext) -> bool:
 # Public API
 # ---------------------------------------------------------------------------
 
+def _non_symbol_anchor_live(scar: Scar, ctx: RepoContext,
+                            self_path: str | None) -> bool:
+    """True when a command, path or pattern anchor of *scar* is live: the
+    anchors that can be judged without the [symbols] extra."""
+    if scar.command_anchors:
+        return True
+    if any(_path_anchor_live(a, ctx.tracked_paths) for a in scar.path_anchors):
+        return True
+    return any(_pattern_anchor_live(p, ctx, exclude_path=self_path)
+               for p in scar.pattern_anchors)
+
+
 def anchors_all_dead(scar: Scar, ctx: RepoContext,
                      self_path: str | None = None) -> bool:
     """Return True when every anchor on *scar* is dead in *ctx*.
@@ -222,10 +234,9 @@ def anchors_all_dead(scar: Scar, ctx: RepoContext,
     *self_path* (repo-relative path of the scar's own .scars/ file) is excluded
     from pattern-content liveness so a scar can't self-reference itself alive (#35).
     """
-    # Command anchors are exempt from content liveness (#175): a command regex
-    # has no file to rot against, so it holds the scar alive unconditionally,
-    # review_after is the freshness mechanism for command-only scars.
-    if scar.command_anchors:
+    # Command, path and pattern anchors: the ones that can be judged without
+    # the [symbols] extra. One owner of "is this anchor live" (#492).
+    if _non_symbol_anchor_live(scar, ctx, self_path):
         return False
 
     # Symbol anchors without the [symbols] extra (#337): there is no parser to
@@ -235,19 +246,8 @@ def anchors_all_dead(scar: Scar, ctx: RepoContext,
     if scar.symbol_anchors and not symbols.symbols_available():
         return False
 
-    # A scar with NO anchors at all is treated as dead (nothing to hold it alive).
-    if (not scar.path_anchors and not scar.pattern_anchors
-            and not scar.symbol_anchors):
-        return True
-
-    for anchor in scar.path_anchors:
-        if _path_anchor_live(anchor, ctx.tracked_paths):
-            return False   # at least one live anchor → not all dead
-
-    for pattern in scar.pattern_anchors:
-        if _pattern_anchor_live(pattern, ctx, exclude_path=self_path):
-            return False   # at least one live anchor → not all dead
-
+    # A scar with NO anchors at all falls through both loops and is dead
+    # (nothing holds it alive).
     for anchor in scar.symbol_anchors:
         if _symbol_anchor_live(anchor, ctx):
             return False   # at least one live anchor → not all dead
@@ -258,7 +258,7 @@ def anchors_all_dead(scar: Scar, ctx: RepoContext,
 @dataclass(frozen=True)
 class UncheckedScar:
     """A firing scar a gate could not judge: *file* is its repo-relative path,
-    so a scar without an id (a lint error, but still parsed) is named too."""
+    so a scar without an id (still parsed and firing) is named too."""
     scar_id: int | None
     file: str
 
@@ -285,18 +285,6 @@ def unchecked_symbol_scars(store: ScarStore) -> list[UncheckedScar]:
             for source, scar in store.firing() if scar.symbol_anchors]
 
 
-def _non_symbol_anchor_live(scar: Scar, ctx: RepoContext,
-                            self_path: str | None) -> bool:
-    """True when a command, path or pattern anchor of *scar* is live: the
-    anchors that can be judged without the [symbols] extra."""
-    if scar.command_anchors:
-        return True
-    if any(_path_anchor_live(a, ctx.tracked_paths) for a in scar.path_anchors):
-        return True
-    return any(_pattern_anchor_live(p, ctx, exclude_path=self_path)
-               for p in scar.pattern_anchors)
-
-
 def unchecked_symbol_verdicts(store: ScarStore, ctx: RepoContext) -> UncheckedVerdicts:
     """The scars each lint gate must refuse to judge without the [symbols]
     extra (#492). The one owner of the predicate; the CLI never approximates it.
@@ -306,7 +294,8 @@ def unchecked_symbol_verdicts(store: ScarStore, ctx: RepoContext) -> UncheckedVe
     settles it (not an orphan whatever the symbols say).
 
     --fail-partial-rot: partial rot is a dead anchor beside a live one, so with
-    a live non-symbol anchor an unchecked symbol anchor could be the dead one.
+    a live non-symbol anchor, or a second symbol anchor, an unchecked symbol
+    anchor could be the dead one. A scar can be undecided for both gates.
     """
     if symbols.symbols_available():
         return UncheckedVerdicts()
@@ -317,10 +306,13 @@ def unchecked_symbol_verdicts(store: ScarStore, ctx: RepoContext) -> UncheckedVe
             continue
         rel = _self_rel(store, source)
         entry = UncheckedScar(scar.id, rel or str(source))
-        if _non_symbol_anchor_live(scar, ctx, rel):
-            partial.append(entry)
-        else:
+        live = _non_symbol_anchor_live(scar, ctx, rel)
+        if not live:
             orphans.append(entry)
+        # Another anchor that could be live: a live non-symbol anchor, or a
+        # second symbol anchor. Either way the dead one could be the symbol.
+        if live or len(scar.symbol_anchors) > 1:
+            partial.append(entry)
     return UncheckedVerdicts(tuple(orphans), tuple(partial))
 
 

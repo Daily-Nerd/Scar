@@ -1380,3 +1380,87 @@ def test_the_unchecked_hint_names_an_id_less_scar_by_file_not_none():
     from scar.cli import _symbols_unchecked_text
     text = _symbols_unchecked_text([3], [".scars/0001-x.landmine.md"])
     assert "#3, .scars/0001-x.landmine.md" in text and "None" not in text
+
+
+_TWO_SYMBOLS_SCAR = """---
+id: {id}
+type: landmine
+title: two symbols {id}
+severity: medium
+confidence: 0.8
+created: 2026-12-03
+authors: [test]
+anchors:
+  - symbol: src/mod.py::detect
+  - symbol: src/mod.py::gone_symbol
+evidence:
+  - note: t
+status: active
+---
+
+Body.
+"""
+
+
+def _two_symbol_repo(tmp_path: Path, monkeypatch) -> Path:
+    _real_git_repo(tmp_path)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "mod.py").write_text(_MOD_SRC)
+    init_scars(tmp_path)
+    (tmp_path / ".scars" / "0001-x.landmine.md").write_text(
+        _TWO_SYMBOLS_SCAR.format(id=1))
+    _real_commit(tmp_path, "init")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_two_symbol_anchors_make_partial_rot_undecidable_without_the_extra(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _two_symbol_repo(tmp_path, monkeypatch)
+    assert main(["lint", "--fail-partial-rot"]) == 1
+    assert "#1" in capsys.readouterr().err
+
+
+def test_a_scar_can_be_undecided_for_both_gates(tmp_path, monkeypatch):
+    from scar.orphan import unchecked_symbol_verdicts
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    repo = _two_symbol_repo(tmp_path, monkeypatch)
+    v = unchecked_symbol_verdicts(ScarStore.discover(repo),
+                                  _make_repo_context([], {}))
+    assert [u.scar_id for u in v.orphans] == [1]
+    assert [u.scar_id for u in v.partial_rot] == [1]
+
+
+def test_a_single_symbol_anchor_alone_has_no_partial_rot_to_judge(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    _lint_repo(tmp_path, monkeypatch, scar_ids=(1,), source=_UNPARSED_SRC)
+    assert main(["lint", "--fail-partial-rot"]) == 0
+
+
+def test_the_review_queue_names_an_id_less_refused_scar_by_file(
+        tmp_path, monkeypatch, capsys):
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    repo = _lint_repo(tmp_path, monkeypatch, scar_ids=(1,), source=_UNPARSED_SRC)
+    (repo / ".scars" / "0001-x.landmine.md").write_text(
+        _ISSUE_SCAR.format(id=1).replace("id: 1\n", ""))
+    assert main(["lint", "--review-queue", "--fail-orphans"]) == 1
+    cap = capsys.readouterr()
+    assert "0001-x.landmine.md" in cap.out and "uv tool install" in cap.out
+    assert cap.err == ""
+
+
+def test_json_gate_entry_lists_files_without_an_id(tmp_path, monkeypatch, capsys):
+    import json
+    from scar.cli import main
+    monkeypatch.setattr(symbols, "symbols_available", lambda: False)
+    repo = _lint_repo(tmp_path, monkeypatch, scar_ids=(1,), source=_UNPARSED_SRC)
+    (repo / ".scars" / "0001-x.landmine.md").write_text(
+        _ISSUE_SCAR.format(id=1).replace("id: 1\n", ""))
+    main(["lint", "--json", "--fail-orphans"])
+    g = json.loads(capsys.readouterr().out)["gates_refused"][0]
+    assert g["scar_ids"] == [] and g["files_without_id"] == [".scars/0001-x.landmine.md"]

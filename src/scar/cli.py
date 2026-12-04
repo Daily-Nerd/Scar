@@ -774,15 +774,20 @@ def _review_queue_markdown(store, data: dict) -> str:
         add(ue["scar_id"], "evidence commit unreachable", "scar why <path>")
     for r in data["revivals"]:
         add(r["scar_id"], "archived but revives_if matches again", "scar why <path>")
+    # A scar with no id has no row key, so it is listed by file like a lint
+    # failure: the queue must say why the job failed (SPEC 9.6).
+    id_less: list[tuple[str, str]] = []
     for g in data.get("gates_refused", []):
         for sid in g["scar_ids"]:
             add(sid, f"--{g['gate']} cannot judge it without the [symbols] extra",
-                "scar-cli[symbols]", " or pass --allow-unchecked-symbols")
+                "uv tool install 'scar-cli[symbols]'",
+                " or pass --allow-unchecked-symbols")
+        id_less += [(rel, g["gate"]) for rel in g.get("files_without_id", [])]
     for rd in data["review_due"]:
         add(rd["id"], f"review_after {rd['review_after']} passed",
             f"scar archive {rd['id']} --reason \"...\"", " or bump review_after")
 
-    if not states and not data["failed_files"]:
+    if not states and not data["failed_files"] and not id_less:
         return ""
     lines = []
     # Files with lint errors (unparseable, or parseable but failing an error
@@ -792,6 +797,11 @@ def _review_queue_markdown(store, data: dict) -> str:
     for rel in sorted(data["failed_files"]):
         lines.append(f"- [ ] {_md_code(rel)}: file has lint errors. "
                      "Suggested: run `scar lint` locally and fix them")
+    for rel, gate in sorted(id_less):
+        lines.append(f"- [ ] {_md_code(rel)}: --{gate} cannot judge this scar "
+                     "without the [symbols] extra. Suggested: "
+                     "`uv tool install 'scar-cli[symbols]'` or pass "
+                     "--allow-unchecked-symbols")
     for scar_id in sorted(states):
         found = by_id.get(scar_id)
         if found:
@@ -842,6 +852,7 @@ def _lint_gates_refused(args, verdicts) -> list[dict]:
                 "gate": gate,
                 "scar_ids": [u.scar_id for u in scars if u.scar_id is not None],
                 "files": [u.file for u in scars],
+                "files_without_id": [u.file for u in scars if u.scar_id is None],
                 "reason": (f"cannot judge {what} of scar(s) "
                            + ", ".join(u.label for u in scars)
                            + " without the [symbols] extra. Install it "
