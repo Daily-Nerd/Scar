@@ -69,7 +69,7 @@ def sanitize_signal_text(s: str) -> str:
     return " ".join(s.split())
 
 
-def slugify(text: str, fallback: str = "scar") -> str:
+def slugify_renamed(text: str, fallback: str = "scar") -> str:
     """The one slug normaliser (#352): every writer of a scar filename (promote,
     the MCP draft tool, harvest --write) goes through here so the rules cannot
     drift apart. Drop link targets/URLs, transliterate accents to ASCII (NFKD,
