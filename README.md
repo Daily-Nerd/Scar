@@ -112,6 +112,7 @@ To add the lint gate to a job you already own, use the composite action (`action
   with:
     fail-orphans: 'true'        # default; set 'false' to only fail on parse errors
     fail-partial-rot: 'false'   # opt in; also fail when a scar has a dead anchor among live ones
+    symbols: 'true'             # default; installs the [symbols] extra so symbol anchors are checked
 ```
 
 `scar lint --review-queue` prints a markdown checklist of scars that need a human (orphans, partial rot, symbol drift, unreachable evidence, passed `review_after`), empty when there are none. The docs have a scheduled-workflow recipe that keeps one rolling issue in sync with it: see [review queue](https://daily-nerd.github.io/Scar/docs/agents#review-queue).

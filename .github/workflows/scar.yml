@@ -13,6 +13,15 @@
 # together to upgrade. from-checkout is for Scar itself or a fork: it installs
 # the checked-out source, so no version number exists to bump.
 #
+# Symbol anchors can only be checked with the [symbols] extra, so the install
+# spec carries it by default (#492) and `scar lint --fail-orphans` fails when
+# the store has symbol anchors it could not read. symbols: false is the opt-out
+# for a caller that cannot install the extra: it installs without it and passes
+# --allow-unchecked-symbols, so those anchors are counted as live. The flag
+# exists only in scar-cli releases newer than 0.37.3, which are also the first
+# whose --fail-orphans and --fail-partial-rot refuse; on an older pin there is
+# nothing to opt out of, so the flag is passed only when scar lint lists it.
+#
 # Every input reaches the shell through env:. None is expanded inside a run:
 # script, where its value would be parsed as code.
 name: Scar
@@ -35,6 +44,14 @@ on:
         type: boolean
         required: false
         default: false
+      symbols:
+        description: >-
+          Install scar with the [symbols] extra so symbol anchors are checked.
+          Set false only when the extra cannot be installed: lint then passes
+          --allow-unchecked-symbols and counts symbol anchors as live.
+        type: boolean
+        required: false
+        default: true
       fail-orphans:
         description: Fail when any scar is orphan-detected (every anchor resolves to nothing).
         type: boolean
@@ -82,6 +99,7 @@ jobs:
     env:
       SCAR_VERSION: ${{ inputs.scar-version }}
       FROM_CHECKOUT: ${{ inputs.from-checkout }}
+      SYMBOLS: ${{ inputs.symbols }}
     outputs:
       from: ${{ steps.pick.outputs.from }}
     steps:
@@ -96,10 +114,12 @@ jobs:
             echo "::error::give exactly one of scar-version or from-checkout, got neither"
             exit 1
           fi
+          extra=""
+          if [ "$SYMBOLS" = "true" ]; then extra="[symbols]"; fi
           if [ "$FROM_CHECKOUT" = "true" ]; then
-            echo "from=." >> "$GITHUB_OUTPUT"
+            echo "from=.$extra" >> "$GITHUB_OUTPUT"
           else
-            echo "from=scar-cli==$SCAR_VERSION" >> "$GITHUB_OUTPUT"
+            echo "from=scar-cli$extra==$SCAR_VERSION" >> "$GITHUB_OUTPUT"
           fi
 
   lint:
@@ -122,10 +142,19 @@ jobs:
         env:
           FAIL_ORPHANS: ${{ inputs.fail-orphans }}
           FAIL_PARTIAL_ROT: ${{ inputs.fail-partial-rot }}
+          SYMBOLS: ${{ inputs.symbols }}
         run: |
           set -- lint
           if [ "$FAIL_ORPHANS" = "true" ]; then set -- "$@" --fail-orphans; fi
           if [ "$FAIL_PARTIAL_ROT" = "true" ]; then set -- "$@" --fail-partial-rot; fi
+          if [ "$SYMBOLS" != "true" ]; then
+            # A scar-cli older than the gate (0.37.3 and before) has no such
+            # flag and no refusal to opt out of, so only pass it when it exists.
+            help=$(uvx --from "$SCAR_FROM" scar lint --help)
+            case "$help" in
+              *--allow-unchecked-symbols*) set -- "$@" --allow-unchecked-symbols ;;
+            esac
+          fi
           uvx --from "$SCAR_FROM" scar "$@"
 
       # Runs even when lint failed, so one red run reports both.

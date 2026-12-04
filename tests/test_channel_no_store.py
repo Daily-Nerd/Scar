@@ -194,6 +194,25 @@ def _refusal_argvs():
 REFUSAL_ARGVS = _refusal_argvs()
 
 
+_SYMBOL_SCAR = """---
+id: 1
+type: landmine
+title: symbol only
+severity: low
+confidence: 0.5
+created: 2026-12-03
+authors: [test]
+anchors:
+  - symbol: x.py::gone
+evidence:
+  - note: t
+status: active
+---
+
+Body.
+"""
+
+
 def _arrange(state, root, monkeypatch):
     root.mkdir()
     monkeypatch.chdir(root)
@@ -204,6 +223,15 @@ def _arrange(state, root, monkeypatch):
     if state != "no-store":
         (root / "x.py").write_text("x = 1\n")
         cli.main(["init"])
+        # Symbol-anchored scars the gates cannot judge without the extra
+        # (#492): the only way a --fail-* flag refuses, so the matrix reaches it.
+        monkeypatch.setattr("scar.symbols.symbols_available", lambda: False)
+        if state == "store-and-git":
+            subprocess.run(["git", "add", "x.py"], cwd=root, check=True)
+        (root / ".scars" / "0001-sym.landmine.md").write_text(_SYMBOL_SCAR)
+        (root / ".scars" / "0002-mixed.landmine.md").write_text(
+            _SYMBOL_SCAR.replace("id: 1", "id: 2").replace(
+                "  - symbol: x.py::gone", "  - path: x.py\n  - symbol: x.py::gone"))
 
 
 def test_the_refusal_matrix_reaches_the_known_argument_errors():
@@ -245,3 +273,19 @@ def test_an_inverted_stats_window_is_json_on_stdout_and_stderr_for_a_person(
     assert cli.main(["stats", *window]) == 1
     out, err = capsys.readouterr()
     assert out == "" and err == message + "\n"
+
+
+@pytest.mark.parametrize("argv", (
+    ["lint", "--json", "--fail-orphans"],
+    ["lint", "--json", "--fail-partial-rot"],
+    ["lint", "--review-queue", "--fail-orphans"]))
+def test_a_refused_gate_leaves_stderr_empty_on_the_machine_channel(
+        argv, tmp_path, monkeypatch, capsys):
+    """#492: the refusal exits 1 with the reason in the output, never stderr."""
+    _arrange("store-and-git", tmp_path / "g", monkeypatch)
+    capsys.readouterr()
+    assert cli.main(argv) == 1
+    out, err = capsys.readouterr()
+    assert err == ""
+    if "--json" in argv:
+        assert json.loads(out)["gates_refused"]

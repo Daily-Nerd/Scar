@@ -23,6 +23,10 @@ inputs:
     description: "scar-cli version to install. Defaults to the release this action ships in, so the ref you pin decides the version."
     required: false
     default: '0.37.3' # x-release-please-version
+  symbols:
+    description: "Install scar with the [symbols] extra so symbol anchors are checked. Set false only when the extra cannot be installed: lint then passes --allow-unchecked-symbols (scar-cli newer than 0.37.3; older versions have no such gate) and counts symbol anchors as live."
+    required: false
+    default: 'true'
   args:
     description: "Extra `scar lint` flags, split on whitespace with no quoting and no glob expansion. The CI flags have their own inputs, so most callers leave this empty."
     required: false
@@ -40,14 +44,26 @@ runs:
         SCAR_VERSION: ${{ inputs.version }}
         FAIL_ORPHANS: ${{ inputs.fail-orphans }}
         FAIL_PARTIAL_ROT: ${{ inputs.fail-partial-rot }}
+        SYMBOLS: ${{ inputs.symbols }}
         SCAR_ARGS: ${{ inputs.args }}
       run: |
         set -- lint
         if [ "$FAIL_ORPHANS" = "true" ]; then set -- "$@" --fail-orphans; fi
         if [ "$FAIL_PARTIAL_ROT" = "true" ]; then set -- "$@" --fail-partial-rot; fi
-        read -r -a extra <<< "$SCAR_ARGS"
-        set -- "$@" "${extra[@]}"
-        uvx --from "scar-cli==$SCAR_VERSION" scar "$@"
+        extra=""
+        if [ "$SYMBOLS" = "true" ]; then
+          extra="[symbols]"
+        else
+          # scar-cli 0.37.3 and older have no such flag and no refusal to opt
+          # out of, so only pass it when scar lint lists it.
+          help=$(uvx --from "scar-cli==$SCAR_VERSION" scar lint --help)
+          case "$help" in
+            *--allow-unchecked-symbols*) set -- "$@" --allow-unchecked-symbols ;;
+          esac
+        fi
+        read -r -a extra_args <<< "$SCAR_ARGS"
+        set -- "$@" "${extra_args[@]}"
+        uvx --from "scar-cli${extra}==$SCAR_VERSION" scar "$@"
 
 branding:
   icon: "shield"

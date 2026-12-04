@@ -213,8 +213,9 @@ The workflow checks out your repository with `fetch-depth: 0` (evidence reachabi
 |---|---|---|---|
 | `scar-version` | string | none, one of `scar-version` or `from-checkout` | `scar-cli` version to install from PyPI. Use the release the `@vX.Y.Z` ref points at. Consumers pin this. |
 | `from-checkout` | boolean | `false`, one of `scar-version` or `from-checkout` | Install scar from the checked-out repository instead of PyPI. For running a checkout of Scar itself or a fork. Giving both inputs, or neither, fails the job before anything installs. |
-| `fail-orphans` | boolean | `true` | `scar lint --fail-orphans`: fail when every anchor of a scar resolves to nothing. |
-| `fail-partial-rot` | boolean | `false` | `scar lint --fail-partial-rot`: fail when a scar has a dead anchor among live ones. |
+| `symbols` | boolean | `true` | Install scar with the `[symbols]` extra so symbol anchors are checked. With `false` the extra is not installed and lint passes `--allow-unchecked-symbols`, counting symbol anchors as live. The flag and the refusal it releases exist only in `scar-cli` releases newer than 0.37.3; on an older pin the flag is not passed and the input has no other effect. |
+| `fail-orphans` | boolean | `true` | `scar lint --fail-orphans`: fail when every anchor of a scar resolves to nothing. Also fails, without the extra, when the orphan verdict of a scar rests on symbol anchors that could not be checked (every other anchor dead or absent). A scar with a live path anchor never does. |
+| `fail-partial-rot` | boolean | `false` | `scar lint --fail-partial-rot`: fail when a scar has a dead anchor among live ones. Also fails, without the extra, when a scar has a symbol anchor that could not be checked beside another anchor that could be live (a live path, pattern or command anchor, or a second symbol anchor). |
 | `sweep` | boolean | `false` | Also run `scar sweep --exit-code`: every armed `violation:` pattern over the whole tree. Runs even when lint failed. |
 | `review-queue` | boolean | `false` | Keep one rolling issue in sync with `scar lint --review-queue` (see [Review queue](#review-queue)). The calling job must grant `issues: write`. |
 | `timezone` | string | empty (UTC) | `TZ` used to compare `review_after` dates. |
@@ -222,7 +223,7 @@ The workflow checks out your repository with `fetch-depth: 0` (evidence reachabi
 
 A called workflow can never have more token permissions than its caller grants. The lint job asks only for `contents: read`. The review queue job asks for nothing and uses the calling job's token as given, so a caller that never enables the queue never has to grant `issues: write`.
 
-For a job you already own, `action.yml` at the repository root is the lint-only building block (`uses: Daily-Nerd/Scar@vX.Y.Z`, inputs `fail-orphans`, `fail-partial-rot`, `version`, `args`). It follows the same pin rule and expects you to check out with `fetch-depth: 0` first.
+For a job you already own, `action.yml` at the repository root is the lint-only building block (`uses: Daily-Nerd/Scar@vX.Y.Z`, inputs `fail-orphans`, `fail-partial-rot`, `symbols`, `version`, `args`). It follows the same pin rule and expects you to check out with `fetch-depth: 0` first.
 
 Checks not offered in CI, and why:
 

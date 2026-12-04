@@ -44,6 +44,7 @@ def test_action_declares_expected_inputs_with_defaults():
         # version defaults to the release the action ships in (#449), checked
         # against the release manifest in test_docs.py.
         "version": f"'{_release_version()}' # x-release-please-version",
+        "symbols": "'true'",
         "args": "''",
     }
     for name, default in expected_defaults.items():
@@ -62,7 +63,16 @@ def test_action_installs_scar_cli_from_pypi():
     text = _text()
     assert "pip install" not in text
     assert "astral-sh/setup-uv@" in text
-    assert 'uvx --from "scar-cli==$SCAR_VERSION"' in text
+    assert 'uvx --from "scar-cli${extra}==$SCAR_VERSION"' in text
+
+
+def test_action_installs_the_symbols_extra_by_default():
+    """#492: without the extra, --fail-orphans refuses a store with symbol
+    anchors, so the extra rides the install unless the caller opts out."""
+    text = _text()
+    assert "inputs.symbols" in text
+    assert 'extra="[symbols]"' in text
+    assert "--allow-unchecked-symbols" in text
 
 
 def test_action_runs_scar_lint():
