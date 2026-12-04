@@ -66,6 +66,21 @@ HookScope = Literal["home", "repo"]
 
 
 @dataclass(frozen=True)
+class HookLifecycle:
+    """The installer functions that serve one host's hooks, by name.
+
+    Names, not callables: hosts.py stays free of an installer import at module
+    load, and run_hook() looks the attribute up at call time, so a patched
+    installer function is the one that runs. A host whose `hook_scope` is
+    "repo" gets the repo as first argument; every host's install and uninstall
+    take `dry`, status takes nothing else.
+    """
+    install: str
+    uninstall: str
+    status: str
+
+
+@dataclass(frozen=True)
 class _Spec:
     """Everything the detector and the channel resolver know about one host.
 
@@ -84,10 +99,14 @@ class _Spec:
     home_env: str | None = None
     hook_channel: Callable | None = None
     skill_channel: Callable = _probe_skill_settings
+    hook_lifecycle: HookLifecycle | None = None
 
     def __post_init__(self) -> None:
         if self.hook_scope not in ("home", "repo"):
             raise ValueError(f"{self.name}: unknown hook_scope {self.hook_scope!r}")
+        if (self.hook_channel is None) != (self.hook_lifecycle is None):
+            raise ValueError(f"{self.name}: hook_channel and hook_lifecycle "
+                             "must be set together")
 
     @property
     def hook_ok(self) -> bool:
@@ -96,16 +115,38 @@ class _Spec:
 
 _SPECS = (
     _Spec("claude", (".claude",), "claude", True,
-          hook_channel=_probe_claude_hooks, skill_channel=_probe_claude_skill),
+          hook_channel=_probe_claude_hooks, skill_channel=_probe_claude_skill,
+          hook_lifecycle=HookLifecycle("install", "uninstall", "status")),
     _Spec("codex", (".codex",), "codex", True,
-          home_env=CODEX_HOME_ENV, hook_channel=_probe_codex_hooks),
+          home_env=CODEX_HOME_ENV, hook_channel=_probe_codex_hooks,
+          hook_lifecycle=HookLifecycle("codex_install", "codex_uninstall",
+                                       "codex_status")),
     _Spec("windsurf", (".codeium/windsurf",), "windsurf", True,
-          hook_scope="repo", hook_channel=_probe_cascade_hooks),
+          hook_scope="repo", hook_channel=_probe_cascade_hooks,
+          hook_lifecycle=HookLifecycle("cascade_install", "cascade_uninstall",
+                                       "cascade_status")),
     _Spec("cursor", (".cursor",), "cursor", True),
     _Spec("opencode", (".config/opencode",), "opencode", True),
 )
 
 _NEEDS_REPO = "needs a git repo"
+
+
+def hook_runtimes() -> tuple[str, ...]:
+    """The `--runtime` names for hooks: every hook-wirable host, spec order."""
+    return tuple(s.name for s in _SPECS if s.hook_ok)
+
+
+def run_hook(name: str, kind: str, repo: Path, dry: bool) -> int:
+    """Run one host's hook install, uninstall or status. KeyError when the
+    host is unknown or has no hook wiring. The installer import is lazy."""
+    from . import installer
+    spec = next((s for s in _SPECS if s.name == name and s.hook_lifecycle), None)
+    if spec is None:
+        raise KeyError(name)
+    fn = getattr(installer, getattr(spec.hook_lifecycle, kind))
+    lead = (repo,) if spec.hook_scope == "repo" else ()
+    return fn(*lead) if kind == "status" else fn(*lead, dry=dry)
 
 
 def repo_root(start: Path) -> Path | None:
