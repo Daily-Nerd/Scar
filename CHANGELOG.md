@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.38.0](https://github.com/Daily-Nerd/Scar/compare/v0.37.3...v0.38.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lint:** scar lint --fail-orphans and --fail-partial-rot exit 1 when the verdict rests on symbol anchors that could not be checked (no [symbols] extra). Pass --allow-unchecked-symbols or install the extra.
+
+### Bug Fixes
+
+* **lint:** lint gates check symbol anchors instead of counting them as live ([#496](https://github.com/Daily-Nerd/Scar/issues/496)) ([a1260f1](https://github.com/Daily-Nerd/Scar/commit/a1260f1cbdc99ab13e31862193db6c0c5ccdac33))
+
 ## [0.37.3](https://github.com/Daily-Nerd/Scar/compare/v0.37.2...v0.37.3) (2026-12-03)
 
 
