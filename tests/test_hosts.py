@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from scar import hosts
 
 
@@ -684,3 +686,36 @@ def test_decide_outcome_distinguishes_the_empty_install_cases():
     assert hosts.decide([], interactive=False, ask=lambda q: False, **kw).outcome == "nothing_to_do"
     assert hosts.decide([_host("claude")], interactive=False, ask=lambda q: False,
                         **kw).outcome == "install"
+
+
+# #500: the plugin channel is a property of the host spec. The refusal and the
+# --force guard ask the spec, never the host name, so a synthetic host with a
+# plugin probe behaves exactly like a real one.
+@pytest.mark.parametrize("has_plugin", [True, False])
+def test_plugin_policies_follow_the_spec_not_the_name(has_plugin, tmp_path, monkeypatch, capsys):
+    from argparse import Namespace
+    from scar import cli
+
+    spec = hosts._Spec("fakehost", (".fakehost",), "fakehost", True,
+                       plugin_enabled=(lambda d: True) if has_plugin else None)
+    monkeypatch.setattr(hosts, "_SPECS", (*hosts._SPECS, spec))
+    monkeypatch.setattr("scar.installer.CLAUDE_DIR", tmp_path / ".claude")
+
+    assert ("fakehost" in hosts.plugin_runtimes()) is has_plugin
+    assert hosts.plugin_serves("fakehost", tmp_path) is has_plugin
+
+    guard = cli._lifecycle_flag_guard(
+        Namespace(kind="install", runtime="fakehost", force=True, all=False))
+    assert guard == (None if has_plugin else 2)
+    assert ("--force applies to --runtime" in capsys.readouterr().out) is (not has_plugin)
+
+    rc = cli._cmd_skill_lifecycle(Namespace(
+        kind="install", runtime="fakehost", force=False, all=False, dry_run=True))
+    out = capsys.readouterr().out
+    assert ("fakehost: the scar-authoring skill is provided by the scar plugin" in out) is has_plugin
+    if has_plugin:
+        assert rc == 0
+
+
+def test_plugin_serves_unknown_host_is_false(tmp_path):
+    assert hosts.plugin_serves("nope", tmp_path) is False
