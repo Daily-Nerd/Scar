@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.38.1](https://github.com/Daily-Nerd/Scar/compare/v0.38.0...v0.38.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **hooks:** recorded hook failures keep the frame that raised, so they can be traced ([#509](https://github.com/Daily-Nerd/Scar/issues/509)) ([5534b1c](https://github.com/Daily-Nerd/Scar/commit/5534b1c1b9700e1dc6a9745c1c2d53ceaa581395))
+* **install:** refusing to choose among several hosts exits 2 instead of 0 ([#508](https://github.com/Daily-Nerd/Scar/issues/508)) ([defaa38](https://github.com/Daily-Nerd/Scar/commit/defaa382631b794110c30d684e478f8ab38ba377)), closes [#502](https://github.com/Daily-Nerd/Scar/issues/502)
+* **lint:** an unreadable scar file is a per-file lint error, not a traceback ([#511](https://github.com/Daily-Nerd/Scar/issues/511)) ([38206a4](https://github.com/Daily-Nerd/Scar/commit/38206a4d0cca5734fec612d5ce9b920a808a1d91))
+* **review-queue:** every row is keyed by the scar file, so an id-less scar never renders as None ([#507](https://github.com/Daily-Nerd/Scar/issues/507)) ([e747a1f](https://github.com/Daily-Nerd/Scar/commit/e747a1f64412ee77119f822caa44f438fc8361a0)), closes [#499](https://github.com/Daily-Nerd/Scar/issues/499)
+
+
+### Documentation
+
+* **site:** the docs site social card carries the v1.1 tagline ([#505](https://github.com/Daily-Nerd/Scar/issues/505)) ([3c6ff5d](https://github.com/Daily-Nerd/Scar/commit/3c6ff5d05b8e0dc5d161574d7623f9316ad706ab)), closes [#504](https://github.com/Daily-Nerd/Scar/issues/504)
+
 ## [0.38.0](https://github.com/Daily-Nerd/Scar/compare/v0.37.3...v0.38.0) (2026-12-04)
 
 
