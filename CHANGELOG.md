@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.38.2](https://github.com/Daily-Nerd/Scar/compare/v0.38.1...v0.38.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **hooks:** a wrong-typed payload field is rejected at the boundary instead of crashing the hook ([#517](https://github.com/Daily-Nerd/Scar/issues/517)) ([3595f2b](https://github.com/Daily-Nerd/Scar/commit/3595f2b6c3ad3f6728e15ac120c215150230bc74))
+* **lint:** the signing obligation keys on a pinned pre-signing set, not on the scar's own id ([#516](https://github.com/Daily-Nerd/Scar/issues/516)) ([57b8fd6](https://github.com/Daily-Nerd/Scar/commit/57b8fd61a4d31d70027f0253693ced4d63d383e3)), closes [#513](https://github.com/Daily-Nerd/Scar/issues/513)
+
+
+### Documentation
+
+* **trust:** state who may make a scar active, and give the scars-only exemption its real reason ([#515](https://github.com/Daily-Nerd/Scar/issues/515)) ([46fe65f](https://github.com/Daily-Nerd/Scar/commit/46fe65fed23434bdcacb4759b990d60e740303f1))
+
 ## [0.38.1](https://github.com/Daily-Nerd/Scar/compare/v0.38.0...v0.38.1) (2026-12-06)
 
 
