@@ -414,6 +414,8 @@ OUT_OF_SCOPE = {
     ("hooks.py", "_recently_fired"),      # blanket per-line reader
     ("hooks.py", "_read_hook_failures"),  # blanket per-line reader of this very log
     ("hooks.py", "record_hook_failure"),  # the innermost guard, must not raise
+    ("hooks.py", "_frame_path"),          # recorder helper, falls back to a short path
+    ("hooks.py", "_scar_version"),        # recorder helper, key omitted when unknown
     ("mcp.py", "_version"),               # cosmetic
     ("mcp.py", "serve"),                  # error is returned to the client
     ("orphan.py", "detect_revivals"),     # per-scar skip in an analysis loop
