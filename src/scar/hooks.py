@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -199,6 +200,45 @@ HOOK_FAILURE_MESSAGE_MAX = 300
 # Simple size cap, not a retention policy (#420): past this, the oldest half is
 # dropped. 64 KiB holds a few hundred rows, far more than doctor shows.
 HOOK_FAILURE_LOG_MAX_BYTES = 64 * 1024
+# Innermost frames kept per row (#503). Enough to see the call path into the
+# raising line, small enough that a few hundred rows stay under the cap.
+HOOK_FAILURE_FRAMES_MAX = 5
+
+
+def _frame_path(filename: str) -> str:
+    """Package-relative path for a frame, so a row never carries a home dir
+    (#503). Inside this package: `scar/cascade.py`. Anywhere else (stdlib,
+    site-packages, tests): the last two path parts."""
+    pkg = Path(__file__).resolve().parent
+    try:
+        return (Path("scar") / Path(filename).resolve().relative_to(pkg)).as_posix()
+    except Exception:
+        return "/".join(Path(filename).parts[-2:])
+
+
+def _failure_frames(exc: BaseException) -> dict:
+    """The where-it-came-from fields of a failure row (#503): `where` is the
+    innermost frame as `file:line in func`, `frames` the last few frames
+    outermost first. Empty dict for an exception with no traceback (never
+    raised): the keys are then ABSENT, not empty, because an absent key means
+    "no frame known" and an empty list would read as data. Source text is
+    deliberately not stored (scar 28: excerpts can carry secrets)."""
+    frames = traceback.extract_tb(exc.__traceback__)[-HOOK_FAILURE_FRAMES_MAX:]
+    if not frames:
+        return {}
+    out = [{"file": _frame_path(f.filename), "line": f.lineno, "func": f.name}
+           for f in frames]
+    last = out[-1]
+    return {"where": f"{last['file']}:{last['line']} in {last['func']}",
+            "frames": out}
+
+
+def _scar_version() -> str | None:
+    try:
+        from importlib.metadata import version
+        return version("scar-cli")
+    except Exception:
+        return None
 
 
 def hook_failures_path() -> Path:
@@ -230,6 +270,11 @@ def record_hook_failure(hook: str, exc: BaseException,
         row = {"ts": clock.now(), "hook": hook, "exc_type": type(exc).__name__,
                "message": message[:HOOK_FAILURE_MESSAGE_MAX],
                "repo": str(repo) if repo is not None else os.getcwd()}
+        # Where it came from (#503); older rows lack these keys.
+        row.update(_failure_frames(exc))
+        version = _scar_version()
+        if version:
+            row["scar_version"] = version
         path = hook_failures_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
@@ -289,9 +334,12 @@ def hook_failure_summary() -> list[str]:
         ts = last.get("ts", "?")
         age = clock.age_in_days(ts)
         when = f"{age} day(s) ago, {ts}" if age is not None else ts
+        where = last.get("where")
+        # Rows from before #503 have no `where`: render nothing extra.
+        at = f" (at {where})" if isinstance(where, str) and where else ""
         lines.append(f"{hook}: {len(rows)} internal failure(s), last "
                      f"{when} {last['exc_type']}: "
-                     f"{last.get('message', '')}")
+                     f"{last.get('message', '')}{at}")
     return lines
 
 

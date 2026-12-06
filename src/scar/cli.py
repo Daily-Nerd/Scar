@@ -3858,10 +3858,15 @@ def _lifecycle_flag_guard(args) -> int | None:
         output.say("--force needs --runtime: it overrides the plugin check for one "
               "named runtime, and detection never needs overriding.")
         return 2
-    if force and args.runtime != "claude":
-        output.say("--force applies to --runtime claude only, the plugin channel "
-              "is Claude Code only")
-        return 2
+    if force:
+        from . import hosts
+        plugin_hosts = hosts.plugin_runtimes()
+        if args.runtime not in plugin_hosts:
+            names = ", ".join(plugin_hosts)
+            output.say(output.fmt(
+                "--force applies to --runtime {} only, the plugin channel "
+                "exists for no other host", names))
+            return 2
     return None
 
 
@@ -3892,15 +3897,15 @@ def _lifecycle_no_runtime(kind: str, args,
     return status_fn()
 
 
-def _plugin_refusal(subject: str, target: str) -> None:
-    """The one-line refusal printed when `--runtime claude install` would
+def _plugin_refusal(runtime: str, subject: str, target: str) -> None:
+    """The one-line refusal printed when `--runtime <host> install` would
     write over a channel the scar plugin already serves. `subject` reads
-    into "claude: {subject} provided by the scar plugin...", so it carries
+    into "{runtime}: {subject} provided by the scar plugin...", so it carries
     its own verb agreement ("hooks are", "the scar-authoring skill is")."""
     output.say(output.fmt(
-        "claude: {} provided by the scar plugin (scar@scar); nothing "
+        "{}: {} provided by the scar plugin (scar@scar); nothing "
         "written. Pass --force to install into {} as well.",
-        subject, target))
+        runtime, subject, target))
 
 
 def _cmd_hook_lifecycle(args) -> int:
@@ -3926,10 +3931,9 @@ def _cmd_hook_lifecycle(args) -> int:
     # the detection spec's scope, and widening it silently would rip hooks
     # out of hosts the user never named.
     runtime = runtime or "claude"
-    if (runtime == "claude" and args.kind == "install"
-            and not getattr(args, "force", False)
-            and hosts.claude_plugin_enabled(CLAUDE_DIR)):
-        _plugin_refusal("hooks are", "~/.claude/settings.json")
+    if (args.kind == "install" and not getattr(args, "force", False)
+            and hosts.plugin_serves(runtime, CLAUDE_DIR)):
+        _plugin_refusal(runtime, "hooks are", "~/.claude/settings.json")
         return 0
     return hosts.run_hook(runtime, args.kind, Path.cwd(), dry)
 
@@ -3955,10 +3959,9 @@ def _cmd_skill_lifecycle(args) -> int:
     # uninstall with no --runtime keeps targeting Claude: removal is out of
     # the detection spec's scope, same rule as `hook`.
     runtime = runtime or "claude"
-    if (runtime == "claude" and args.kind == "install"
-            and not getattr(args, "force", False)
-            and hosts.claude_plugin_enabled(CLAUDE_DIR)):
-        _plugin_refusal("the scar-authoring skill is", "~/.claude/skills")
+    if (args.kind == "install" and not getattr(args, "force", False)
+            and hosts.plugin_serves(runtime, CLAUDE_DIR)):
+        _plugin_refusal(runtime, "the scar-authoring skill is", "~/.claude/skills")
         return 0
     if args.kind == "install":
         # Same detection seam _lifecycle_no_runtime uses via _detect("skill"):

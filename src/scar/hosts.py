@@ -100,6 +100,11 @@ class _Spec:
     hook_channel: Callable | None = None
     skill_channel: Callable = _probe_skill_settings
     hook_lifecycle: HookLifecycle | None = None
+    # The probe for a plugin channel that can already serve this host: given
+    # the host's config dir, is that plugin installed and enabled. None means
+    # the host has no plugin channel at all, so `--force` has nothing to
+    # override (#500). Claude Code is the only host with one today.
+    plugin_enabled: Callable[[Path], bool] | None = None
 
     def __post_init__(self) -> None:
         if self.hook_scope not in ("home", "repo"):
@@ -116,7 +121,8 @@ class _Spec:
 _SPECS = (
     _Spec("claude", (".claude",), "claude", True,
           hook_channel=_probe_claude_hooks, skill_channel=_probe_claude_skill,
-          hook_lifecycle=HookLifecycle("install", "uninstall", "status")),
+          hook_lifecycle=HookLifecycle("install", "uninstall", "status"),
+          plugin_enabled=lambda claude_dir: claude_plugin_enabled(claude_dir)),
     _Spec("codex", (".codex",), "codex", True,
           home_env=CODEX_HOME_ENV, hook_channel=_probe_codex_hooks,
           hook_lifecycle=HookLifecycle("codex_install", "codex_uninstall",
@@ -135,6 +141,18 @@ _NEEDS_REPO = "needs a git repo"
 def hook_runtimes() -> tuple[str, ...]:
     """The `--runtime` names for hooks: every hook-wirable host, spec order."""
     return tuple(s.name for s in _SPECS if s.hook_ok)
+
+
+def plugin_runtimes() -> tuple[str, ...]:
+    """The hosts that have a plugin channel, spec order."""
+    return tuple(s.name for s in _SPECS if s.plugin_enabled is not None)
+
+
+def plugin_serves(name: str, claude_dir: Path) -> bool:
+    """True when `name` has a plugin channel and it is installed and enabled.
+    A host without one, or an unknown name, is False: nothing to refuse."""
+    spec = next((s for s in _SPECS if s.name == name), None)
+    return bool(spec and spec.plugin_enabled and spec.plugin_enabled(claude_dir))
 
 
 def hook_call(spec: _Spec, kind: str, repo: Path, dry: bool) -> tuple[str, tuple, dict]:
