@@ -224,7 +224,9 @@ def test_lint_terminal_shows_symbol_drift(repo, term):
     _commit(repo, "rewrite save")
     assert main(["lint"]) == 0
     out = term()
-    assert "HINT symbol-drift: scar #" in out
+    # The fixture scar has no id, so it is named by its file, never `#None` (#499).
+    assert "HINT symbol-drift: scar .scars/s.md" in out
+    assert "#None" not in out
     assert "SessionStore.save" in out and f"similar since {sha[:7]}" in out
 
 
