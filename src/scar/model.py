@@ -22,8 +22,8 @@ class StatusPolicy:
     moves: the statuses it can become (#377).
     fires: it is injected into agents and scanned for orphans.
     signable: a tool may sign its record (`scar resign`, signing in place).
-    act_judged: lint judges its act (unreadable, stale, or missing at or after
-      signed_from). Only a status a command can sign, or reach a signable
+    act_judged: lint judges its act (unreadable, stale, or missing and not
+      pinned in pre_signing). Only a status a command can sign, or reach a signable
       status from, is judged, so every act error lint raises has a remedy."""
     moves: tuple[str, ...] = ()
     fires: bool = False

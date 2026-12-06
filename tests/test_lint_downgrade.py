@@ -120,13 +120,16 @@ def test_the_guard_skips_an_archived_scar(repo, capsys):
     assert rc == 0 and "promotion_act" not in out
 
 
-def test_scars_before_signed_from_need_no_act(repo, capsys):
+def test_an_id_below_signed_from_alone_does_not_excuse_a_missing_act(repo, capsys):
+    """#513: the id is chosen by whoever writes the file, so it cannot say the
+    scar predates the org. Only a pin in the reviewed config can."""
     scar(repo, 1, act=False)
     scar(repo, 2, act=False)
     scar(repo, 3)
     cfg(repo, org=ORG, signed_from=3)
-    rc, _ = lint(capsys)
-    assert rc == 0
+    rc, out = lint(capsys)
+    assert rc == 1
+    assert "0001-s1.fence.md: error" in out and "0002-s2.fence.md: error" in out
 
 
 def test_an_org_with_no_signed_from_is_an_error_that_names_the_fix(repo, capsys):
@@ -146,8 +149,8 @@ def test_signed_from_beyond_the_next_id_would_let_unsigned_scars_through(repo, c
 
 
 def test_signed_from_at_the_next_id_is_the_normal_state_of_a_new_org(repo, capsys):
-    scar(repo, 1, act=False)
-    cfg(repo, org=ORG, signed_from=2)
+    p = scar(repo, 1, act=False)
+    cfg(repo, org=ORG, signed_from=2, pre_signing={"1": pin(p)})
     rc, _ = lint(capsys)
     assert rc == 0
 
@@ -276,8 +279,8 @@ def test_an_act_that_cannot_be_read_is_an_error(repo, capsys, act_value):
 
 
 def test_a_scar_with_no_act_gets_no_stale_finding(repo, capsys):
-    scar(repo, 1, act=False)
-    cfg(repo, org=ORG, signed_from=2)
+    p = scar(repo, 1, act=False)
+    cfg(repo, org=ORG, signed_from=2, pre_signing={"1": pin(p)})
     rc, out = lint(capsys)
     assert rc == 0 and "new signature" not in out
 
@@ -288,3 +291,114 @@ def test_signing_off_reports_one_error_for_a_stale_act_not_two(repo, capsys):
     rc, out = lint(capsys)  # no org: the act has no org to answer to
     assert rc == 1
     assert "no org" in out and "new signature" not in out
+
+
+# ---- the pinned pre-signing set (#513): the obligation keys on reviewed config,
+# never on a value inside the file being judged ----
+
+
+def pin(path):
+    """The record hash lint compares a pre-signing pin against."""
+    return record_hash(parse_scar_text(path.read_text()))
+
+
+def idless(repo, name="0099-hand.fence.md", status="active"):
+    p = repo / ".scars" / name
+    p.write_text(
+        "---\ntype: fence\ntitle: Hand written\nseverity: low\nconfidence: 0.5\n"
+        'created: 2026-11-01\nauthors: ["claude-code"]\npromoted_by: kibukx\n'
+        f"anchors:\n  - path: src/x.py\nstatus: {status}\n---\n\nBody.\n")
+    return p
+
+
+def test_a_hand_written_scar_with_a_low_unused_id_needs_an_act(repo, capsys):
+    legacy = scar(repo, 1, act=False)
+    scar(repo, 3)
+    hand = scar(repo, 2, act=False)  # an id nobody used, below signed_from
+    cfg(repo, org=ORG, signed_from=3, pre_signing={"1": pin(legacy)})
+    rc, out = lint(capsys)
+    assert rc == 1
+    assert hand.name in out and "carries no promotion_act" in out
+    assert "0001-s1.fence.md: error" not in out
+
+
+def test_a_scar_with_no_id_under_an_org_is_an_error(repo, capsys):
+    scar(repo, 1)
+    hand = idless(repo)
+    cfg(repo, org=ORG, signed_from=1)
+    rc, out = lint(capsys)
+    assert rc == 1
+    assert hand.name in out and "has no id" in out
+
+
+def test_a_scar_with_no_id_but_an_act_is_still_an_error(repo, capsys):
+    scar(repo, 1)
+    hand = idless(repo)
+    # A record with no id has no hash, so no act could ever match it.
+    hand.write_text(hand.read_text().replace(
+        "anchors:", f"promotion_act: {make_act('uX')}\nanchors:"))
+    cfg(repo, org=ORG, signed_from=1)
+    rc, out = lint(capsys)
+    assert rc == 1 and "has no id" in out
+
+
+def test_every_pinned_pre_signing_scar_passes(repo, capsys):
+    one = scar(repo, 1, act=False)
+    two = scar(repo, 2, act=False, status="challenged")
+    scar(repo, 3)
+    cfg(repo, org=ORG, signed_from=3, pre_signing={"1": pin(one), "2": pin(two)})
+    rc, out = lint(capsys)
+    assert rc == 0, out
+
+
+def test_a_pinned_scar_whose_record_changed_is_an_error(repo, capsys):
+    legacy = scar(repo, 1, act=False)
+    cfg(repo, org=ORG, signed_from=2, pre_signing={"1": pin(legacy)})
+    legacy.write_text(legacy.read_text().replace("Body.", "Body, edited."))
+    rc, out = lint(capsys)
+    assert rc == 1
+    assert "0001-s1.fence.md" in out and "pre_signing" in out
+    assert "run scar resign --id 1" in out
+
+
+def test_an_unpinned_scar_below_signed_from_is_told_the_pin_to_add(repo, capsys):
+    legacy = scar(repo, 1, act=False)
+    cfg(repo, org=ORG, signed_from=2)
+    rc, out = lint(capsys)
+    assert rc == 1
+    assert "pre_signing" in out and f'"1": "{pin(legacy)}"' in out
+
+
+def test_an_archived_scar_is_still_skipped_pinned_or_not(repo, capsys):
+    scar(repo, 1, act=False, status="archived")
+    idless(repo, status="archived")
+    cfg(repo, org=ORG, signed_from=2)
+    rc, out = lint(capsys)
+    assert rc == 0, out
+
+
+def test_with_no_org_an_unpinned_or_idless_scar_is_unchanged(repo, capsys):
+    scar(repo, 1, act=False)
+    idless(repo)
+    rc, out = lint(capsys)
+    assert rc == 0, out
+
+
+def test_a_pin_at_or_after_signed_from_is_a_config_error(repo, capsys):
+    p = scar(repo, 1, act=False)
+    scar(repo, 2)
+    cfg(repo, org=ORG, signed_from=1, pre_signing={"1": pin(p)})
+    rc, out = lint(capsys)
+    assert rc == 1
+    assert "config.json" in out and "pre_signing" in out and "signed_from" in out
+
+
+@pytest.mark.parametrize("pins", ['[]', '"x"', '{"0": "u"}', '{"01": "u"}', '{"a": "u"}',
+                                  '{"1": 5}', '{"1": ""}', '{"1": "not-a-hash"}'])
+def test_a_damaged_pre_signing_is_an_error_not_an_empty_set(repo, capsys, pins):
+    scar(repo, 1, act=False)
+    (repo / ".scars" / "config.json").write_text(
+        '{"org": "o", "signed_from": 2, "pre_signing": ' + pins + '}')
+    rc, out = lint(capsys)
+    assert rc == 1
+    assert "config.json" in out and "pre_signing" in out

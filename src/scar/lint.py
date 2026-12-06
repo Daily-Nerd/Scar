@@ -327,8 +327,9 @@ def downgrade_findings(scars: list[tuple[str, Scar]], cfg: Config,
     path, scar). Signing is switched off by editing files, not by forging an
     act, so lint refuses both ways of doing it:
     - an act with no org in the config (the org was deleted);
-    - an org, and a scar at or after signed_from with no act (the act was
-      dropped, or the scar was promoted around signing).
+    - an org, and a scar with no act that is not the record pinned in
+      pre_signing (#513), or a scar with no id: the act was dropped, or the
+      scar was written around promote. The id the file carries never decides.
     - an act whose inputs_hash is not the hash of the scar's current record
       (#409): the record was changed after signing. Only a mismatch is
       reported; a match proves nothing about the signature.
@@ -352,7 +353,16 @@ def downgrade_findings(scars: list[tuple[str, Scar]], cfg: Config,
     # (archived, terminal) would carry an error nothing could clear.
     judged = [(rel, scar) for rel, scar in scars if policy(scar.status).act_judged]
     for rel, scar in judged:
-        if not scar.promotion_act or scar.id is None:
+        if scar.id is None:
+            # Promote always writes an id, and neither an act nor a pin can be
+            # tied to a scar without one (#513).
+            out.append((rel, Finding(
+                "error", "has no id; under an org every scar that is not a candidate "
+                "is written by scar promote, with an id and a promotion_act; make it a "
+                "candidate (.scars/candidates/, status: candidate) and run scar promote")))
+            continue
+        if not scar.promotion_act:
+            out.extend(_unsigned_findings(rel, scar, cfg))
             continue
         try:
             signed = presence.act_inputs_hash(scar.promotion_act)
@@ -367,15 +377,30 @@ def downgrade_findings(scars: list[tuple[str, Scar]], cfg: Config,
                 "error", f"scar {scar.id} changed since it was signed: its promotion_act "
                 "was made for a different record (id, type, title, severity, promoted_from, "
                 f"anchors or body), so it needs a new signature{_resign_hint(scar)}")))
-    if cfg.signed_from is not None:
-        for rel, scar in judged:
-            if (scar.id is not None
-                    and scar.id >= cfg.signed_from and not scar.promotion_act):
-                out.append((rel, Finding(
-                    "error", f"scar {scar.id} was promoted under the org "
-                    f"(signed_from is {cfg.signed_from}) but carries no promotion_act"
-                    f"{_resign_hint(scar)}")))
     return out
+
+
+def _unsigned_findings(rel: str, scar: Scar, cfg: Config) -> list[tuple[str, Finding]]:
+    """A judged scar with an id and no act, under an org. It passes only as
+    the record pinned in pre_signing (#513): which scars predate the org is
+    read from the reviewed config, never from the id the file chose."""
+    pinned = cfg.pre_signing.get(scar.id)
+    current = record_hash(scar)
+    if pinned == current:
+        return []
+    if pinned is not None:
+        return [(rel, Finding(
+            "error", f"scar {scar.id} changed since signing was turned on: its record "
+            f"is not the one pinned in pre_signing in {CONFIG_REL}, so it needs a "
+            f"signed act{_resign_hint(scar)}"))]
+    pin_hint = ""
+    if cfg.signed_from is not None and scar.id < cfg.signed_from:
+        # Only a reviewed config edit can add the pin; the hint names it.
+        pin_hint = (f"; if it was active before signing was turned on, pin it in "
+                    f"{CONFIG_REL}: \"pre_signing\": {{\"{scar.id}\": \"{current}\"}}")
+    return [(rel, Finding(
+        "error", f"scar {scar.id} carries no promotion_act and is not pinned in "
+        f"pre_signing{pin_hint}{_resign_hint(scar)}"))]
 
 
 def render_fit_findings(name: str, fit: RenderFit) -> list[Finding]:
