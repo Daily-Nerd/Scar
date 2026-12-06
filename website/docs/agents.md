@@ -178,6 +178,16 @@ scar brief --compact --paths src/payments/ --max-chars 1500
 
 One tight line per scar, severity-ordered, byte-capped, plain text with omissions reported (never silent). Command-anchored scars are always included: they are precisely the ones the edit hook cannot deliver. Orchestrator pattern: run it with the files the sub-agent will touch, prepend the block to the launch prompt.
 
+## Trust model
+
+An active file in `.scars/` is code that becomes agent instructions: it is injected into every matching edit as if a person had vetted it. So the question to ask of a repository is who can make a scar active, and the answer is whoever can merge to the branch agents read.
+
+Outside contributors can draft candidates in `.scars/candidates/`. They cannot promote, and a maintainer does. The merge is the approval: a pull request that adds or edits an active scar deserves the same read as one that changes code.
+
+A repository with several maintainers should add `.scars/ @your-org/your-team` to `CODEOWNERS` and require code-owner review on the protected branch. On a single-maintainer repository that setting blocks the owner's own pull requests, because GitHub does not let you approve your own PR. There the maintainer's merge is the approval, and this repository does the same: it lists the owner for `.scars/` in `CODEOWNERS` without requiring review.
+
+Provenance fields (`promoted_by`, `promoted_by_source`, `promoted_from`) are a record and prove nothing on their own. They are plain frontmatter, anyone who can put a file in `.scars/` can type any name into them, and no lint check can tell a true value from a forged one. Signed promotion is the proof where it is configured (see [Signing promotions](#signing-promotions)). Without it, trust rests on who can merge, whatever the file claims about itself.
+
 ## CI
 
 ```bash

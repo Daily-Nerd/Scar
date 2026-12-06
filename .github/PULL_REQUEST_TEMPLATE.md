@@ -31,8 +31,9 @@ BEFORE review, so getting them right up front saves a round-trip:
    ref. Get the name right before the first push.
 
 Two exemptions, both automatic:
-  - Scars-only PRs (every changed file under `.scars/`) skip gates 1 and 2 —
-    human sign-off already happened at `scar promote`. Gates 3-5 still apply.
+  - Scars-only PRs (every changed file under `.scars/`) skip gates 1 and 2.
+    The `status:approved` label and the merge are the same maintainer's act,
+    so skipping the issue gate loses no human check. Gates 3-5 still apply.
   - release-please branches skip the whole job.
 
 Seeing NO checks at all, rather than failing ones? That is not a broken
