@@ -133,7 +133,7 @@ def test_fmt_named_values_and_plain(term, value):
 
 def test_ref_renders_the_scar_label(term):
     import scar.output as out
-    out.say(out.fmt("[red]orphan-detected[/] {} gone", out.ref(5)))
+    out.say(out.fmt("[red]orphan-detected[/] {} gone", out.ref(5, ".scars/x.md")))
     assert "orphan-detected [#5] gone" in _strip(term.getvalue())
 
 

@@ -188,9 +188,17 @@ def bracketed(value: Any) -> Markup:
     return plain(f"[{value}]")
 
 
-def ref(scar_id: Any) -> Markup:
-    """The ``[#N]`` label a scar carries in a line of output."""
-    return plain(f"[#{scar_id}]")
+def label(scar_id: Any, file: str) -> str:
+    """How a scar is named for a human: ``#7``, or its repo-relative file when
+    it has no id (#499). The one place an id is formatted for display, so an
+    id-less scar can never render as ``#None``."""
+    return f"#{scar_id}" if scar_id is not None else str(file)
+
+
+def ref(scar_id: Any, file: str) -> Markup:
+    """The ``[#N]`` label a scar carries in a line of output (``[file]`` when
+    it has no id)."""
+    return plain(f"[{label(scar_id, file)}]")
 
 
 def block(lines: Any, sep: str = "\n") -> Markup:

@@ -416,3 +416,52 @@ def test_review_queue_id_less_review_due_never_suggests_archive_none(
     _commit(tmp_path)
     out = _queue_out(capsys)
     assert "0001-due.landmine.md" in out and "review_after 2020-01-01 passed" in out
+
+
+def _plain(capsys, *argv):
+    main(list(argv))
+    return capsys.readouterr().out
+
+
+def test_plain_lint_names_an_id_less_orphan_by_file_never_none(
+        tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _commit(tmp_path)
+    out = _plain(capsys, "lint")
+    assert "None" not in out
+    assert "orphan-detected: scar .scars/0001-gone.landmine.md" in out
+
+
+def test_plain_lint_names_id_less_partial_rot_by_file(
+        tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-rot.landmine.md", title="Rot scar",
+                   anchors=["src/live/", "src/gone/"])
+    _commit(tmp_path)
+    out = _plain(capsys, "lint")
+    assert "None" not in out
+    assert "partial-rot: scar .scars/0001-rot.landmine.md" in out
+
+
+def test_status_names_id_less_scars_by_file_never_none(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _write_id_less(tmp_path, "0002-live.landmine.md", title="Live scar",
+                   anchors=["src/live/"])
+    _commit(tmp_path)
+    out = _plain(capsys, "status")
+    assert "None" not in out
+    assert "orphan-detected [.scars/0001-gone.landmine.md]" in out
+
+
+def test_json_status_entries_carry_file_for_every_scar_id(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _commit(tmp_path)
+    data = json.loads(_plain(capsys, "status", "--json"))
+    assert data["orphan_detected"][0]["file"] == ".scars/0001-gone.landmine.md"
+    assert data["active"][0]["file"] == ".scars/0001-gone.landmine.md"
