@@ -35,6 +35,10 @@ skill is a static copy. `scar
 skill install --runtime <host>` targets one. Install refuses to write to a host it
 did not detect on the machine, rather than create a skill directory nothing reads.
 
+With no `--runtime` and no terminal to ask on, `scar hook install` and
+`scar skill install` refuse to choose among several hosts: they write nothing,
+print the commands to run, and exit `2`. Finding nothing to install exits `0`.
+
 ## Claude Code (reference integration)
 
 **Recommended: install the plugin** from the marketplace: hooks and the scar-authoring skill arrive together.

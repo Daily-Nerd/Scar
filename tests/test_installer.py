@@ -800,7 +800,9 @@ def test_hook_install_no_flag_no_tty_single_host_installs_claude(no_hosts, capsy
 
 def test_hook_install_no_flag_no_tty_two_hosts_writes_nothing(no_hosts, capsys):
     (no_hosts / "codexhome").mkdir()
-    assert main(["hook", "install"]) == 0
+    # A refusal to choose is not a success: a script checking the code must
+    # not read "nothing written" as "installed" (#502).
+    assert main(["hook", "install"]) == 2
     out = capsys.readouterr().out
     assert "scar hook install --runtime codex" in out
     assert not installer.claude_hooks_present()
@@ -1138,3 +1140,60 @@ def test_cascade_status_and_uninstall_outside_a_repo_touch_nothing(tmp_path, mon
     assert capsys.readouterr().out.splitlines() == [
         f"[cascade] needs a git repo: {here} is not inside one, nothing to remove."]
     assert (loose / ".windsurf" / "hooks.json").read_text() == ours
+
+
+# --- the outcome of a bare install is explicit, not read from an empty list (#502) ---
+
+def _plugin_serves_claude():
+    plugins = installer.CLAUDE_DIR / "plugins"
+    plugins.mkdir(exist_ok=True)
+    (plugins / "installed_plugins.json").write_text(
+        json.dumps({"version": 2, "plugins": {"scar@scar": [{"scope": "user"}]}}),
+        encoding="utf-8")
+
+
+def test_hook_install_no_host_detected_is_nothing_to_do_and_exits_0(no_hosts, capsys):
+    installer.CLAUDE_DIR.rmdir()
+    assert main(["hook", "install"]) == 0
+    assert "nothing to install" in capsys.readouterr().out
+
+
+def test_hook_install_every_host_served_is_nothing_to_do_and_exits_0(no_hosts, capsys):
+    _plugin_serves_claude()
+    assert main(["hook", "install"]) == 0
+    assert "nothing to install" in capsys.readouterr().out
+    assert not installer.claude_hooks_present()
+
+
+def test_skill_install_no_flag_no_tty_two_hosts_refuses_with_2(skill_home, tmp_path, capsys):
+    (tmp_path / "codexhome").mkdir()
+    assert main(["skill", "install"]) == 2
+    assert "nothing written" in capsys.readouterr().out
+    assert not (skill_home / "skills" / "scar-authoring").exists()
+
+
+def test_skill_install_all_installs_every_candidate_and_exits_0(skill_home, tmp_path):
+    (tmp_path / "codexhome").mkdir()
+    assert main(["skill", "install", "--all"]) == 0
+    assert (skill_home / "skills" / "scar-authoring" / "SKILL.md").exists()
+
+
+def test_skill_install_no_host_detected_exits_0(skill_home, capsys):
+    skill_home.rmdir()
+    assert main(["skill", "install"]) == 0
+    assert "nothing to install" in capsys.readouterr().out
+
+
+def test_skill_install_every_host_served_exits_0(skill_home, capsys):
+    _plugin_serves_claude()
+    assert main(["skill", "install"]) == 0
+    assert "nothing to install" in capsys.readouterr().out
+
+
+def test_hook_install_tty_declining_everything_exits_0(no_hosts, monkeypatch):
+    from scar import hosts
+    (no_hosts / "codexhome").mkdir()
+    monkeypatch.setattr(hosts, "is_interactive", lambda: True)
+    monkeypatch.setattr(hosts, "ask_yes_no", lambda q: False)
+    assert main(["hook", "install"]) == 0
+    assert not installer.claude_hooks_present()
