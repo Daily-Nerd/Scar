@@ -157,6 +157,9 @@ def doctor(repo: Path) -> list[str]:
     # were recorded.
     from .hooks import hook_failure_summary
     findings.extend(hook_failure_summary())
+    # Payloads rejected at the boundary (#514), kept apart from failures.
+    from .hooks import malformed_payload_summary
+    findings.extend(malformed_payload_summary())
     return findings
 
 

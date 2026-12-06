@@ -34,6 +34,13 @@ def _failures():
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+def _malformed():
+    path = hooks.malformed_payloads_path()
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
@@ -305,17 +312,21 @@ def test_dispatcher_converts_an_internal_error_to_exit_zero(
 @pytest.mark.parametrize("kind,table", KINDS, ids=[k for k, _ in KINDS])
 @pytest.mark.parametrize("payload", [[1, 2], "text", 7],
                          ids=["list", "string", "number"])
-def test_a_non_object_payload_exits_zero_and_records_one_line_for_every_kind(
+def test_a_non_object_payload_exits_zero_and_is_rejected_for_every_kind(
         kind, table, payload, repo, monkeypatch):
+    # #514: rejected at the boundary, so it is a malformed payload, not an
+    # internal failure (the pipeline did not break, the host sent junk).
     _stdin(monkeypatch, payload)
     assert main(["hook", kind]) == 0
-    assert [r["hook"] for r in _failures()] == [kind]
+    assert _failures() == []
+    assert [r["hook"] for r in _malformed()] == [kind]
 
 
-def test_a_non_string_cwd_exits_zero_and_is_recorded(repo, monkeypatch):
+def test_a_non_string_cwd_exits_zero_and_is_rejected(repo, monkeypatch):
     _stdin(monkeypatch, {"cwd": 12})
     assert main(["hook", "session-notice"]) == 0
-    assert [r["hook"] for r in _failures()] == ["session-notice"]
+    assert _failures() == []
+    assert [r["hook"] for r in _malformed()] == ["session-notice"]
 
 
 def test_a_scar_file_with_invalid_utf8_is_reported_not_an_internal_failure(

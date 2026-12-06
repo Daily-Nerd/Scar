@@ -168,7 +168,8 @@ NON_SCAR_READS = {
     # machine-local state: firing log, hook failures, fire state, config
     ("firing_log", "read_firing_log_records"), ("gc", "truncate_firing_log"),
     ("gc", "_count_lines"), ("hooks", "record_hook_failure"),
-    ("hooks", "_read_hook_failures"), ("cascade", "_load_fire_state"),
+    ("hooks", "_read_hook_failures"),
+    ("hooks", "malformed_payload_summary"), ("hooks", "record_malformed_payload"), ("cascade", "_load_fire_state"),
     ("config", "load"),
     # host settings, git hooks and codex config the installer edits
     ("hosts", "claude_plugin_enabled"), ("installer", "load_settings"),

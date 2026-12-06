@@ -23,7 +23,7 @@ from .hooks import (
     _log_firing,
     _log_violation_firing,
     _precheck_command_payload,
-    _read_payload,
+    read_payload,
     _recently_fired,
     _session_notice_payload,
     _zero_hit_logging,
@@ -156,7 +156,7 @@ def _targets(payload: dict) -> tuple[ScarStore | None, list[tuple[Path, str]]]:
 
 
 def pretool() -> int:
-    payload = _read_payload()
+    payload = read_payload("codex-pretool")
     if payload is None:
         return 0
     tool_name = payload.get("tool_name")
@@ -246,7 +246,7 @@ def _tool_succeeded(response: object) -> bool:
 
 
 def posttool() -> int:
-    payload = _read_payload()
+    payload = read_payload("codex-posttool")
     if payload is None:
         return 0
     if payload.get("tool_name") != "apply_patch":
@@ -287,7 +287,7 @@ def posttool() -> int:
 
 
 def session_notice() -> int:
-    payload = _read_payload()
+    payload = read_payload("codex-session-notice")
     if payload is None:
         return 0
     return _session_notice_payload(payload, verify_claude_hook=False)

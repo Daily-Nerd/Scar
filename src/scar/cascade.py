@@ -40,7 +40,8 @@ from .hooks import (
     _log_firing,
     _log_violation_firing,
     _matched_by_of,
-    _read_payload,
+    CASCADE_SHAPE,
+    read_payload,
     _state_dir,
 )
 from .match import (MatchCensus, armed_scar_ids, find_violations,
@@ -273,14 +274,14 @@ EVENTS = {"pre_write_code": pre_write_code, "pre_run_command": pre_run_command,
 
 
 def cascade_hook() -> int:
-    payload = _read_payload(
+    payload = read_payload(
+        "cascade-hook", CASCADE_SHAPE,
         hint="scar cascade-hook expects a Cascade hook payload on stdin (it is "
              "run by Windsurf, not by hand). Wire it with: "
              "scar hook install --runtime windsurf")
-    if not isinstance(payload, dict):
-        # None is the tty path; anything else is valid JSON that simply is not
-        # an object (`[]`, `null`, a bare number) and would explode on .get()
-        # (the same shape that has bitten the firing-log readers before).
+    if payload is None:
+        # tty, or a payload rejected at the boundary (#514): not an event we
+        # act on. Past this line `agent_action_name` is a str or absent.
         return 0
     handler = EVENTS.get(payload.get("agent_action_name"))
     if handler is None:
