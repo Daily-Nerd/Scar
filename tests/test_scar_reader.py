@@ -5,6 +5,7 @@ dropped without a word and never a crash. A file that is not valid UTF-8 is an
 unparseable scar, the same as one with no frontmatter.
 """
 import ast
+import os
 from scar.actor import Actor
 import json
 import subprocess
@@ -208,3 +209,57 @@ def test_every_scar_path_read_goes_through_the_one_reader():
 def test_the_reader_is_the_only_read_in_store():
     assert [fn for module, fn, _l in _read_sites() if module == "store"] == [
         "read_scar_text"]
+
+
+# ---------------------------------------------------------------------------
+# A file that cannot be opened is reported like one that cannot be parsed (#501)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def locked(repo):
+    """A scar file next to a good one that this process cannot open."""
+    (repo / ".scars" / "0001-good.fence.md").write_text(GOOD, encoding="utf-8")
+    path = repo / ".scars" / "0002-locked.fence.md"
+    path.write_text(GOOD.replace("id: 1", "id: 2"), encoding="utf-8")
+    path.chmod(0)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("this process can read a mode 000 file (running as root)")
+        yield path
+    finally:
+        path.chmod(0o644)
+
+
+def test_an_unopenable_scar_is_a_per_file_lint_error_and_hides_nothing(locked, capsys):
+    assert main(["lint", "--json"]) == 1
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    errors = [f for f in findings if locked.name in f["file"] and f["level"] == "error"]
+    assert len(errors) == 1 and "Permission denied" in errors[0]["message"]
+    # the readable scar was still checked: lint reached the whole-store checks
+    assert not [f for f in findings if "0001-good" in f["file"] and f["level"] == "error"]
+
+
+def test_an_unopenable_candidate_is_a_per_file_lint_error(repo, capsys):
+    cand = repo / ".scars" / "candidates" / "x.md"
+    cand.write_text(GOOD, encoding="utf-8")
+    cand.chmod(0)
+    try:
+        if os.access(cand, os.R_OK):
+            pytest.skip("this process can read a mode 000 file (running as root)")
+        assert main(["lint"]) == 1
+        assert "Permission denied" in capsys.readouterr().out
+    finally:
+        cand.chmod(0o644)
+
+
+def test_an_unopenable_scar_is_broken_for_the_hooks_too(locked):
+    store = ScarStore.discover(locked.parent.parent)
+    assert store.broken() == [locked]
+    firing, broken = store.scan()
+    assert [s.id for _f, s in firing] == [1] and broken == [locked]
+
+
+def test_the_inject_hook_names_an_unopenable_scar(locked, capsys):
+    assert main(["inject", "--path", "src/x.py", "--content", ""]) == 0
+    assert locked.name in capsys.readouterr().out

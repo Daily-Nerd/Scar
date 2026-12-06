@@ -76,7 +76,7 @@ def injection_context(scars: list[Scar], broken: list[Path],
             + "\n\n".join(blocks))
     if broken:
         parts.append(
-            f"Scar warning: {len(broken)} scar file(s) unparseable and can NEVER "
+            f"Scar warning: {len(broken)} scar file(s) unparseable or unreadable and can NEVER "
             f"fire: {', '.join(b.name for b in broken)}. Their knowledge is "
             f"silently dead. Fix the frontmatter (copy {scars_dir}/template.md).")
     return "\n\n".join(parts)

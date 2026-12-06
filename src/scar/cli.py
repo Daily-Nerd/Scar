@@ -33,7 +33,7 @@ from .match import (
     rank_matches_for_diff,
     rank_matches_for_paths,
 )
-from .model import ParseError, Scar, policy
+from .model import ParseError, Scar, parse_scar_text, policy
 from .evidence import _git, unreachable_evidence
 from .orphan import (
     GitError,
@@ -876,11 +876,16 @@ def _cmd_lint(args) -> int:
     # Files, not findings: a file with several errors counts once, and the
     # cross-store duplicate-id errors below add to the same set.
     failed_files: set[str] = set()
+    texts: dict[Path, str] = {}  # each file is read once; the loops below reuse it
     for f in files:
         try:
-            findings = lint_text(read_scar_text(f))
+            texts[f] = read_scar_text(f)
+            findings = lint_text(texts[f])
         except ParseError as exc:  # not valid UTF-8: reported like any unparseable file
             findings = [Finding("error", str(exc))]
+        except OSError as exc:  # cannot be opened (#501): the same per-file error
+            findings = [Finding("error", f"cannot read the file: "
+                                f"{exc.strerror or type(exc).__name__}")]
         rel = str(f.relative_to(store.root))
         findings_by_file.append((rel, findings))
         if any(fi.level == "error" for fi in findings):
@@ -892,9 +897,11 @@ def _cmd_lint(args) -> int:
     # offending file, so plain/rich/--json renderers all inherit it for free.
     parsed_files: list[tuple[str, Scar]] = []
     for f in files:
+        if f not in texts:
+            continue  # unreadable: already reported above
         try:
             parsed_files.append((str(f.relative_to(store.root)),
-                                 read_scar(f)))
+                                 parse_scar_text(texts[f])))
         except ParseError:
             continue
     # Duplicate ids: two branches that each promote a candidate both compute
@@ -936,8 +943,10 @@ def _cmd_lint(args) -> int:
     # #419: a candidate is measured as it will be promoted, with the id and
     # promoted_from promote will set. Active scars are never measured.
     for f in store.candidates():
+        if f not in texts:
+            continue  # unreadable: already reported above
         try:
-            candidate = read_scar(f)
+            candidate = parse_scar_text(texts[f])
         except ParseError:
             continue  # lint_text already reported it as an error
         fit_findings = render_fit_findings(
