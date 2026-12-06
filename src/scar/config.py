@@ -6,10 +6,11 @@ present but not a non-empty string, is an error and never "no org": reading a
 damaged config as unsigned would let a typo, or a deliberate edit, turn signing
 off without anyone deciding to.
 
-`signed_from` is the first scar id whose promotion must carry a signed act. It
-is the marker that tells lint which scars were promoted under the org: a scar's
-own file cannot say so, because whoever strips the act could strip the claim
-too. The config lives in git, so moving the marker shows in a pull request.
+`signed_from` is the next free id at the moment signing was turned on. It does
+not decide which scars need an act: under an org every judged scar does, unless
+it is pinned in `pre_signing`. It bounds the pins (each is below it) and is the
+id below which lint offers the pin to add. The config lives in git, so moving
+it shows in a pull request.
 
 `pre_signing` pins the scars that were already active when signing was turned
 on, as id to record hash (#513). They are the only scars lint lets go without
@@ -91,10 +92,10 @@ def signing_problem(cfg: Config, next_id: int) -> str | None:
         return None
     if cfg.signed_from is None:
         return (f"{CONFIG_NAME} names an org but not signed_from; set signed_from to "
-                f"the first scar id that needs a signed act (next id is {next_id})")
+                f"the next free id when signing is turned on (next id is {next_id})")
     if cfg.signed_from > next_id:
         return (f"{CONFIG_NAME}: signed_from {cfg.signed_from} is beyond the next id "
-                f"{next_id}, so scars promoted before it would need no signed act")
+                f"{next_id}, so a scar not yet promoted could be pinned in pre_signing")
     late = sorted(i for i in cfg.pre_signing if i >= cfg.signed_from)
     if late:
         return (f"{CONFIG_NAME}: pre_signing pins {', '.join(map(str, late))}, at or "

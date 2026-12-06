@@ -242,7 +242,7 @@ Checks not offered in CI, and why:
 {"org": "your-org-id", "signed_from": 12, "pre_signing": {"3": "uEiA...", "7": "uEiB..."}}
 ```
 
-`signed_from` is the first scar id whose promotion must be signed. Set it to the next free id when you add the org: `scar lint` and `scar promote` both say what that number is if it is missing, and both refuse a value past the next free id.
+`signed_from` is the next free id at the moment you turn signing on. It does not decide which scars need an act (every scar not pinned in `pre_signing` does); it bounds the pins and tells lint where to offer them. Set it when you add the org: `scar lint` and `scar promote` both say what that number is if it is missing, and both refuse a value past the next free id.
 
 `pre_signing` pins the scars that were already active, with no act, when you turned signing on: scar id to record hash. Those are the only scars allowed to go without an act. A low id is not enough, because whoever writes a new scar file picks its id; the pin lives in the reviewed config and names one exact record. For each active scar with no act and an id below `signed_from`, `scar lint` prints the pin to add. A pinned scar whose record is later edited needs a signature again (`scar resign --id N`), and a pin at or after `signed_from` is refused. Under an org, a scar file with no id is an error.
 

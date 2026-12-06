@@ -837,8 +837,9 @@ A candidate never keeps an act or a receipt: `prepare_promotion` clears both.
 `.scars/config.json` is read only by `config.load`.
 
 - `org`: a non-empty string. It turns signing on.
-- `signed_from`: a whole number of 1 or more. It is the first scar id that must
-  carry an act.
+- `signed_from`: a whole number of 1 or more, the next free id when signing was
+  turned on. It does not decide which scars need an act. It bounds the pins
+  (every pin is below it), and lint offers the pin to add only below it.
 - `pre_signing`: an object of scar id (a decimal string) to record hash
   (`record_hash`, as lint prints it). It pins the scars that were already
   active when signing was turned on. Absent means none.
