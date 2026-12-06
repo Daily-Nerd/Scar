@@ -472,7 +472,8 @@ def test_lint_names_the_remedy_for_a_never_signed_active_scar(repo, capsys):
     put(repo, scar_text(act=""))
     rc, out = lint(capsys)
     assert rc == 1
-    assert "carries no promotion_act; run scar resign --id 1" in out
+    assert ("carries no promotion_act and is not pinned in pre_signing; "
+            "run scar resign --id 1") in out
 
 
 def test_lint_does_not_judge_an_archived_scar_without_an_act(repo, capsys):

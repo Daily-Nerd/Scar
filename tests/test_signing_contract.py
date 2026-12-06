@@ -353,8 +353,14 @@ LINT_FIXTURES = {
     "act-unreadable": lambda: (SIGNED_FROM_1, [_scar(promotion_act="not-a-jws")], 4),
     "act-stale": lambda: (SIGNED_FROM_1, [_scar(promotion_act=_act("uOTHER"))], 4),
     "act-missing": lambda: (SIGNED_FROM_1, [_scar()], 4),
+    "act-no-id": lambda: (SIGNED_FROM_1, [_scar(id=None, promotion_act=_act("uX"))], 4),
+    "pin-stale": lambda: (config.Config(
+        org=ORG, signed_from=4, pre_signing={3: record_hash(_scar(title="before"))}),
+        [_scar()], 4),
     "config-no-signed-from": lambda: (config.Config(org=ORG), [], 4),
     "config-past-next-id": lambda: (config.Config(org=ORG, signed_from=9), [], 4),
+    "config-pin-not-before-signed-from": lambda: (config.Config(
+        org=ORG, signed_from=3, pre_signing={3: record_hash(_scar())}), [], 4),
 }
 
 
@@ -376,7 +382,7 @@ def test_each_lint_state_is_one_error_with_the_spec_phrase(kind):
     assert _lint_rows()[kind] in finding.message
 
 
-@pytest.mark.parametrize("kind", ["act-unreadable", "act-stale", "act-missing"])
+@pytest.mark.parametrize("kind", ["act-unreadable", "act-stale", "act-missing", "pin-stale"])
 def test_each_act_error_names_the_command_that_clears_it(kind):
     cfg, scars, next_id = LINT_FIXTURES[kind]()
     reactivate = "run scar reactivate 3 --reason ..., then scar resign --id 3"

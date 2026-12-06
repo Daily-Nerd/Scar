@@ -10,14 +10,28 @@ off without anyone deciding to.
 is the marker that tells lint which scars were promoted under the org: a scar's
 own file cannot say so, because whoever strips the act could strip the claim
 too. The config lives in git, so moving the marker shows in a pull request.
+
+`pre_signing` pins the scars that were already active when signing was turned
+on, as id to record hash (#513). They are the only scars lint lets go without
+an act. Which scars predate the org is a fact about history: an id below
+`signed_from` cannot prove it, because whoever writes a new file picks its id.
+The hash ties each pin to one record, so a pin cannot be reused for a
+different scar under the same id, and an edit to a pinned record is seen.
+Every pin is below `signed_from`: a scar at or after it was promoted under the
+org and must carry an act.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 CONFIG_NAME = "config.json"
+# The shape of record.record_hash: "u" and unpadded base64url of a 34-byte
+# sha256 multihash. A pin of any other shape could never match a record.
+_RECORD_HASH_RE = re.compile(r"u[A-Za-z0-9_-]{46}")
+_ID_KEY_RE = re.compile(r"[1-9][0-9]*")
 
 
 class ConfigError(ValueError):
@@ -28,6 +42,8 @@ class ConfigError(ValueError):
 class Config:
     org: str | None = None
     signed_from: int | None = None
+    # Scar id to the record hash it had when signing was turned on.
+    pre_signing: dict[int, str] = field(default_factory=dict)
 
 
 def load(scars_dir: Path) -> Config:
@@ -51,7 +67,20 @@ def load(scars_dir: Path) -> Config:
         # bool is an int in Python; `true` is not a scar id.
         if type(signed_from) is not int or signed_from < 1:
             raise ConfigError(f"{CONFIG_NAME}: signed_from must be a whole number of 1 or more")
-    return Config(org=org, signed_from=signed_from)
+    pre_signing: dict[int, str] = {}
+    if "pre_signing" in raw:
+        pins = raw["pre_signing"]
+        if not isinstance(pins, dict):
+            raise ConfigError(f"{CONFIG_NAME}: pre_signing must be an object of scar id "
+                              "to record hash")
+        for key, value in pins.items():
+            if not _ID_KEY_RE.fullmatch(key):
+                raise ConfigError(f"{CONFIG_NAME}: pre_signing key {key!r} is not a scar id")
+            if not isinstance(value, str) or not _RECORD_HASH_RE.fullmatch(value):
+                raise ConfigError(f"{CONFIG_NAME}: pre_signing {key} must be a record hash "
+                                  "as `scar lint` prints it")
+            pre_signing[int(key)] = value
+    return Config(org=org, signed_from=signed_from, pre_signing=pre_signing)
 
 
 def signing_problem(cfg: Config, next_id: int) -> str | None:
@@ -66,4 +95,9 @@ def signing_problem(cfg: Config, next_id: int) -> str | None:
     if cfg.signed_from > next_id:
         return (f"{CONFIG_NAME}: signed_from {cfg.signed_from} is beyond the next id "
                 f"{next_id}, so scars promoted before it would need no signed act")
+    late = sorted(i for i in cfg.pre_signing if i >= cfg.signed_from)
+    if late:
+        return (f"{CONFIG_NAME}: pre_signing pins {', '.join(map(str, late))}, at or "
+                f"after signed_from {cfg.signed_from}; a scar promoted under the org "
+                "is never pinned, it carries a signed act")
     return None

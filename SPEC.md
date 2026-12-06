@@ -839,11 +839,28 @@ A candidate never keeps an act or a receipt: `prepare_promotion` clears both.
 - `org`: a non-empty string. It turns signing on.
 - `signed_from`: a whole number of 1 or more. It is the first scar id that must
   carry an act.
+- `pre_signing`: an object of scar id (a decimal string) to record hash
+  (`record_hash`, as lint prints it). It pins the scars that were already
+  active when signing was turned on. Absent means none.
 
-A file that exists and cannot be read, or has a bad `org` or `signed_from`, is
-an error. It is never read as "no org". `signing_problem` refuses an org
-without `signed_from`, and a `signed_from` past the next free id. Promote and
-resign refuse a config that lint would refuse.
+Under an org, every judged scar (10.13) carries an act, unless it has no act
+and its id and current record hash are both pinned in `pre_signing`. Which
+scars predate signing is a fact about history, so it is read from the config,
+which only changes through review. It is never read from the scar's own id:
+whoever writes a new file picks that number, so an unused id below
+`signed_from` proves nothing. A scar with no id is an error under an org.
+
+Signing is turned on by editing the config by hand: add `org`, set
+`signed_from` to the next free id, and pin each active scar that has no act.
+`scar lint` names the pin to add for each such scar below `signed_from`. A pin
+at or after `signed_from` is refused: a scar promoted under the org carries an
+act.
+
+A file that exists and cannot be read, or has a bad `org`, `signed_from` or
+`pre_signing`, is an error. It is never read as "no org" or "no pins".
+`signing_problem` refuses an org without `signed_from`, a `signed_from` past
+the next free id, and a pin at or after `signed_from`. Promote and resign
+refuse a config that lint would refuse.
 
 ### 10.7 No org, no signing
 
@@ -884,7 +901,7 @@ not a refusal. A file that does not parse, before or after, has no record to
 compare and is not judged by this rule.
 
 The limit: a tool signs only a scar whose act matches its record. A scar with a
-stale act, or with no act at or after `signed_from`, is written with no touch by
+stale act, or with no act (pinned or not), is written with no touch by
 `scar reanchor --apply` and `scar orphan --fix-renames`, and lint reports it.
 
 ### 10.9 Sizes
@@ -968,17 +985,22 @@ state is an error:
 | `act-without-org` | A scar has an act and the config names no org | `names no org` |
 | `act-unreadable` | The act is not three segments, its payload is not base64url JSON, or it has no `inputs_hash` | `cannot be read` |
 | `act-stale` | The act's `inputs_hash` is not the hash of the current record | `changed since it was signed` |
-| `act-missing` | A scar that is not a candidate, at or after `signed_from`, has no act | `carries no promotion_act` |
+| `act-missing` | A scar that is not a candidate has no act and its id is not pinned in `pre_signing` | `carries no promotion_act` |
+| `act-no-id` | A scar that is not a candidate has no id | `has no id` |
+| `pin-stale` | A scar with no act is pinned, but its record hash is not the pinned one | `changed since signing was turned on` |
 | `config-no-signed-from` | The config names an org without `signed_from` | `names an org but not signed_from` |
 | `config-past-next-id` | `signed_from` is past the next free id | `is beyond the next id` |
+| `config-pin-not-before-signed-from` | `pre_signing` pins an id at or after `signed_from` | `at or after signed_from` |
 
-`act-unreadable`, `act-stale` and `act-missing` are judged only for a status
-whose act lint judges in the lifecycle table (`act_judged`): active, challenged
-and orphaned. An archived scar is not judged: it never fires, is terminal and
-no command can sign it, so an error on it could never be cleared. The message
-ends with the command that clears it (`_resign_hint`): `scar resign --id N` for
-an active scar, and for a challenged or orphaned one `scar reactivate N`, then
-`scar resign --id N`.
+`act-unreadable`, `act-stale`, `act-missing`, `act-no-id` and `pin-stale` are
+judged only for a status whose act lint judges in the lifecycle table
+(`act_judged`): active, challenged and orphaned. An archived scar is
+not judged: it never fires, is terminal and no command can sign it, so an error on
+it could never be cleared. The message ends with the command that clears it
+(`_resign_hint`): `scar resign --id N` for an active scar, and for a challenged
+or orphaned one `scar reactivate N`, then `scar resign --id N`. A scar with no
+id has no number to resign, so `act-no-id` says to make the file a candidate
+and run `scar promote`.
 
 ### 10.14 Verify states
 
