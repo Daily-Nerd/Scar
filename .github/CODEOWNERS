@@ -1,0 +1,5 @@
+# Active scars become agent instructions. The merge is the approval.
+# This repo has one maintainer, so review is not required by branch
+# protection (GitHub does not let an owner approve their own PR).
+# See the Trust model section in website/docs/agents.md.
+/.scars/ @Kibukx

@@ -28,4 +28,4 @@ Types: `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `rever
 
 ## Writing scars for this repo
 
-Dogfooding is encouraged. If you hit a dead end working on Scar itself, record it: copy `.scars/template.md` to `.scars/candidates/<slug>.md`. Only maintainers promote candidates to active.
+Dogfooding is encouraged. If you hit a dead end working on Scar itself, record it: copy `.scars/template.md` to `.scars/candidates/<slug>.md`. Only maintainers promote candidates to active (see the [trust model](https://daily-nerd.github.io/Scar/docs/agents#trust-model)).
