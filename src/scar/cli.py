@@ -3874,6 +3874,10 @@ def _lifecycle_no_runtime(kind: str, args,
                                 ask=hosts.ask_yes_no, command=kind)
         for line in decision.lines:
             output.say(line)
+        if decision.outcome == "needs_choice":
+            # Refused to guess among several hosts and wrote nothing: a usage
+            # refusal, exit 2 like the flag checks above, never a success.
+            return 2
         return install_many(decision.install, repo, args.dry_run)
     output.say()
     return status_fn()

@@ -267,8 +267,20 @@ def render_table(found: list[Host]) -> str:
 
 @dataclass
 class Decision:
+    """What a bare `install` should do. `outcome` carries the meaning; the
+    `install` list alone cannot, because an empty list is the shape of three
+    different answers (#502):
+
+    - "install": write to `install` (never empty in this outcome).
+    - "nothing_to_do": no host needs writing; a real success.
+    - "declined": hosts were offered and the user answered no to all; their
+      explicit answer is honored, so it is a success too.
+    - "needs_choice": several hosts and no terminal to ask on; the command
+      refused to guess and wrote nothing. The caller must not report success.
+    """
     install: list[str]
     lines: list[str]
+    outcome: Literal["install", "nothing_to_do", "declined", "needs_choice"]
 
 
 def is_interactive() -> bool:
@@ -309,10 +321,10 @@ def decide(found: list[Host], *, interactive: bool, all_flag: bool,
         else:
             lines.append("nothing to install: every detected host is served by "
                          "the plugin or not wirable")
-        return Decision([], lines)
+        return Decision([], lines, "nothing_to_do")
     names = [h.name for h in candidates]
     if all_flag:
-        return Decision(names, lines)
+        return Decision(names, lines, "install")
     if interactive:
         chosen = []
         for h in candidates:
@@ -320,7 +332,7 @@ def decide(found: list[Host], *, interactive: bool, all_flag: bool,
                        else f"wire {h.name}?")
             if ask(question):
                 chosen.append(h.name)
-        return Decision(chosen, lines)
+        return Decision(chosen, lines, "install" if chosen else "declined")
     if len(candidates) == 1:
         only = candidates[0]
         if only.channel == "settings":
@@ -329,8 +341,8 @@ def decide(found: list[Host], *, interactive: bool, all_flag: bool,
         else:
             lines.append(f"{only.name}: only unserved host detected, installing without asking "
                          f"(no terminal to ask on)")
-        return Decision([only.name], lines)
+        return Decision([only.name], lines, "install")
     lines.append("several hosts detected and no terminal to ask on; nothing written. Run one of:")
     lines.extend(f"  scar {command} install --runtime {n}" for n in names)
     lines.append(f"  scar {command} install --all")
-    return Decision([], lines)
+    return Decision([], lines, "needs_choice")

@@ -669,3 +669,18 @@ def test_a_row_whose_installer_functions_do_not_fit_the_convention_fails_to_bind
     fn_name, args, kwargs = hosts.hook_call(bad, "install", tmp_path, False)
     with pytest.raises(TypeError):
         inspect.signature(getattr(installer, fn_name)).bind(*args, **kwargs)
+
+
+# --- Decision.outcome names what an empty install list means (#502) -----------
+
+def test_decide_outcome_distinguishes_the_empty_install_cases():
+    two = [_host("claude"), _host("codex")]
+    kw = dict(all_flag=False, command="hook")
+    assert hosts.decide(two, interactive=False, ask=lambda q: False, **kw).outcome == "needs_choice"
+    assert hosts.decide(two, interactive=True, ask=lambda q: False, **kw).outcome == "declined"
+    assert hosts.decide(two, interactive=True, ask=lambda q: True, **kw).outcome == "install"
+    assert hosts.decide(two, interactive=False, all_flag=True, ask=lambda q: False,
+                        command="hook").outcome == "install"
+    assert hosts.decide([], interactive=False, ask=lambda q: False, **kw).outcome == "nothing_to_do"
+    assert hosts.decide([_host("claude")], interactive=False, ask=lambda q: False,
+                        **kw).outcome == "install"
