@@ -241,6 +241,42 @@ def _scar_version() -> str | None:
         return None
 
 
+def _append_capped_row(path: Path, row: dict) -> None:
+    """Append one JSON line to a machine-local hook log, halving the file when
+    it passes the cap. THE one append for the hook-failure and the
+    malformed-payload logs, so their guard cannot diverge (#514). Never
+    raises: an unwritable or undecodable log drops the row, which must never
+    become a new way to break a hook or to count as an internal failure."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+        if path.stat().st_size > HOOK_FAILURE_LOG_MAX_BYTES:
+            lines = path.read_bytes().decode("utf-8", "replace").splitlines()
+            atomic_write_text(path, "\n".join(lines[len(lines) // 2:]) + "\n")
+    except Exception:
+        pass
+
+
+def _read_log_rows(path: Path) -> list[dict]:
+    """Rows of a machine-local hook log, oldest first. Blanket per line
+    (scar 12): a reader that escapes on one bad row, or one undecodable byte,
+    would hide every row after it. Non-object lines are skipped."""
+    try:
+        text = path.read_bytes().decode("utf-8", "replace")
+    except Exception:
+        return []
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
 def hook_failures_path() -> Path:
     """Where internal hook failures are recorded (#420): same state dir and
     SCAR_STATE_DIR override as every other piece of hook state."""
@@ -275,13 +311,7 @@ def record_hook_failure(hook: str, exc: BaseException,
         version = _scar_version()
         if version:
             row["scar_version"] = version
-        path = hook_failures_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
-        if path.stat().st_size > HOOK_FAILURE_LOG_MAX_BYTES:
-            lines = path.read_text(encoding="utf-8").splitlines()
-            atomic_write_text(path, "\n".join(lines[len(lines) // 2:]) + "\n")
+        _append_capped_row(hook_failures_path(), row)
     except Exception:
         pass
 
@@ -304,22 +334,10 @@ def run_fail_open(hook: str, entry) -> int:
 
 
 def _read_hook_failures() -> list[dict]:
-    """Recorded failures, oldest first. Blanket per line (scar 12): a reader
-    that escapes on one bad row would hide every failure after it."""
-    try:
-        text = hook_failures_path().read_text(encoding="utf-8")
-    except Exception:
-        return []
-    rows = []
-    for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except Exception:
-            continue
-        if (isinstance(row, dict) and isinstance(row.get("hook"), str)
-                and isinstance(row.get("exc_type"), str)):
-            rows.append(row)
-    return rows
+    """Recorded failures, oldest first."""
+    return [r for r in _read_log_rows(hook_failures_path())
+            if isinstance(r.get("hook"), str)
+            and isinstance(r.get("exc_type"), str)]
 
 
 def hook_failure_summary() -> list[str]:
@@ -347,18 +365,9 @@ def malformed_payload_summary() -> list[str]:
     """One line per hook that has rejected payloads (#514): count, last time,
     last field and type. Separate from internal failures on purpose: a host
     sending an odd value is not a defect in a Scar hook. Empty when none."""
-    try:
-        text = malformed_payloads_path().read_text(encoding="utf-8")
-    except OSError:
-        return []
     by_hook: dict[str, list[dict]] = {}
-    for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if (isinstance(row, dict) and isinstance(row.get("hook"), str)
-                and isinstance(row.get("field"), str)
+    for row in _read_log_rows(malformed_payloads_path()):
+        if (isinstance(row.get("hook"), str) and isinstance(row.get("field"), str)
                 and isinstance(row.get("got"), str)):
             by_hook.setdefault(row["hook"], []).append(row)
     lines = []
@@ -409,22 +418,28 @@ _TTY_HINT = ("scar hook expects a hook payload on stdin (it is run by the "
 class PayloadShape:
     """The field types our code needs from one host's hook payload.
 
-    Only fields that are used as a path, a string operation or a dict key are
-    listed, and a field is "wrong" only when it is present, not null, and not
-    the listed type. Absent and null are the host's way of saying "none" and
-    every handler already treats them that way. These are the types our code
-    needs, not a claim about each host's published schema."""
+    A field is "wrong" only when it is present, not null, and not the listed
+    type. Absent and null are the host's way of saying "none" and every
+    handler already treats them that way. `argv_fields` accept either text or
+    a list of text (a shell tool's argv) and arrive as one space-joined
+    string. These are the types our code needs, not a claim about each host's
+    published schema."""
     strings: tuple[str, ...]
     nested: str
     nested_strings: tuple[str, ...]
+    argv_fields: tuple[str, ...] = ()
 
 
 # Claude Code and Codex hand over the same envelope (`tool_input`, `cwd`,
-# `session_id`, `transcript_path`), so they share one shape.
+# `session_id`, `transcript_path`), so they share one shape. Codex's shell
+# tool commonly sends `command` as an argv list; the old path str()'d it, so
+# it is accepted and joined with spaces, which keeps every token (including
+# the `-lc` script) matchable by a command anchor.
 TOOL_INPUT_SHAPE = PayloadShape(
     strings=("cwd", "session_id", "transcript_path"),
     nested="tool_input",
-    nested_strings=("file_path", "notebook_path", "command"))
+    nested_strings=("file_path", "notebook_path"),
+    argv_fields=("command",))
 
 # Windsurf/Cascade names the same things differently. `trajectory_id` is not
 # listed: it is only ever passed through str().
@@ -442,49 +457,69 @@ def malformed_payloads_path() -> Path:
 
 
 def record_malformed_payload(hook: str, field: str, got: str) -> None:
-    """One line per rejected payload: when, which hook, which field, which
+    """One line per malformed field: when, which hook, which field, which
     type arrived. Never the value (it can hold a path or command). Never
-    raises: an unwritable state dir drops the row."""
-    try:
-        path = malformed_payloads_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        row = {"ts": clock.now(), "hook": hook, "field": field, "got": got}
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
-        if path.stat().st_size > HOOK_FAILURE_LOG_MAX_BYTES:
-            lines = path.read_text(encoding="utf-8").splitlines()
-            atomic_write_text(path, "\n".join(lines[len(lines) // 2:]) + "\n")
-    except OSError:
-        pass
+    raises."""
+    _append_capped_row(malformed_payloads_path(),
+                       {"ts": clock.now(), "hook": hook, "field": field,
+                        "got": got})
 
 
-def validate_payload(payload: object, shape: PayloadShape,
-                     hook: str) -> dict | None:
-    """THE boundary check for a hook payload (#514). Returns the payload with
-    its nested object normalised to a dict, or None when it is not an event
-    we act on (the offending field is recorded, not raised). Handlers past
-    this point may rely on the types in `shape`."""
+def _type_name(value: object) -> str:
+    return type(value).__name__
+
+
+def validate_payload(payload: object, shape: PayloadShape, hook: str,
+                     needs: frozenset[str] | None = None) -> dict | None:
+    """THE boundary check for a hook payload (#514).
+
+    `needs` names the fields this hook acts on (`cwd`, `tool_input.file_path`).
+    A wrong-typed needed field, or a payload that is not an object at all,
+    means 'not an event we act on': None. A wrong-typed field the hook does
+    not need is dropped (reads as absent) so telemetry noise never costs the
+    event. Every wrong-typed field is recorded either way. None for `needs`
+    means every field in the shape is needed."""
     if not isinstance(payload, dict):
-        record_malformed_payload(hook, "<payload>", type(payload).__name__)
+        record_malformed_payload(hook, "<payload>", _type_name(payload))
         return None
+    nested_prefix = shape.nested + "."
+
+    def needed(field: str) -> bool:
+        return needs is None or field in needs
+
+    out = dict(payload)
     for name in shape.strings:
         value = payload.get(name)
         if value is not None and not isinstance(value, str):
-            record_malformed_payload(hook, name, type(value).__name__)
+            record_malformed_payload(hook, name, _type_name(value))
+            if needed(name):
+                return None
+            out.pop(name)
+    inner = payload.get(shape.nested)
+    if inner is None:
+        inner = {}
+    elif not isinstance(inner, dict):
+        record_malformed_payload(hook, shape.nested, _type_name(inner))
+        if needs is None or any(n.startswith(nested_prefix) for n in needs):
             return None
-    nested = payload.get(shape.nested)
-    if nested is None:
-        nested = {}
-    elif not isinstance(nested, dict):
-        record_malformed_payload(hook, shape.nested, type(nested).__name__)
-        return None
-    for name in shape.nested_strings:
-        value = nested.get(name)
-        if value is not None and not isinstance(value, str):
+        inner = {}
+    inner = dict(inner)
+    for name in shape.nested_strings + shape.argv_fields:
+        value = inner.get(name)
+        if value is None:
+            continue
+        if name in shape.argv_fields and isinstance(value, list) \
+                and all(isinstance(x, str) for x in value):
+            inner[name] = " ".join(value)
+            continue
+        if not isinstance(value, str):
             record_malformed_payload(
-                hook, f"{shape.nested}.{name}", type(value).__name__)
-            return None
-    return {**payload, shape.nested: nested}
+                hook, nested_prefix + name, _type_name(value))
+            if needed(nested_prefix + name):
+                return None
+            inner.pop(name)
+    out[shape.nested] = inner
+    return out
 
 
 def _read_payload(hint: str = _TTY_HINT):
@@ -504,13 +539,15 @@ def _read_payload(hint: str = _TTY_HINT):
 
 
 def read_payload(hook: str, shape: PayloadShape = TOOL_INPUT_SHAPE,
-                 hint: str | None = None) -> dict | None:
+                 hint: str | None = None,
+                 needs: frozenset[str] | None = None) -> dict | None:
     """THE entry for every hook payload (#514): read, then validate against
-    `shape`. None means 'not an event we act on' (tty, or wrong-typed)."""
+    `shape`. None means 'not an event we act on' (tty, or a payload whose
+    needed fields are wrong-typed). `needs` is what this hook acts on."""
     raw = _read_payload() if hint is None else _read_payload(hint)
     if raw is None:
         return None
-    return validate_payload(raw, shape, hook)
+    return validate_payload(raw, shape, hook, needs)
 
 
 def _extract_edit_content(tool_input: dict) -> str:
@@ -729,7 +766,7 @@ def _log_violation_firing(store: ScarStore, target: str, violations: list,
 
 
 def posttool() -> int:
-    payload = read_payload("posttool")
+    payload = read_payload("posttool", needs=frozenset({"tool_input.file_path", "tool_input.notebook_path"}))
     if payload is None:
         return 0
     tool_input = payload.get("tool_input", {})
@@ -767,7 +804,7 @@ def posttool() -> int:
 
 
 def precheck() -> int:
-    payload = read_payload("precheck")
+    payload = read_payload("precheck", needs=frozenset({"tool_input.file_path", "tool_input.notebook_path"}))
     if payload is None:
         return 0
     tool_input = payload.get("tool_input", {})
@@ -851,7 +888,7 @@ def _precheck_command_payload(payload: dict,
 
 def precheck_command() -> int:
     """PreToolUse on Bash (#175): inject command-anchored scars."""
-    payload = read_payload("precheck-command")
+    payload = read_payload("precheck-command", needs=frozenset({"cwd", "tool_input.command"}))
     if payload is None:
         return 0
     return _precheck_command_payload(payload)
@@ -894,7 +931,7 @@ def _session_notice_payload(payload: dict, verify_claude_hook: bool = True) -> i
 
 
 def session_notice() -> int:
-    payload = read_payload("session-notice")
+    payload = read_payload("session-notice", needs=frozenset({"cwd"}))
     if payload is None:
         return 0
     return _session_notice_payload(payload)
@@ -944,7 +981,7 @@ def _analyze_transcript(path: str) -> dict | None:
 
 
 def stop_drafter() -> int:
-    payload = read_payload("stop-drafter")
+    payload = read_payload("stop-drafter", needs=frozenset({"cwd", "session_id", "transcript_path"}))
     if payload is None or payload.get("stop_hook_active"):
         return 0
     session = payload.get("session_id", "unknown")

@@ -98,6 +98,8 @@ def test_wrong_typed_field_is_rejected_at_the_boundary(
         repo, monkeypatch, capsys, label, argv, build, bad):
     if label.endswith(("tool_input", "tool_info")) and isinstance(bad, dict):
         pytest.skip("a dict is the right type for the container")
+    if label.endswith(" command") and bad == ["x"]:
+        pytest.skip("a list of text is a valid argv")
     _assert_rejected(monkeypatch, argv, build(bad), capsys)
 
 
@@ -143,3 +145,78 @@ def test_well_formed_payloads_are_unchanged(repo, monkeypatch):
     assert _run(monkeypatch, CASCADE, {"agent_action_name": "other"}) == 0
     assert _rows(hooks.malformed_payloads_path()) == []
     assert _rows(hooks.hook_failures_path()) == []
+
+
+# ---------------------------------------------------------------------------
+# The two logs share one guarded reader/appender
+# ---------------------------------------------------------------------------
+
+def test_doctor_survives_a_non_utf8_malformed_log(repo):
+    from scar.agent import doctor
+    path = hooks.malformed_payloads_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    good = json.dumps({"ts": "2026-01-01T00:00:00", "hook": "precheck",
+                       "field": "cwd", "got": "list"})
+    path.write_bytes(b"\xff\xfe junk\n" + good.encode() + b"\n")
+    findings = doctor(repo)
+    assert any("precheck" in f and "malformed payload" in f for f in findings)
+
+
+def test_failure_log_reader_survives_non_utf8_too(repo):
+    path = hooks.hook_failures_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xff\xfe junk\n")
+    assert hooks.hook_failure_summary() == []
+
+
+def test_recording_over_the_cap_survives_a_non_utf8_log(repo, monkeypatch):
+    path = hooks.malformed_payloads_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xff\n" * (hooks.HOOK_FAILURE_LOG_MAX_BYTES // 2 + 10))
+    _stdin(monkeypatch, {"cwd": ["x"]})
+    assert main(["hook", "session-notice"]) == 0
+    assert _rows(hooks.hook_failures_path()) == []
+
+
+# ---------------------------------------------------------------------------
+# Reject only what the hook acts on
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("argv", [["hook", "precheck"], ["hook", "posttool"]])
+@pytest.mark.parametrize("field", ["transcript_path", "session_id"])
+def test_wrong_typed_telemetry_field_does_not_drop_the_event(
+        repo, monkeypatch, argv, field):
+    (repo / "a.py").write_text("x = 1\n")
+    seen = []
+    monkeypatch.setattr(hooks.ScarStore, "discover",
+                        staticmethod(lambda p: seen.append(p) or None))
+    payload = {"tool_input": {"file_path": str(repo / "a.py")},
+               field: ["not", "a", "string"]}
+    assert _run(monkeypatch, argv, payload) == 0
+    assert seen, "handler must still run past the boundary"
+    (row,) = _rows(hooks.malformed_payloads_path())
+    assert row["field"] == field and row["got"] == "list"
+    assert _rows(hooks.hook_failures_path()) == []
+
+
+def test_codex_argv_command_still_matches_command_anchors(repo, monkeypatch):
+    from scar import codex
+    got = []
+
+    def spy(payload, runtime="x"):
+        got.append(payload["tool_input"]["command"])
+        return 0
+    monkeypatch.setattr(codex, "_precheck_command_payload", spy)
+    payload = {"tool_name": "Bash",
+               "tool_input": {"command": ["bash", "-lc", "rm -rf build"]}}
+    assert _run(monkeypatch, ["hook", "codex-pretool"], payload) == 0
+    assert got == ["bash -lc rm -rf build"]
+    assert _rows(hooks.malformed_payloads_path()) == []
+
+
+@pytest.mark.parametrize("bad", [["bash", 1], [["a"]], {"a": 1}, 7])
+def test_codex_command_that_is_not_text_or_argv_is_malformed(
+        repo, monkeypatch, capsys, bad):
+    _assert_rejected(monkeypatch, ["hook", "codex-pretool"],
+                     {"tool_name": "Bash", "tool_input": {"command": bad}},
+                     capsys)

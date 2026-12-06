@@ -156,7 +156,7 @@ def _targets(payload: dict) -> tuple[ScarStore | None, list[tuple[Path, str]]]:
 
 
 def pretool() -> int:
-    payload = read_payload("codex-pretool")
+    payload = read_payload("codex-pretool", needs=frozenset({"cwd", "tool_input.command"}))
     if payload is None:
         return 0
     tool_name = payload.get("tool_name")
@@ -246,7 +246,7 @@ def _tool_succeeded(response: object) -> bool:
 
 
 def posttool() -> int:
-    payload = read_payload("codex-posttool")
+    payload = read_payload("codex-posttool", needs=frozenset({"cwd", "tool_input.command"}))
     if payload is None:
         return 0
     if payload.get("tool_name") != "apply_patch":
@@ -287,7 +287,7 @@ def posttool() -> int:
 
 
 def session_notice() -> int:
-    payload = read_payload("codex-session-notice")
+    payload = read_payload("codex-session-notice", needs=frozenset({"cwd"}))
     if payload is None:
         return 0
     return _session_notice_payload(payload, verify_claude_hook=False)

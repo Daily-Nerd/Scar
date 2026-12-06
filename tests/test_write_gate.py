@@ -381,7 +381,7 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "scar"
 ALLOWED_WRITE_SITES = {
     "atomic.py": 2,
     "cli.py": 3,
-    "hooks.py": 5,
+    "hooks.py": 4,
     "installer.py": 8,
     "mcp.py": 1,
     "store.py": 4,

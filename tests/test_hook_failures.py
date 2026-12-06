@@ -423,7 +423,8 @@ OUT_OF_SCOPE = {
     ("hooks.py", "_context_bytes"),       # optional field, omitted when unknown
     ("hooks.py", "repo_key"),             # path fallback when resolve fails
     ("hooks.py", "_recently_fired"),      # blanket per-line reader
-    ("hooks.py", "_read_hook_failures"),  # blanket per-line reader of this very log
+    ("hooks.py", "_read_log_rows"),       # blanket per-line reader of the hook logs
+    ("hooks.py", "_append_capped_row"),   # the one guarded append, must not raise
     ("hooks.py", "record_hook_failure"),  # the innermost guard, must not raise
     ("hooks.py", "_frame_path"),          # recorder helper, falls back to a short path
     ("hooks.py", "_scar_version"),        # recorder helper, key omitted when unknown
