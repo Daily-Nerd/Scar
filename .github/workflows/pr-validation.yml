@@ -22,11 +22,9 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
     steps:
       # Scars-only PRs skip the two issue steps; label/title/branch still apply.
-      # The reason is not that a review already happened: `scar promote` runs
-      # locally and CI cannot see it, and the reviewer is recorded in the
-      # scar's promoted_by (plain text), not in authors. The issue gate's
-      # status:approved label and the merge are the same maintainer's act, so
-      # a scars-only PR loses no human check by skipping it.
+      # The status:approved label and the merge are the same maintainer's act, so
+      # skipping the issue gate removes no human check. `scar promote` runs locally
+      # and CI cannot see it; the reviewer it records in promoted_by is plain text.
       - name: Detect scars-only change
         id: scars_only
         run: |
