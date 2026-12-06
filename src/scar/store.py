@@ -470,8 +470,8 @@ class ScarStore:
 
     def unreadable(self) -> list[tuple[Path, str]]:
         """The scar files this store cannot read, each with the reason:
-        unparseable, not valid UTF-8, or not openable. broken() is the subset
-        a hook can name as parse failures; this one also counts OSError."""
+        unparseable, not valid UTF-8, or not openable. broken() lists the same
+        files without the reason (#501)."""
         return self._read_all()[1]
 
     def seen_receipts(self) -> list[str]:
@@ -509,10 +509,10 @@ class ScarStore:
         for f in self._scar_files():
             try:
                 scar = read_scar(f)
-            except ParseError:
+            except (ParseError, OSError):
+                # A file the hook cannot open is as dead as one it cannot
+                # parse (#501): name it, never drop it without a word.
                 broken.append(f)
-                continue
-            except OSError:
                 continue
             if policy(scar.status).fires:
                 firing.append((f, scar))
@@ -523,10 +523,8 @@ class ScarStore:
         for f in self._scar_files():
             try:
                 read_scar(f)
-            except ParseError:
+            except (ParseError, OSError):
                 out.append(f)
-            except OSError:
-                pass
         return out
 
     @property
@@ -670,6 +668,9 @@ class ScarStore:
             findings = lint_text(read_scar_text(candidate))
         except ParseError as exc:
             raise ValueError(f"refusing to promote {candidate.name}: {exc}") from None
+        except OSError as exc:  # #501: an unopenable candidate is a refusal, not a traceback
+            raise ValueError(f"refusing to promote {candidate.name}: cannot read the file: "
+                             f"{exc.strerror or type(exc).__name__}") from None
         errors = [f for f in findings if f.level == "error"]
         if errors:
             raise ValueError(f"refusing to promote, lint errors: {'; '.join(f.message for f in errors)}")

@@ -365,7 +365,7 @@ def test_status_plain_is_unchanged(capsys):
         "    orphan-detected [#5] all anchors dead",
         "    orphaned [landmine #3] Three",
         "    partial-rot [#4] one anchor dead",
-        "  WARNING: 1 unparseable (can NEVER fire): bad.md",
+        "  WARNING: 1 unparseable or unreadable (can NEVER fire): bad.md",
     ]
 
 

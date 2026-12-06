@@ -125,7 +125,7 @@ def test_status_terminal_shows_every_section_with_hostile_values(repo, term):
     assert "orphaned [deadend #3] orphaned [dim] title" in out
     assert "orphan-detected [#5]" in out and "app/[gone]/x.tsx" in out
     assert "partial-rot [#4]" in out and BRACKET_PATH in out
-    assert "WARNING: 1 unparseable (can NEVER fire): 0009-[broken].deadend.md" in out
+    assert "WARNING: 1 unparseable or unreadable (can NEVER fire): 0009-[broken].deadend.md" in out
 
 
 def test_status_and_why_terminal_keep_a_title_that_ends_in_a_backslash(repo, term):
