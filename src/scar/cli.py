@@ -708,15 +708,16 @@ def _firing_reviews(store):
         return []
 
 
-def _review_due(store) -> list[Scar]:
+def _review_due(store) -> list[tuple[Path, Scar]]:
     """Firing scars whose review_after date has passed. The one definition
     shared by `status` and `lint` so the two JSON surfaces cannot disagree."""
     today = clock.today()
-    return [s for _f, s in store.firing() if s.review_after and s.review_after < today]
+    return [(f, s) for f, s in store.firing() if s.review_after and s.review_after < today]
 
 
-def _review_due_json(due: list[Scar]) -> list[dict]:
-    return [{"type": s.type, "id": s.id, "review_after": s.review_after} for s in due]
+def _review_due_json(store, due: list[tuple[Path, Scar]]) -> list[dict]:
+    return [{"type": s.type, "id": s.id, "review_after": s.review_after,
+             "file": store.rel(f)} for f, s in due]
 
 
 def _md_code(text: str) -> str:
@@ -748,46 +749,45 @@ def _review_queue_markdown(store, data: dict) -> str:
     `#7`). Only the id, title, a path and fixed state wording are printed. The
     `reason` strings in `data` embed anchor text and violation hints, so they
     are never used here, and the body and evidence are never read."""
-    by_id: dict[int, tuple[Path, Scar]] = {}
-    for f, s in store.parsed():
-        if s.id is not None:
-            by_id.setdefault(s.id, (f, s))
+    # Every row is keyed by the scar FILE (repo-relative, always present). The
+    # id is only displayed when the scar has one: an id-less scar must still be
+    # nameable, and a None key is neither printable nor sortable (#499).
+    by_file: dict[str, Scar] = {store.rel(f): s for f, s in store.parsed()}
 
-    states: dict[int, list[str]] = {}
+    states: dict[str, list[str]] = {}
     # (command text, plain tail). The command is rendered as a code span at
     # row-build time so an untrusted path is never spliced into a prebuilt span.
-    cmds: dict[int, list[tuple[str, str]]] = {}
+    cmds: dict[str, list[tuple[str, str]]] = {}
 
-    def add(scar_id: int, state: str, cmd: str, tail: str = "") -> None:
-        if state not in states.setdefault(scar_id, []):
-            states[scar_id].append(state)
-        if (cmd, tail) not in cmds.setdefault(scar_id, []):
-            cmds[scar_id].append((cmd, tail))
+    def add(file: str, state: str, cmd: str, tail: str = "") -> None:
+        if state not in states.setdefault(file, []):
+            states[file].append(state)
+        if (cmd, tail) not in cmds.setdefault(file, []):
+            cmds[file].append((cmd, tail))
 
     for o in data["orphans"]:
-        add(o["scar_id"], "orphan (all anchors dead)", "scar reanchor")
+        add(o["file"], "orphan (all anchors dead)", "scar reanchor")
     for pr in data["partial_rot"]:
-        add(pr["scar_id"], "partial rot (dead anchor among live ones)", "scar reanchor")
+        add(pr["file"], "partial rot (dead anchor among live ones)", "scar reanchor")
     for d in data["symbol_drift"]:
-        add(d["scar_id"], "symbol drift", "scar why <path>")
+        add(d["file"], "symbol drift", "scar why <path>")
     for ue in data["unreachable_evidence"]:
-        add(ue["scar_id"], "evidence commit unreachable", "scar why <path>")
+        add(ue["file"], "evidence commit unreachable", "scar why <path>")
     for r in data["revivals"]:
-        add(r["scar_id"], "archived but revives_if matches again", "scar why <path>")
-    # A scar with no id has no row key, so it is listed by file like a lint
-    # failure: the queue must say why the job failed (SPEC 9.6).
-    id_less: list[tuple[str, str]] = []
+        add(r["file"], "archived but revives_if matches again", "scar why <path>")
     for g in data.get("gates_refused", []):
-        for sid in g["scar_ids"]:
-            add(sid, f"--{g['gate']} cannot judge it without the [symbols] extra",
+        for file in g["files"]:
+            add(file, f"--{g['gate']} cannot judge it without the [symbols] extra",
                 "uv tool install 'scar-cli[symbols]'",
                 " or pass --allow-unchecked-symbols")
-        id_less += [(rel, g["gate"]) for rel in g.get("files_without_id", [])]
     for rd in data["review_due"]:
-        add(rd["id"], f"review_after {rd['review_after']} passed",
-            f"scar archive {rd['id']} --reason \"...\"", " or bump review_after")
+        # `scar archive` takes an id; an id-less scar can only be read by path.
+        cmd = ("scar why <path>" if rd["id"] is None
+               else f"scar archive {rd['id']} --reason \"...\"")
+        add(rd["file"], f"review_after {rd['review_after']} passed", cmd,
+            " or bump review_after")
 
-    if not states and not data["failed_files"] and not id_less:
+    if not states and not data["failed_files"]:
         return ""
     lines = []
     # Files with lint errors (unparseable, or parseable but failing an error
@@ -797,24 +797,26 @@ def _review_queue_markdown(store, data: dict) -> str:
     for rel in sorted(data["failed_files"]):
         lines.append(f"- [ ] {_md_code(rel)}: file has lint errors. "
                      "Suggested: run `scar lint` locally and fix them")
-    for rel, gate in sorted(id_less):
-        lines.append(f"- [ ] {_md_code(rel)}: --{gate} cannot judge this scar "
-                     "without the [symbols] extra. Suggested: "
-                     "`uv tool install 'scar-cli[symbols]'` or pass "
-                     "--allow-unchecked-symbols")
-    for scar_id in sorted(states):
-        found = by_id.get(scar_id)
+
+    def order(file: str) -> tuple[bool, int, str]:
+        sid = by_file[file].id if file in by_file else None
+        return (sid is None, sid or 0, file)
+
+    for file in sorted(states, key=order):
+        found = by_file.get(file)
         if found:
-            f, s = found
-            where = s.path_anchors[0] if s.path_anchors else f.name
-            title_md, where_md = _md_code(s.title), f"({_md_code(where)})"
+            where = found.path_anchors[0] if found.path_anchors else Path(file).name
+            who = f"scar {found.id}" if found.id is not None else "scar (no id)"
+            title_md, where_md = _md_code(found.title), f"({_md_code(where)})"
+            if found.id is None:
+                where_md = f"({_md_code(file)})"
         else:
             where = ""
-            title_md, where_md = "(scar not found)", "(unknown file)"
+            who, title_md, where_md = "scar", "(scar not found)", f"({_md_code(file)})"
         cmd = "; ".join(
-            _md_code(c.replace("<path>", where)) + tail for c, tail in cmds[scar_id])
-        lines.append(f"- [ ] scar {scar_id} {title_md} {where_md}: "
-                     f"{'; '.join(states[scar_id])}. Suggested: {cmd}")
+            _md_code(c.replace("<path>", where)) + tail for c, tail in cmds[file])
+        lines.append(f"- [ ] {who} {title_md} {where_md}: "
+                     f"{'; '.join(states[file])}. Suggested: {cmd}")
     tail = ["", "Firing-log signals (firing review, never fired) are not included: "
                 "the firing log is machine-local and empty in CI."]
     # GitHub rejects issue bodies over 65536 characters. Scar owns the cap so
@@ -1108,13 +1110,16 @@ def _cmd_lint(args) -> int:
         "files": len(files),
         "findings": [{"file": rel, "level": fi.level, "message": fi.message}
                      for rel, fs in findings_by_file for fi in fs],
-        "orphans": [{"scar_id": of.scar_id, "reason": _orphan_reason(of)} for of in orphans],
-        "partial_rot": [{"scar_id": pr.scar_id, "reason": _partial_rot_reason(pr),
+        "orphans": [{"scar_id": of.scar_id, "file": of.file,
+                    "reason": _orphan_reason(of)} for of in orphans],
+        "partial_rot": [{"scar_id": pr.scar_id, "file": pr.file,
+                         "reason": _partial_rot_reason(pr),
                          "dead_symbol_anchors": list(pr.dead_symbol_anchors)}
                         for pr in partial],
-        "symbol_drift": [{"scar_id": d.scar_id, "symbol": d.symbol,
+        "symbol_drift": [{"scar_id": d.scar_id, "file": d.file, "symbol": d.symbol,
                           "sha": d.sha, "similarity": d.similarity} for d in drift],
-        "revivals": [{"scar_id": r.scar_id, "predicate": r.predicate} for r in revivals],
+        "revivals": [{"scar_id": r.scar_id, "file": r.file, "predicate": r.predicate}
+                     for r in revivals],
         "reverse_hints": [{"id": s.id} for s in reverse_hints],
         "symbols_unchecked": [u.scar_id for u in unchecked if u.scar_id is not None],
         "symbols_unchecked_files": [u.file for u in unchecked if u.scar_id is None],
@@ -1124,11 +1129,12 @@ def _cmd_lint(args) -> int:
                            "undated": r.undated, "reason": r.reason()}
                           for r in reviews],
         "shallow_clone": shallow,
-        "unreachable_evidence": [{"scar_id": ue.scar_id, "sha": ue.sha, "reason": ue.reason}
+        "unreachable_evidence": [{"scar_id": ue.scar_id, "file": ue.file, "sha": ue.sha,
+                                  "reason": ue.reason}
                                  for ue in unreachable],
         "failed": failed,
         "failed_files": sorted(failed_files),
-        "review_due": _review_due_json(review_due),
+        "review_due": _review_due_json(store, review_due),
     }
     if getattr(args, "verify_promotion", False):
         from .verify import verify_store
@@ -1191,7 +1197,7 @@ def _cmd_status(args) -> int:
                    for _f, s in active],
         "challenged": [{"type": s.type, "id": s.id, "title": s.title} for _f, s in challenged],
         "candidates": [c.name for c in cands],
-        "review_due": _review_due_json(due),
+        "review_due": _review_due_json(store, due),
         # Count-based review trigger (#274), kept SEPARATE from review_due:
         # one is a date passing, the other is accumulated firings, and a
         # consumer that merges them cannot tell which obligation it is looking

@@ -33,6 +33,7 @@ class UnreachableEvidence:
     scar_id: int | None
     sha: str
     reason: str   # "missing" (object gone) | "off-history" (present, not an ancestor)
+    file: str = ""   # repo-relative scar file (#499)
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -78,10 +79,11 @@ def unreachable_evidence(store: ScarStore, repo: Path) -> list[UnreachableEviden
         return None
 
     findings: list[UnreachableEvidence] = []
-    for _source, scar in store.parsed():
+    for source, scar in store.parsed():
         for sha in _commit_shas(scar):
             if _reachable(repo, sha):
                 continue
             reason = "off-history" if _exists(repo, sha) else "missing"
-            findings.append(UnreachableEvidence(scar_id=scar.id, sha=sha, reason=reason))
+            findings.append(UnreachableEvidence(scar_id=scar.id, sha=sha, reason=reason,
+                                                 file=store.rel(source)))
     return findings
