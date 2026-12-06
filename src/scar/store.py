@@ -668,6 +668,9 @@ class ScarStore:
             findings = lint_text(read_scar_text(candidate))
         except ParseError as exc:
             raise ValueError(f"refusing to promote {candidate.name}: {exc}") from None
+        except OSError as exc:  # #501: an unopenable candidate is a refusal, not a traceback
+            raise ValueError(f"refusing to promote {candidate.name}: cannot read the file: "
+                             f"{exc.strerror or type(exc).__name__}") from None
         errors = [f for f in findings if f.level == "error"]
         if errors:
             raise ValueError(f"refusing to promote, lint errors: {'; '.join(f.message for f in errors)}")

@@ -219,7 +219,11 @@ def test_the_reader_is_the_only_read_in_store():
 @pytest.fixture
 def locked(repo):
     """A scar file next to a good one that this process cannot open."""
-    (repo / ".scars" / "0001-good.fence.md").write_text(GOOD, encoding="utf-8")
+    # review_after in the past gives the good scar a warning of its own, so a
+    # test can tell "lint evaluated it" from "lint never looked".
+    (repo / ".scars" / "0001-good.fence.md").write_text(
+        GOOD.replace("status: active", "status: active\nreview_after: 2020-01-01"),
+        encoding="utf-8")
     path = repo / ".scars" / "0002-locked.fence.md"
     path.write_text(GOOD.replace("id: 1", "id: 2"), encoding="utf-8")
     path.chmod(0)
@@ -236,8 +240,10 @@ def test_an_unopenable_scar_is_a_per_file_lint_error_and_hides_nothing(locked, c
     findings = json.loads(capsys.readouterr().out)["findings"]
     errors = [f for f in findings if locked.name in f["file"] and f["level"] == "error"]
     assert len(errors) == 1 and "Permission denied" in errors[0]["message"]
-    # the readable scar was still checked: lint reached the whole-store checks
-    assert not [f for f in findings if "0001-good" in f["file"] and f["level"] == "error"]
+    # the readable scar was still evaluated: its own review_after warning is there
+    good = [f for f in findings if "0001-good" in f["file"]]
+    assert any("review_after" in f["message"] for f in good)
+    assert not [f for f in good if f["level"] == "error"]
 
 
 def test_an_unopenable_candidate_is_a_per_file_lint_error(repo, capsys):
@@ -263,3 +269,90 @@ def test_an_unopenable_scar_is_broken_for_the_hooks_too(locked):
 def test_the_inject_hook_names_an_unopenable_scar(locked, capsys):
     assert main(["inject", "--path", "src/x.py", "--content", ""]) == 0
     assert locked.name in capsys.readouterr().out
+
+
+def test_promote_refuses_an_unopenable_candidate_instead_of_a_traceback(repo, capsys):
+    cand = repo / ".scars" / "candidates" / "x.md"
+    cand.write_text(GOOD, encoding="utf-8")
+    cand.chmod(0)
+    try:
+        if os.access(cand, os.R_OK):
+            pytest.skip("this process can read a mode 000 file (running as root)")
+        assert main(["promote", str(cand)]) == 1
+        assert "cannot read the file" in capsys.readouterr().out
+    finally:
+        cand.chmod(0o644)
+    assert not list((repo / ".scars").glob("0*-*.md"))
+
+
+def test_status_says_an_unopenable_scar_is_unreadable(locked, capsys):
+    main(["status"])
+    out = capsys.readouterr().out
+    assert "unparseable or unreadable (can NEVER fire)" in out
+    assert locked.name in out
+
+
+# Functions that call the reader and let an OSError out on purpose. Each acts
+# on a file it has just read through the store (so it was readable a moment
+# ago) or writes through the signing path, where a failed read must stop the
+# act loudly. Every OTHER caller must catch OSError where it reads, so a new
+# caller cannot bring the traceback back (#501).
+RAW_OSERROR_READERS = {
+    ("store", "read_scar"),               # the reader itself
+    ("store", "write_active_scar"),       # write gate: reads the file it is about to replace
+    ("store", "append_evidence_note"),            # file came from parsed(), readable a moment ago
+    ("store", "prepare_promotion"),       # runs check_promotable first, which refuses
+    ("renames", "apply_anchor_rewrites"),  # callers pass paths taken from parsed()
+    ("signedpromote", "resign_preflight"),  # signing path: unreadable stops the touch
+    ("signedpromote", "resign_one"),
+    ("cli", "_promote_one"),              # re-reads the file it just wrote
+    ("cli", "_act_followup"),             # re-reads the file a status change just wrote
+    ("cli", "_orphan_fix_renames"),       # scar came from parsed(); signed re-read
+    ("cli", "_reanchor_apply"),            # same: scar came from parsed()
+}
+SCAR_READERS = {"read_scar", "read_scar_text"}
+
+
+def _guarded(tree):
+    """Calls to the scar readers, with whether an enclosing try catches OSError."""
+    out = []
+
+    def visit(node, guarded, fn):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn = node.name
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = f.id if isinstance(f, ast.Name) else getattr(f, "attr", None)
+            if name in SCAR_READERS:
+                out.append((fn, node.lineno, guarded))
+        if isinstance(node, ast.Try):
+            catches = any(
+                h.type is None or any(
+                    getattr(t, "id", None) in {"OSError", "Exception", "BaseException"}
+                    for t in (h.type.elts if isinstance(h.type, ast.Tuple) else [h.type]))
+                for h in node.handlers)
+            for child in node.body:
+                visit(child, guarded or catches, fn)
+            for part in (node.handlers, node.orelse, node.finalbody):
+                for child in part:
+                    visit(child, guarded, fn)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, guarded, fn)
+
+    visit(tree, False, None)
+    return out
+
+
+def test_every_scar_reader_call_catches_oserror_or_is_on_the_raw_list():
+    seen = set()
+    offenders = []
+    for path in sorted(SRC.glob("*.py")):
+        for fn, line, guarded in _guarded(ast.parse(path.read_text(encoding="utf-8"))):
+            if guarded:
+                continue
+            seen.add((path.stem, fn))
+            if (path.stem, fn) not in RAW_OSERROR_READERS:
+                offenders.append(f"{path.name}:{line} in {fn}()")
+    assert offenders == []
+    assert sorted(RAW_OSERROR_READERS - seen) == []

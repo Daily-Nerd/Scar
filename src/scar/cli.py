@@ -408,7 +408,7 @@ def _status_report(data: dict) -> _Report:
     for pr in data["partial_rot"]:
         lines.append(f"    partial-rot [{output.label(pr['scar_id'], pr['file'])}] {pr['reason']}")
     if data["broken"]:
-        lines.append(f"  WARNING: {len(data['broken'])} unparseable (can NEVER fire): "
+        lines.append(f"  WARNING: {len(data['broken'])} unparseable or unreadable (can NEVER fire): "
                      + ", ".join(data["broken"]))
     return _Report(before=(head,), rows=rows, after=tuple(lines[1:]))
 
