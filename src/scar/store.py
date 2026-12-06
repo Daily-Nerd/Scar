@@ -435,6 +435,14 @@ class ScarStore:
         return [f for f in sorted(self.scars_dir.glob("*.md"))
                 if f.name.lower() not in SKIP_NAMES and not f.name.startswith("_")]
 
+    def rel(self, source: Path) -> str:
+        """A scar file's key: repo-relative, always present, so a scar with no
+        `id:` is still nameable by every findings producer (#499)."""
+        try:
+            return str(Path(source).relative_to(self.root))
+        except ValueError:
+            return str(source)
+
     def parsed(self) -> list[tuple[Path, Scar]]:
         out = []
         for f in self._scar_files():

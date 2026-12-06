@@ -277,15 +277,17 @@ class _FindingRow:
 @dataclass(frozen=True)
 class _ActiveRow:
     type: str
-    id: int
+    id: int | None
     severity: str
     title: str
+    file: str
 
     def cells(self) -> tuple[str, ...]:
-        return (self.type, f"#{self.id}", self.severity, self.title)
+        return (self.type, output.label(self.id, self.file), self.severity, self.title)
 
     def line(self) -> str:
-        return f"  [{self.type} #{self.id} | {self.severity}] {self.title}"
+        return (f"  [{self.type} {output.label(self.id, self.file)} | "
+                f"{self.severity}] {self.title}")
 
 
 def _init_rich(data: dict) -> None:
@@ -385,26 +387,26 @@ def _status_report(data: dict) -> _Report:
     head = (f"{data['scars_dir']}: {c['active']} active, "
             f"{c['candidates']} candidate(s) pending review")
     lines = [head]
-    rows = tuple(_ActiveRow(s["type"], s["id"], s["severity"], s["title"])
+    rows = tuple(_ActiveRow(s["type"], s["id"], s["severity"], s["title"], s["file"])
                  for s in data["active"])
     for s in data["challenged"]:
-        lines.append(f"  [challenged {s['type']} #{s['id']}] {s['title']}")
+        lines.append(f"  [challenged {s['type']} {output.label(s['id'], s['file'])}] {s['title']}")
     for name in data["candidates"]:
         lines.append(f"  candidate: {name}")
     for s in data["review_due"]:
-        lines.append(f"  REVIEW DUE [{s['type']} #{s['id']}] review_after "
+        lines.append(f"  REVIEW DUE [{s['type']} {output.label(s['id'], s['file'])}] review_after "
                      f"{s['review_after']} \u2014 re-verify, then update the date or archive")
     for r in data["firing_review"]:
-        lines.append(f"  REVIEW DUE [{r['type']} #{r['id']}] {r['reason']}")
+        lines.append(f"  REVIEW DUE [{r['type']} {output.label(r['id'], r['file'])}] {r['reason']}")
     lines.append(f"  {c['orphan_detected']} orphan-detected (firing, anchors gone), "
                  f"{c['orphaned']} orphaned (persisted), "
                  f"{c['partial_rot']} partial-rot (firing, \u22651 anchor dead)")
     for o in data["orphan_detected"]:
-        lines.append(f"    orphan-detected [#{o['scar_id']}] {o['reason']}")
+        lines.append(f"    orphan-detected [{output.label(o['scar_id'], o['file'])}] {o['reason']}")
     for s in data["orphaned"]:
-        lines.append(f"    orphaned [{s['type']} #{s['id']}] {s['title']}")
+        lines.append(f"    orphaned [{s['type']} {output.label(s['id'], s['file'])}] {s['title']}")
     for pr in data["partial_rot"]:
-        lines.append(f"    partial-rot [#{pr['scar_id']}] {pr['reason']}")
+        lines.append(f"    partial-rot [{output.label(pr['scar_id'], pr['file'])}] {pr['reason']}")
     if data["broken"]:
         lines.append(f"  WARNING: {len(data['broken'])} unparseable (can NEVER fire): "
                      + ", ".join(data["broken"]))
@@ -442,30 +444,31 @@ def _lint_report(data: dict) -> _Report:
     rows = tuple(_FindingRow(f["file"], f["level"], f["message"]) for f in data["findings"])
     lines = []
     for o in data["orphans"]:
-        lines.append(f"WARNING orphan-detected: scar #{o['scar_id']} \u2014 {o['reason']}")
+        lines.append(f"WARNING orphan-detected: scar {output.label(o['scar_id'], o['file'])} \u2014 {o['reason']}")
     # partial rot (#35): firing scars with a dead anchor among live ones.
     # Advisory by default; --fail-partial-rot opts into a blocking gate.
     # --fail-orphans does not imply it (the two gates are independent).
     for pr in data["partial_rot"]:
-        lines.append(f"HINT partial-rot: scar #{pr['scar_id']} \u2014 {pr['reason']} "
+        lines.append(f"HINT partial-rot: scar {output.label(pr['scar_id'], pr['file'])} \u2014 {pr['reason']} "
                      "\u2014 re-anchor to restore full coverage")
     # revives_if (#205): an ARCHIVED scar whose resurrection condition
     # matches the tree again. Advisory: lint reports it
     # and never re-arms the scar itself.
     for r in data["revivals"]:
-        lines.append(f"HINT revives-if: scar #{r['scar_id']} is archived but its "
+        lines.append(f"HINT revives-if: scar {output.label(r['scar_id'], r['file'])} is archived but its "
                      f"revives_if predicate /{r['predicate']}/ matches the tree again "
                      "\u2014 review for re-promotion")
     # symbol drift (#99): a symbol anchor that still resolves by name but
     # whose body shape changed since the evidence commit. Advisory only.
     for d in data["symbol_drift"]:
-        lines.append(f"HINT symbol-drift: scar #{d['scar_id']} \u2014 {d['symbol']} "
+        lines.append(f"HINT symbol-drift: scar {output.label(d['scar_id'], d['file'])} \u2014 {d['symbol']} "
                      f"~{round(d['similarity'] * 100)}% similar since {d['sha'][:7]} "
                      "\u2014 re-verify the scar still describes this symbol")
     # reverse hint: persisted-orphaned scars whose anchors resolve again
     for h in data["reverse_hints"]:
-        lines.append(f"HINT: scar #{h['id']} is marked orphaned but its anchors live "
-                     f"again; run scar reactivate {h['id']} --reason ... to make it fire again")
+        lines.append(f"HINT: scar {output.label(h['id'], h['file'])} is marked orphaned but its anchors live "
+                     f"again; run scar reactivate {h['id'] if h['id'] is not None else h['file']} "
+                     "--reason ... to make it fire again")
     if data["symbols_unchecked"] or data.get("symbols_unchecked_files"):
         lines.append("HINT symbols-unchecked: "
                      + _symbols_unchecked_text(
@@ -474,15 +477,15 @@ def _lint_report(data: dict) -> _Report:
     # firing-count review (#274): the count is the signal, so print it
     # even though the scar is otherwise healthy.
     for r in data["firing_review"]:
-        lines.append(f"WARNING firing-review: scar #{r['scar_id']} \u2014 {r['reason']}")
+        lines.append(f"WARNING firing-review: scar {output.label(r['scar_id'], r['file'])} \u2014 {r['reason']}")
     if data["shallow_clone"]:
         lines.append("note: shallow clone \u2014 evidence-reachability check skipped "
                      "(actions/checkout defaults to depth 1; use fetch-depth: 0)")
     for ue in data["unreachable_evidence"]:
-        lines.append(f"WARNING evidence-unreachable: scar #{ue['scar_id']} \u2014 commit "
+        lines.append(f"WARNING evidence-unreachable: scar {output.label(ue['scar_id'], ue['file'])} \u2014 commit "
                      f"{ue['sha']} {ue['reason']}, not reachable from HEAD")
     for row in data.get("promotion", []):
-        lines.append(f"promotion: scar #{row['scar_id']}: {row['state']}")
+        lines.append(f"promotion: scar {output.label(row['scar_id'], row['file'])}: {row['state']}")
     lines.append(f"lint: {data['files']} file(s), {data['failed']} with errors, "
                  f"{len(data['orphans'])} orphan(s), {len(data['partial_rot'])} partial-rot, "
                  f"{len(data['unreachable_evidence'])} unreachable-evidence, "
@@ -509,7 +512,7 @@ def _lint_rich(data: dict) -> None:
             [[r.file, output.styled("red" if r.level == "error" else "yellow", r.level),
               r.message] for r in report.rows],
             show_edge=False))
-    verified = {f"promotion: scar #{r['scar_id']}: {r['state']}": r["state"] == "verified"
+    verified = {f"promotion: scar {output.label(r['scar_id'], r['file'])}: {r['state']}": r["state"] == "verified"
                 for r in data.get("promotion", [])}
     for line in report.after:
         if line in verified:
@@ -668,13 +671,13 @@ def _orphan_rich(findings, partial) -> None:
         output.say(fmt("[green]no orphan-detected scars[/]"))
     else:
         for of in findings:
-            output.say(fmt("[red]orphan-detected[/] {} {}", ref(of.scar_id),
+            output.say(fmt("[red]orphan-detected[/] {} {}", ref(of.scar_id, of.file),
                            _orphan_reason(of)))
         output.say(fmt("[bold]{}[/] orphan(s) detected \u2014 review, then "
                        "`scar orphan --apply --id N --reason ...` to persist",
                        len(findings)))
     for pr in partial:
-        output.say(fmt("[yellow]partial-rot[/] {} {}", ref(pr.scar_id),
+        output.say(fmt("[yellow]partial-rot[/] {} {}", ref(pr.scar_id, pr.file),
                        _partial_rot_reason(pr)))
     if partial:
         output.say(fmt("[bold]{}[/] partial-rot \u2014 advisory; re-anchor the dead "
@@ -708,15 +711,16 @@ def _firing_reviews(store):
         return []
 
 
-def _review_due(store) -> list[Scar]:
+def _review_due(store) -> list[tuple[Path, Scar]]:
     """Firing scars whose review_after date has passed. The one definition
     shared by `status` and `lint` so the two JSON surfaces cannot disagree."""
     today = clock.today()
-    return [s for _f, s in store.firing() if s.review_after and s.review_after < today]
+    return [(f, s) for f, s in store.firing() if s.review_after and s.review_after < today]
 
 
-def _review_due_json(due: list[Scar]) -> list[dict]:
-    return [{"type": s.type, "id": s.id, "review_after": s.review_after} for s in due]
+def _review_due_json(store, due: list[tuple[Path, Scar]]) -> list[dict]:
+    return [{"type": s.type, "id": s.id, "review_after": s.review_after,
+             "file": store.rel(f)} for f, s in due]
 
 
 def _md_code(text: str) -> str:
@@ -748,46 +752,45 @@ def _review_queue_markdown(store, data: dict) -> str:
     `#7`). Only the id, title, a path and fixed state wording are printed. The
     `reason` strings in `data` embed anchor text and violation hints, so they
     are never used here, and the body and evidence are never read."""
-    by_id: dict[int, tuple[Path, Scar]] = {}
-    for f, s in store.parsed():
-        if s.id is not None:
-            by_id.setdefault(s.id, (f, s))
+    # Every row is keyed by the scar FILE (repo-relative, always present). The
+    # id is only displayed when the scar has one: an id-less scar must still be
+    # nameable, and a None key is neither printable nor sortable (#499).
+    by_file: dict[str, Scar] = {store.rel(f): s for f, s in store.parsed()}
 
-    states: dict[int, list[str]] = {}
+    states: dict[str, list[str]] = {}
     # (command text, plain tail). The command is rendered as a code span at
     # row-build time so an untrusted path is never spliced into a prebuilt span.
-    cmds: dict[int, list[tuple[str, str]]] = {}
+    cmds: dict[str, list[tuple[str, str]]] = {}
 
-    def add(scar_id: int, state: str, cmd: str, tail: str = "") -> None:
-        if state not in states.setdefault(scar_id, []):
-            states[scar_id].append(state)
-        if (cmd, tail) not in cmds.setdefault(scar_id, []):
-            cmds[scar_id].append((cmd, tail))
+    def add(file: str, state: str, cmd: str, tail: str = "") -> None:
+        if state not in states.setdefault(file, []):
+            states[file].append(state)
+        if (cmd, tail) not in cmds.setdefault(file, []):
+            cmds[file].append((cmd, tail))
 
     for o in data["orphans"]:
-        add(o["scar_id"], "orphan (all anchors dead)", "scar reanchor")
+        add(o["file"], "orphan (all anchors dead)", "scar reanchor")
     for pr in data["partial_rot"]:
-        add(pr["scar_id"], "partial rot (dead anchor among live ones)", "scar reanchor")
+        add(pr["file"], "partial rot (dead anchor among live ones)", "scar reanchor")
     for d in data["symbol_drift"]:
-        add(d["scar_id"], "symbol drift", "scar why <path>")
+        add(d["file"], "symbol drift", "scar why <path>")
     for ue in data["unreachable_evidence"]:
-        add(ue["scar_id"], "evidence commit unreachable", "scar why <path>")
+        add(ue["file"], "evidence commit unreachable", "scar why <path>")
     for r in data["revivals"]:
-        add(r["scar_id"], "archived but revives_if matches again", "scar why <path>")
-    # A scar with no id has no row key, so it is listed by file like a lint
-    # failure: the queue must say why the job failed (SPEC 9.6).
-    id_less: list[tuple[str, str]] = []
+        add(r["file"], "archived but revives_if matches again", "scar why <path>")
     for g in data.get("gates_refused", []):
-        for sid in g["scar_ids"]:
-            add(sid, f"--{g['gate']} cannot judge it without the [symbols] extra",
+        for file in g["files"]:
+            add(file, f"--{g['gate']} cannot judge it without the [symbols] extra",
                 "uv tool install 'scar-cli[symbols]'",
                 " or pass --allow-unchecked-symbols")
-        id_less += [(rel, g["gate"]) for rel in g.get("files_without_id", [])]
     for rd in data["review_due"]:
-        add(rd["id"], f"review_after {rd['review_after']} passed",
-            f"scar archive {rd['id']} --reason \"...\"", " or bump review_after")
+        # `scar archive` takes an id; an id-less scar can only be read by path.
+        cmd = ("scar why <path>" if rd["id"] is None
+               else f"scar archive {rd['id']} --reason \"...\"")
+        add(rd["file"], f"review_after {rd['review_after']} passed", cmd,
+            " or bump review_after")
 
-    if not states and not data["failed_files"] and not id_less:
+    if not states and not data["failed_files"]:
         return ""
     lines = []
     # Files with lint errors (unparseable, or parseable but failing an error
@@ -797,24 +800,26 @@ def _review_queue_markdown(store, data: dict) -> str:
     for rel in sorted(data["failed_files"]):
         lines.append(f"- [ ] {_md_code(rel)}: file has lint errors. "
                      "Suggested: run `scar lint` locally and fix them")
-    for rel, gate in sorted(id_less):
-        lines.append(f"- [ ] {_md_code(rel)}: --{gate} cannot judge this scar "
-                     "without the [symbols] extra. Suggested: "
-                     "`uv tool install 'scar-cli[symbols]'` or pass "
-                     "--allow-unchecked-symbols")
-    for scar_id in sorted(states):
-        found = by_id.get(scar_id)
+
+    def order(file: str) -> tuple[bool, int, str]:
+        sid = by_file[file].id if file in by_file else None
+        return (sid is None, sid or 0, file)
+
+    for file in sorted(states, key=order):
+        found = by_file.get(file)
         if found:
-            f, s = found
-            where = s.path_anchors[0] if s.path_anchors else f.name
-            title_md, where_md = _md_code(s.title), f"({_md_code(where)})"
+            where = found.path_anchors[0] if found.path_anchors else Path(file).name
+            who = f"scar {found.id}" if found.id is not None else "scar (no id)"
+            title_md, where_md = _md_code(found.title), f"({_md_code(where)})"
+            if found.id is None:
+                where_md = f"({_md_code(file)})"
         else:
             where = ""
-            title_md, where_md = "(scar not found)", "(unknown file)"
+            who, title_md, where_md = "scar", "(scar not found)", f"({_md_code(file)})"
         cmd = "; ".join(
-            _md_code(c.replace("<path>", where)) + tail for c, tail in cmds[scar_id])
-        lines.append(f"- [ ] scar {scar_id} {title_md} {where_md}: "
-                     f"{'; '.join(states[scar_id])}. Suggested: {cmd}")
+            _md_code(c.replace("<path>", where)) + tail for c, tail in cmds[file])
+        lines.append(f"- [ ] {who} {title_md} {where_md}: "
+                     f"{'; '.join(states[file])}. Suggested: {cmd}")
     tail = ["", "Firing-log signals (firing review, never fired) are not included: "
                 "the firing log is machine-local and empty in CI."]
     # GitHub rejects issue bodies over 65536 characters. Scar owns the cap so
@@ -970,7 +975,7 @@ def _cmd_lint(args) -> int:
         revivals = detect_revivals(store, ctx)
         # The same test reactivate applies (#442), so the hint never names a
         # move reactivate refuses (the scar's own file cannot vouch for it).
-        reverse_hints = [s for f, s in store.parsed()
+        reverse_hints = [(f, s) for f, s in store.parsed()
                          if s.status == "orphaned" and not still_orphaned(store, ctx, f, s)]
         drift = detect_symbol_drift(store, store.root)
 
@@ -1108,27 +1113,31 @@ def _cmd_lint(args) -> int:
         "files": len(files),
         "findings": [{"file": rel, "level": fi.level, "message": fi.message}
                      for rel, fs in findings_by_file for fi in fs],
-        "orphans": [{"scar_id": of.scar_id, "reason": _orphan_reason(of)} for of in orphans],
-        "partial_rot": [{"scar_id": pr.scar_id, "reason": _partial_rot_reason(pr),
+        "orphans": [{"scar_id": of.scar_id, "file": of.file,
+                    "reason": _orphan_reason(of)} for of in orphans],
+        "partial_rot": [{"scar_id": pr.scar_id, "file": pr.file,
+                         "reason": _partial_rot_reason(pr),
                          "dead_symbol_anchors": list(pr.dead_symbol_anchors)}
                         for pr in partial],
-        "symbol_drift": [{"scar_id": d.scar_id, "symbol": d.symbol,
+        "symbol_drift": [{"scar_id": d.scar_id, "file": d.file, "symbol": d.symbol,
                           "sha": d.sha, "similarity": d.similarity} for d in drift],
-        "revivals": [{"scar_id": r.scar_id, "predicate": r.predicate} for r in revivals],
-        "reverse_hints": [{"id": s.id} for s in reverse_hints],
+        "revivals": [{"scar_id": r.scar_id, "file": r.file, "predicate": r.predicate}
+                     for r in revivals],
+        "reverse_hints": [{"id": s.id, "file": store.rel(f)} for f, s in reverse_hints],
         "symbols_unchecked": [u.scar_id for u in unchecked if u.scar_id is not None],
         "symbols_unchecked_files": [u.file for u in unchecked if u.scar_id is None],
         "gates_refused": gates_refused,
-        "firing_review": [{"scar_id": r.scar_id, "count": r.count,
+        "firing_review": [{"scar_id": r.scar_id, "file": r.file, "count": r.count,
                            "threshold": r.threshold, "since": r.since,
                            "undated": r.undated, "reason": r.reason()}
                           for r in reviews],
         "shallow_clone": shallow,
-        "unreachable_evidence": [{"scar_id": ue.scar_id, "sha": ue.sha, "reason": ue.reason}
+        "unreachable_evidence": [{"scar_id": ue.scar_id, "file": ue.file, "sha": ue.sha,
+                                  "reason": ue.reason}
                                  for ue in unreachable],
         "failed": failed,
         "failed_files": sorted(failed_files),
-        "review_due": _review_due_json(review_due),
+        "review_due": _review_due_json(store, review_due),
     }
     if getattr(args, "verify_promotion", False):
         from .verify import verify_store
@@ -1182,27 +1191,31 @@ def _cmd_status(args) -> int:
     else:
         detected = detect_orphans(store, ctx, repo=store.root)
         partial = detect_partial_rot(store, ctx, repo=store.root)
-    persisted = [s for _, s in store.parsed() if s.status == "orphaned"]
+    persisted = [(f, s) for f, s in store.parsed() if s.status == "orphaned"]
     reviews = _firing_reviews(store)
 
     data = {
         "scars_dir": str(store.scars_dir),
-        "active": [{"type": s.type, "id": s.id, "severity": s.severity, "title": s.title}
-                   for _f, s in active],
-        "challenged": [{"type": s.type, "id": s.id, "title": s.title} for _f, s in challenged],
+        "active": [{"type": s.type, "id": s.id, "severity": s.severity, "title": s.title,
+                    "file": store.rel(f)} for f, s in active],
+        "challenged": [{"type": s.type, "id": s.id, "title": s.title, "file": store.rel(f)}
+                       for f, s in challenged],
         "candidates": [c.name for c in cands],
-        "review_due": _review_due_json(due),
+        "review_due": _review_due_json(store, due),
         # Count-based review trigger (#274), kept SEPARATE from review_due:
         # one is a date passing, the other is accumulated firings, and a
         # consumer that merges them cannot tell which obligation it is looking
         # at or what would discharge it.
-        "firing_review": [{"type": r.type, "id": r.scar_id, "count": r.count,
+        "firing_review": [{"type": r.type, "id": r.scar_id, "file": r.file, "count": r.count,
                            "threshold": r.threshold, "since": r.since,
                            "undated": r.undated, "reason": r.reason()}
                           for r in reviews],
-        "orphan_detected": [{"scar_id": of.scar_id, "reason": _orphan_reason(of)} for of in detected],
-        "orphaned": [{"type": s.type, "id": s.id, "title": s.title} for s in persisted],
-        "partial_rot": [{"scar_id": pr.scar_id, "reason": _partial_rot_reason(pr)} for pr in partial],
+        "orphan_detected": [{"scar_id": of.scar_id, "file": of.file,
+                             "reason": _orphan_reason(of)} for of in detected],
+        "orphaned": [{"type": s.type, "id": s.id, "title": s.title, "file": store.rel(f)}
+                     for f, s in persisted],
+        "partial_rot": [{"scar_id": pr.scar_id, "file": pr.file,
+                         "reason": _partial_rot_reason(pr)} for pr in partial],
         "broken": [b.name for b in broken],
         "counts": {
             "active": len(active),
@@ -1856,10 +1869,10 @@ def _cmd_orphan(args) -> int:
     if not args.apply:
         partial = detect_partial_rot(store, ctx, repo=store.root)
         data = {
-            "orphan_detected": [{"scar_id": of.scar_id, "reason": _orphan_reason(of)}
-                                for of in findings],
-            "partial_rot": [{"scar_id": pr.scar_id, "reason": _partial_rot_reason(pr)}
-                            for pr in partial],
+            "orphan_detected": [{"scar_id": of.scar_id, "file": of.file,
+                                 "reason": _orphan_reason(of)} for of in findings],
+            "partial_rot": [{"scar_id": pr.scar_id, "file": pr.file,
+                             "reason": _partial_rot_reason(pr)} for pr in partial],
         }
 
         def plain():
@@ -1868,7 +1881,7 @@ def _cmd_orphan(args) -> int:
             else:
                 for of in findings:
                     output.say(output.fmt("orphan-detected {} {}",
-                                          output.ref(of.scar_id), _orphan_reason(of)))
+                                          output.ref(of.scar_id, of.file), _orphan_reason(of)))
                 output.say(output.fmt(
                     "{} orphan(s) detected, review, then `scar orphan --apply --id N "
                     "--reason ...` to persist",
@@ -1877,7 +1890,7 @@ def _cmd_orphan(args) -> int:
             # orphaned (the fix is re-anchoring, not a status transition). #35.
             for pr in partial:
                 output.say(output.fmt("partial-rot {} {}",
-                                      output.ref(pr.scar_id), _partial_rot_reason(pr)))
+                                      output.ref(pr.scar_id, pr.file), _partial_rot_reason(pr)))
             if partial:
                 output.say(output.fmt(
                     "{} partial-rot, advisory; re-anchor the dead anchor(s). Not an "

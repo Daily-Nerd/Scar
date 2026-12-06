@@ -225,18 +225,18 @@ LINT_DATA = {
     "findings": [
         {"file": ".scars/0001-a.deadend.md", "level": "error", "message": "bad [thing]"},
         {"file": ".scars/candidates/c.md", "level": "warning", "message": "meh"}],
-    "orphans": [{"scar_id": 2, "reason": "all anchors dead: src/gone/"}],
-    "partial_rot": [{"scar_id": 3, "reason": "dead anchor src/x/ among live ones",
+    "orphans": [{"scar_id": 2, "file": "f.md", "reason": "all anchors dead: src/gone/"}],
+    "partial_rot": [{"scar_id": 3, "file": "f.md", "reason": "dead anchor src/x/ among live ones",
                      "dead_symbol_anchors": []}],
-    "symbol_drift": [{"scar_id": 4, "symbol": "f", "sha": "abcdef123456",
+    "symbol_drift": [{"scar_id": 4, "file": "f.md", "symbol": "f", "sha": "abcdef123456",
                       "similarity": 0.52}],
-    "revivals": [{"scar_id": 5, "predicate": "old_name\\("}],
-    "reverse_hints": [{"id": 6}],
+    "revivals": [{"scar_id": 5, "file": "f.md", "predicate": "old_name\\("}],
+    "reverse_hints": [{"id": 6, "file": "f.md"}],
     "symbols_unchecked": [7, 8],
-    "firing_review": [{"scar_id": 9, "count": 5, "threshold": 5, "since": None,
+    "firing_review": [{"scar_id": 9, "file": "f.md", "count": 5, "threshold": 5, "since": None,
                        "undated": True, "reason": "fired 5 times since its last revision"}],
     "shallow_clone": True,
-    "unreachable_evidence": [{"scar_id": 10, "sha": "deadbee",
+    "unreachable_evidence": [{"scar_id": 10, "file": "f.md", "sha": "deadbee",
                               "reason": "unknown commit"}],
     "failed": 1,
     "failed_files": [".scars/0001-a.deadend.md"],
@@ -335,16 +335,16 @@ def test_promote_unsigned_parity(capsys, term):
 
 STATUS_DATA = {
     "scars_dir": "/r/.scars",
-    "active": [{"type": "deadend", "id": 1, "severity": "high", "title": "One [x]"}],
-    "challenged": [{"type": "fence", "id": 2, "title": "Two"}],
+    "active": [{"type": "deadend", "id": 1, "file": "f.md", "severity": "high", "title": "One [x]"}],
+    "challenged": [{"type": "fence", "id": 2, "file": "f.md", "title": "Two"}],
     "candidates": ["c1.md"],
-    "review_due": [{"type": "deadend", "id": 1, "review_after": "2020-01-01"}],
-    "firing_review": [{"type": "deadend", "id": 1, "count": 5, "threshold": 5,
+    "review_due": [{"type": "deadend", "id": 1, "file": "f.md", "review_after": "2020-01-01"}],
+    "firing_review": [{"type": "deadend", "id": 1, "file": "f.md", "count": 5, "threshold": 5,
                        "since": None, "undated": True,
                        "reason": "fired 5 times since its last revision"}],
-    "orphan_detected": [{"scar_id": 5, "reason": "all anchors dead"}],
-    "orphaned": [{"type": "landmine", "id": 3, "title": "Three"}],
-    "partial_rot": [{"scar_id": 4, "reason": "one anchor dead"}],
+    "orphan_detected": [{"scar_id": 5, "file": "f.md", "reason": "all anchors dead"}],
+    "orphaned": [{"type": "landmine", "id": 3, "file": "f.md", "title": "Three"}],
+    "partial_rot": [{"scar_id": 4, "file": "f.md", "reason": "one anchor dead"}],
     "broken": ["bad.md"],
     "counts": {"active": 1, "candidates": 1, "orphan_detected": 1, "orphaned": 1,
                "partial_rot": 1, "broken": 1, "firing_review": 1},
@@ -394,7 +394,7 @@ HOSTILE = [("x[/]y see [bold] here", "a trailing backslash \\"),
 def test_table_cells_are_data_never_markup(term):
     findings = [{"file": f"[{i}].md", "level": "warning", "message": m}
                 for i, (m, _) in enumerate(HOSTILE)]
-    active = [{"type": "deadend", "id": i, "severity": "low", "title": t}
+    active = [{"type": "deadend", "id": i, "file": "f.md", "severity": "low", "title": t}
               for i, (_, t) in enumerate(HOSTILE)]
     cli._lint_rich({**LINT_DATA, "findings": findings})
     cli._status_rich({**STATUS_DATA, "active": active})
@@ -408,7 +408,7 @@ def test_table_cells_are_data_never_markup(term):
 def test_a_long_cell_is_wrapped_never_cut(term):
     long_title = "w" * 150 + " " + "tail-marker-" + "z" * 60
     cli._status_rich({**STATUS_DATA, "active": [
-        {"type": "deadend", "id": 1, "severity": "high", "title": long_title}]})
+        {"type": "deadend", "id": 1, "file": "f.md", "severity": "high", "title": long_title}]})
     assert _squash(long_title) in "".join(_column_streams(term()))
     assert "\u2026" not in term()
 

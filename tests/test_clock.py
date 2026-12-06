@@ -83,7 +83,7 @@ def test_review_due_is_strictly_before_today(monkeypatch):
     fix_clock(monkeypatch, "2026-06-10")
     store = _Store(_S("2026-06-09"), _S("2026-06-10"), _S("2026-06-11"), _S(""))
     due = _review_due(store)
-    assert [s.review_after for s in due] == ["2026-06-09"]
+    assert [s.review_after for _f, s in due] == ["2026-06-09"]
 
 
 def test_lint_text_default_today_uses_owner(monkeypatch):

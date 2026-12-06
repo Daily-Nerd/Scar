@@ -339,3 +339,129 @@ def test_review_queue_failed_file_path_is_inert(tmp_path, monkeypatch, capsys):
     row = next(r for r in out.splitlines() if r.startswith("- [ ]"))
     rest = _outside_spans(row[len("- [ ] "):])
     assert not re.search(r"@|#\d", rest), rest
+
+
+def _write_id_less(root, name, *, title, anchors):
+    text = SCAR.format(id=0, title=title, anchors="\n".join(
+        f"  - path: {a}" for a in anchors), extra="", body="Plain body.")
+    (root / ".scars" / name).write_text(text.replace("id: 0\n", ""))
+
+
+def _queue_out(capsys):
+    assert main(["lint", "--review-queue"]) == 0
+    out = capsys.readouterr().out
+    assert "None" not in out
+    return out
+
+
+def test_review_queue_names_an_id_less_orphan_by_file(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _commit(tmp_path)
+    out = _queue_out(capsys)
+    assert "0001-gone.landmine.md" in out
+    assert "orphan (all anchors dead)" in out
+    assert "Gone scar" in out
+
+
+def test_review_queue_id_less_and_id_d_orphans_share_one_queue(
+        tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _write(tmp_path, "0002-also.landmine.md", id=2, title="Also gone",
+           anchors=["src/also-gone/"])
+    _commit(tmp_path)
+    out = _queue_out(capsys)
+    rows = [ln for ln in out.splitlines() if ln.startswith("- [ ]")]
+    assert len(rows) == 2
+    assert any("0001-gone.landmine.md" in r for r in rows)
+    assert any("scar 2 " in r and "Also gone" in r for r in rows)
+
+
+def test_review_queue_names_an_id_less_partial_rot_by_file(
+        tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-rot.landmine.md", title="Rot scar",
+                   anchors=["src/live/", "src/gone/"])
+    _commit(tmp_path)
+    out = _queue_out(capsys)
+    assert "0001-rot.landmine.md" in out
+    assert "partial rot" in out
+
+
+def test_lint_json_every_producer_entry_carries_its_file(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _write(tmp_path, "0002-rot.landmine.md", id=2, title="Rot", extra="review_after: 2020-01-01\n",
+           anchors=["src/live/", "src/gone/"])
+    _commit(tmp_path)
+    main(["lint", "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["orphans"][0]["file"] == ".scars/0001-gone.landmine.md"
+    assert data["orphans"][0]["scar_id"] is None
+    assert data["partial_rot"][0]["file"] == ".scars/0002-rot.landmine.md"
+    assert data["review_due"][0]["file"] == ".scars/0002-rot.landmine.md"
+
+
+def test_review_queue_id_less_review_due_never_suggests_archive_none(
+        tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-due.landmine.md", title="Due scar",
+                   anchors=["src/live/"])
+    p = tmp_path / ".scars" / "0001-due.landmine.md"
+    p.write_text(p.read_text().replace("status: active", "review_after: 2020-01-01\nstatus: active"))
+    _commit(tmp_path)
+    out = _queue_out(capsys)
+    assert "0001-due.landmine.md" in out and "review_after 2020-01-01 passed" in out
+
+
+def _plain(capsys, *argv):
+    main(list(argv))
+    return capsys.readouterr().out
+
+
+def test_plain_lint_names_an_id_less_orphan_by_file_never_none(
+        tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _commit(tmp_path)
+    out = _plain(capsys, "lint")
+    assert "None" not in out
+    assert "orphan-detected: scar .scars/0001-gone.landmine.md" in out
+
+
+def test_plain_lint_names_id_less_partial_rot_by_file(
+        tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-rot.landmine.md", title="Rot scar",
+                   anchors=["src/live/", "src/gone/"])
+    _commit(tmp_path)
+    out = _plain(capsys, "lint")
+    assert "None" not in out
+    assert "partial-rot: scar .scars/0001-rot.landmine.md" in out
+
+
+def test_status_names_id_less_scars_by_file_never_none(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _write_id_less(tmp_path, "0002-live.landmine.md", title="Live scar",
+                   anchors=["src/live/"])
+    _commit(tmp_path)
+    out = _plain(capsys, "status")
+    assert "None" not in out
+    assert "orphan-detected [.scars/0001-gone.landmine.md]" in out
+
+
+def test_json_status_entries_carry_file_for_every_scar_id(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path, monkeypatch)
+    _write_id_less(tmp_path, "0001-gone.landmine.md", title="Gone scar",
+                   anchors=["src/gone/"])
+    _commit(tmp_path)
+    data = json.loads(_plain(capsys, "status", "--json"))
+    assert data["orphan_detected"][0]["file"] == ".scars/0001-gone.landmine.md"
+    assert data["active"][0]["file"] == ".scars/0001-gone.landmine.md"

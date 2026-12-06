@@ -84,7 +84,8 @@ def test_missing_sha_flagged(tmp_path):
     _commit(tmp_path, "a.py")
     store = _store_with_scar(tmp_path, _scar(id=1, evidence=["commit: deadbeef"]))
     findings = unreachable_evidence(store, tmp_path)
-    assert findings == [UnreachableEvidence(scar_id=1, sha="deadbeef", reason="missing")]
+    assert findings == [UnreachableEvidence(scar_id=1, sha="deadbeef", reason="missing",
+                                          file=".scars/0001-x.deadend.md")]
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +100,8 @@ def test_missing_sha_flagged_despite_inline_comment(tmp_path):
     store = _store_with_scar(tmp_path, _scar(
         id=1, evidence=["commit: deadbeef  # receipt for the failed approach"]))
     findings = unreachable_evidence(store, tmp_path)
-    assert findings == [UnreachableEvidence(scar_id=1, sha="deadbeef", reason="missing")]
+    assert findings == [UnreachableEvidence(scar_id=1, sha="deadbeef", reason="missing",
+                                          file=".scars/0001-x.deadend.md")]
 
 
 # ---------------------------------------------------------------------------

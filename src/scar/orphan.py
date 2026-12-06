@@ -65,6 +65,7 @@ class OrphanFinding:
     dead_pattern_anchors: list[str]   # pattern anchors that matched nothing
     renamed: dict[str, str] = field(default_factory=dict)  # dead path anchor -> git rename target (#109)
     dead_symbol_anchors: list[str] = field(default_factory=list)  # symbol anchors that resolve nowhere (#337)
+    file: str = ""   # repo-relative scar file: the row key when scar_id is None (#499)
 
 
 @dataclass
@@ -75,6 +76,7 @@ class SymbolDriftFinding:
     symbol: str
     sha: str
     similarity: float
+    file: str = ""   # repo-relative scar file (#499)
 
 
 @dataclass
@@ -87,6 +89,7 @@ class RevivalFinding:
     """
     scar_id: int | None
     predicate: str
+    file: str = ""   # repo-relative scar file (#499)
 
 
 @dataclass
@@ -103,6 +106,7 @@ class PartialRotFinding:
     renamed: dict[str, str] = field(default_factory=dict)  # dead path anchor -> git rename target (#109)
     dead_pattern_branches: list[str] = field(default_factory=list)  # dead top-level alternation branches (#213)
     dead_symbol_anchors: list[str] = field(default_factory=list)  # symbol anchors that resolve nowhere (#343)
+    file: str = ""   # repo-relative scar file (#499)
 
 
 # ---------------------------------------------------------------------------
@@ -440,7 +444,8 @@ def detect_revivals(store: ScarStore, ctx: RepoContext) -> list[RevivalFinding]:
             self_path = _self_rel(store, source)
             if _pattern_anchor_live(scar.revives_if, ctx, exclude_path=self_path):
                 findings.append(RevivalFinding(scar_id=scar.id,
-                                               predicate=scar.revives_if))
+                                               predicate=scar.revives_if,
+                                               file=store.rel(source)))
         except Exception:
             continue
     return findings
@@ -480,6 +485,7 @@ def detect_orphans(store: ScarStore, ctx: RepoContext,
                 dead_pattern_anchors=dead_patterns,
                 renamed=resolver.resolve(dead_paths, tracked),
                 dead_symbol_anchors=list(scar.symbol_anchors),
+                file=store.rel(source),
             ))
         except Exception:
             # store.firing() already skips ParseError; this guards anything unexpected
@@ -522,6 +528,7 @@ def detect_partial_rot(store: ScarStore, ctx: RepoContext,
                 renamed=resolver.resolve(dead_paths, tracked),
                 dead_pattern_branches=dead_branches,
                 dead_symbol_anchors=dead_symbols,
+                file=store.rel(source),
             ))
         except Exception:
             continue
@@ -558,7 +565,7 @@ def detect_symbol_drift(store: ScarStore, repo: Path) -> list[SymbolDriftFinding
         return []
 
     findings: list[SymbolDriftFinding] = []
-    for _source, scar in store.firing():
+    for source, scar in store.firing():
         try:
             shas = [s for s in _commit_shas(scar) if _reachable(repo, s)]
             if not scar.symbol_anchors or not shas:
@@ -582,7 +589,8 @@ def detect_symbol_drift(store: ScarStore, repo: Path) -> list[SymbolDriftFinding
                 sim = symbols.jaccard(base_fp, cur_fp)
                 if sim < 1.0:
                     findings.append(SymbolDriftFinding(
-                        scar_id=scar.id, symbol=anchor, sha=sha, similarity=sim))
+                        scar_id=scar.id, symbol=anchor, sha=sha, similarity=sim,
+                        file=store.rel(source)))
         except Exception:
             continue
     return findings
