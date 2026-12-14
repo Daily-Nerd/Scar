@@ -1455,8 +1455,13 @@ def _cmd_check(args) -> int:
     """CI gate for humans and CI (README). Accepts one or more paths, or a
     --diff (same union-of-changed-files discovery as `inject --diff`, #106).
     --exit-code turns a fire into a non-zero exit; without it, behavior is
-    unchanged (always 0) so existing callers never regress (back-compat)."""
+    unchanged (always 0) so existing callers never regress (back-compat).
+    --fail-violations is the narrower gate (#521): exit 1 only when a violation
+    pattern tripped on the diff, never on a path match alone."""
     diff_text = None
+    if getattr(args, "fail_violations", False) and not args.diff:
+        return _refuse(args, "--fail-violations needs --diff: only a diff is "
+                             "checked against violation patterns")
     if args.diff:
         try:
             diff_text = Path(args.diff).read_text(encoding="utf-8")
@@ -1514,6 +1519,8 @@ def _cmd_check(args) -> int:
     output.render(data=data, tty=lambda: _check_rich(label, hits, violations), plain=plain)
 
     if getattr(args, "exit_code", False) and (hits or violations):
+        return 1
+    if getattr(args, "fail_violations", False) and violations:
         return 1
     return 0
 
@@ -4123,6 +4130,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--exit-code", action="store_true",
                    help="exit 1 if any scar fires on the checked path(s)/diff, or any "
                         "violation tripped (CI gate); default is always 0 (back-compat)")
+    p.add_argument("--fail-violations", action="store_true",
+                   help="with --diff, exit 1 only if a violation pattern tripped on the "
+                        "diff, not on a path match alone (CI gate, #521); --exit-code "
+                        "keeps its own, wider meaning")
 
     p = _add(sub, "sweep", _cmd_sweep, channel=Channel.HUMAN, machine_when=_when_json,
              help="run every armed violation over the tracked tree (read-only, writes no firing rows)")

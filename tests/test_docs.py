@@ -171,6 +171,7 @@ def test_reusable_workflow_offers_the_issue_inputs():
         "fail-partial-rot",
         "sweep",
         "review-queue",
+        "check-diff",
     }
     assert inputs["fail-orphans"]["default"] == "true"
     for name in ("fail-partial-rot", "sweep", "review-queue"):
@@ -406,6 +407,8 @@ def test_scar_dogfoods_its_own_gate():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "uv run --extra symbols scar lint --fail-orphans" in ci
     assert "uv run --extra symbols scar sweep --exit-code" in ci
+    # The diff check runs on Scar's own PRs before any caller depends on it.
+    assert "check-diff: ${{ matrix.sweep && 'warn' || 'off' }}" in ci
 
 
 SITE_CONFIG = ROOT / "website" / "docusaurus.config.ts"
@@ -831,3 +834,57 @@ def test_reusable_workflow_installs_the_symbols_extra_once_by_default():
     assert "--allow-unchecked-symbols" in text
 
 
+
+
+def _job_section(name: str) -> str:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    jobs = text.split("\njobs:\n", 1)[1]
+    sections = re.split(r"(?m)^  (?=[a-z][a-z-]*:\n)", jobs)[1:]
+    return {s.split(":", 1)[0]: s for s in sections}[name]
+
+
+def test_check_diff_input_is_one_three_valued_string_off_by_default():
+    """#521: one input, off | warn | fail. Two booleans would allow the
+    meaningless 'fail but do not check' pair."""
+    spec = _workflow_inputs()["check-diff"]
+    assert spec["type"] == "string"
+    assert spec["default"] == "off"
+    assert "check-diff-fail" not in _workflow_inputs()
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "off, warn or fail" in text, "the ::error:: must name the allowed values"
+
+
+def test_check_diff_job_contract():
+    job = _job_section("diff-check")
+    assert "name: scar diff check" in job
+    assert "needs: source" in job
+    assert "SCAR_FROM" not in job
+    assert "runs-on: ${{ fromJSON(inputs.runs-on) }}" in job
+    assert "contents: read" in job
+    assert "issues: write" not in job and "pull-requests: write" not in job
+    # Runs unless off, so a typo is rejected instead of silently passing.
+    assert "inputs.check-diff != 'off'" in job
+    # The event and the PR SHAs reach the shell through env:, never run:.
+    assert "github.event.pull_request.base.sha" in job
+    assert "github.event.pull_request.head.sha" in job
+    assert "pull_request_target" in job
+    assert "$GITHUB_STEP_SUMMARY" in job
+    assert "--fail-violations" in job
+    # The guard runs first and gates every install step, so a bad value or a
+    # non-PR event fails or skips before anything is fetched.
+    assert job.index("id: guard") < job.index("actions/checkout") < job.index("Install scar (hash-verified)")
+    assert job.count("if: ${{ steps.guard.outputs.active == 'true' }}") >= 4
+    assert "check --diff" in job
+    assert "--exit-code" not in job, "fail mode gates on violations only"
+    # Fails only in fail mode.
+    assert '"$CHECK_DIFF" = "fail"' in job
+    assert "\u2014" not in job
+
+
+def test_check_diff_never_runs_on_a_non_pr_event_and_reads_only_the_base_store():
+    job = _job_section("diff-check")
+    assert "EVENT_NAME: ${{ github.event_name }}" in job
+    assert "steps.guard.outputs.active == 'true'" in job
+    # Under pull_request_target the default checkout is the base branch, which
+    # is what must supply the scars: a PR must not be able to disarm them.
+    assert "ref:" not in job.split("actions/checkout", 1)[1].split("- uses: astral", 1)[0]

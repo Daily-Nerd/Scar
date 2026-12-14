@@ -179,6 +179,10 @@ jobs:
     with:
       from-checkout: true
       sweep: ${{ matrix.sweep }}
+      # The diff check runs here on every PR before any caller depends on it.
+      # One leg is enough; warn only, since a scar matching Scar's own diff is
+      # expected and must not fail its PRs.
+      check-diff: ${{ matrix.sweep && 'warn' || 'off' }}
 
   # Aggregator. Branch protection requires the context "Tests + scar lint", so
   # that name must survive: renaming it would leave every PR waiting on a check

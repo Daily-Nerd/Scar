@@ -85,7 +85,7 @@ Plus a **content fingerprint** (normalized-token hash of the protected region) u
 
 ```
 scar init                 # create .scars/ with a seeded example candidate; installs nothing (hooks are explicit: scar hook install)
-scar check <path|diff>    # scars relevant to a path or staged diff; exit code for CI
+scar check <path|diff>    # scars relevant to a path or staged diff; --exit-code fails on any firing scar or violation, --fail-violations (with --diff) only on a tripped violation pattern
 scar sweep                # run every armed violation over the whole tree; read-only, exit 0 unless --exit-code
 scar why <path>           # human-readable history of pain for a file/dir
 scar challenge <id>       # open a challenge: contest staleness with evidence

@@ -44,6 +44,13 @@ def _setup_uv(section: str) -> str:
     return match.group(0)
 
 
+def _ungated(step: str) -> str:
+    """The step without a step-level ``if:``. The diff-check job installs only
+    on a pull request event, so its three install steps carry one gating line
+    the other jobs do not; everything else must still match byte for byte."""
+    return re.sub(r"(?m)^        if: .*\n", "", step)
+
+
 def _scar_jobs() -> dict[str, str]:
     return {n: s for n, s in _jobs().items() if n != "source"}
 
@@ -51,9 +58,9 @@ def _scar_jobs() -> dict[str, str]:
 def test_every_job_that_runs_scar_has_the_same_install_step():
     jobs = _scar_jobs()
     assert len(jobs) >= 2, "expected the lint and review-queue jobs"
-    steps = {n: _step(s, INSTALL_STEP) for n, s in jobs.items()}
+    steps = {n: _ungated(_step(s, INSTALL_STEP)) for n, s in jobs.items()}
     assert len(set(steps.values())) == 1, "the install step drifted between jobs"
-    setups = {n: _setup_uv(s) for n, s in jobs.items()}
+    setups = {n: _ungated(_setup_uv(s)) for n, s in jobs.items()}
     assert len(set(setups.values())) == 1, "the setup-uv step drifted between jobs"
     for name, section in jobs.items():
         assert "needs: source" in section, name
@@ -67,7 +74,7 @@ def test_scar_runs_from_the_verified_environment_only():
     assert "pip install scar-cli" not in text
     assert "SCAR_FROM" not in text
     for name, section in _scar_jobs().items():
-        assert re.search(r"(?m)^\s+(?:run: )?(?:.*\s)?scar (?:lint|sweep)", section), name
+        assert re.search(r"(?m)^\s+(?:run: )?(?:.*\s)?scar (?:lint|sweep|check)", section), name
 
 
 def test_uv_is_pinned_with_a_verified_checksum():
