@@ -1817,6 +1817,52 @@ def test_check_exit_code_trips_on_violation_even_with_zero_top_k(repo, capsys):
     assert data["violations"][0]["scar_id"] == 42
 
 
+def test_check_fail_violations_exits_one_on_a_tripped_violation(repo, capsys):
+    init_scars(repo)
+    (repo / ".scars" / "0042-nosleep.fence.md").write_text(VIOLATION_SCAR)
+    assert main(["check", "--diff", DIFF_WITH_VIOLATION, "--fail-violations"]) == 1
+
+
+def test_check_fail_violations_ignores_a_path_only_match(repo, capsys):
+    # The point of the flag: a scar that fires on a path anchor alone is not a
+    # failure, unlike --exit-code which fails on any firing scar.
+    init_scars(repo)
+    (repo / ".scars" / "candidates" / "tried-x.md").write_text(CANDIDATE)
+    main(["promote", "tried-x", "--reviewer", "k"])
+    capsys.readouterr()
+    diff = """\
+diff --git a/src/thing.py b/src/thing.py
+--- a/src/thing.py
++++ b/src/thing.py
+@@ -0,0 +1 @@
++print("x")
+"""
+    assert main(["check", "--diff", diff, "--fail-violations", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["scars"]
+    assert main(["check", "--diff", diff, "--exit-code"]) == 1
+
+
+def test_check_fail_violations_without_violation_returns_zero(repo, capsys):
+    init_scars(repo)
+    (repo / ".scars" / "0042-nosleep.fence.md").write_text(VIOLATION_SCAR)
+    diff = DIFF_WITH_VIOLATION.replace("sleep(2)", "wait(2)")
+    assert main(["check", "--diff", diff, "--fail-violations"]) == 0
+
+
+def test_check_fail_violations_trips_even_with_zero_top_k(repo, capsys):
+    init_scars(repo)
+    (repo / ".scars" / "0042-nosleep.fence.md").write_text(VIOLATION_SCAR)
+    assert main(["check", "--diff", DIFF_WITH_VIOLATION, "--fail-violations", "--top-k", "0"]) == 1
+
+
+def test_check_fail_violations_needs_a_diff(repo, capsys):
+    # Path mode never computes violations, so a silent 0 would read as "clean".
+    init_scars(repo)
+    capsys.readouterr()
+    assert main(["check", "src/thing.py", "--fail-violations"]) == 1
+    assert "--fail-violations needs --diff" in capsys.readouterr().out
+
+
 def test_check_path_mode_json_has_no_violations_key(repo, capsys):
     # path (non-diff) mode is unchanged: no violations key at all.
     init_scars(repo)

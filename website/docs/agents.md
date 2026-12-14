@@ -193,6 +193,7 @@ Provenance fields (`promoted_by`, `promoted_by_source`, `promoted_from`) are a r
 ```bash
 scar check src/ --exit-code                   # gate on firing scars
 scar check --diff changes.patch --exit-code   # gate on violation: tripwires against a diff
+scar check --diff changes.patch --fail-violations   # exit 1 only when a violation: pattern trips, not on a path match
 scar sweep --exit-code                        # same tripwires over the whole tree, read-only; hits fail the build
 scar lint                                     # format, dead tripwires, overdue reviews, rot
 ```
@@ -232,8 +233,17 @@ The workflow checks out your repository with `fetch-depth: 0` (evidence reachabi
 | `fail-partial-rot` | boolean | `false` | `scar lint --fail-partial-rot`: fail when a scar has a dead anchor among live ones. Also fails, without the extra, when a scar has a symbol anchor that could not be checked beside another anchor that could be live (a live path, pattern or command anchor, or a second symbol anchor). |
 | `sweep` | boolean | `false` | Also run `scar sweep --exit-code`: every armed `violation:` pattern over the whole tree. Runs even when lint failed. |
 | `review-queue` | boolean | `false` | Keep one rolling issue in sync with `scar lint --review-queue` (see [Review queue](#review-queue)). The calling job must grant `issues: write`. |
+| `check-diff` | string | `off` | Check the pull request diff against your scars: `off`, `warn` or `fail` (see [Pull request diff check](#pull-request-diff-check)). Any other value fails the job. |
 | `timezone` | string | empty (UTC) | `TZ` used to compare `review_after` dates. |
 | `runs-on` | string (JSON) | `'"ubuntu-latest"'` | Runner for every job, as a JSON value: one label or a list. For a self-hosted runner pass `runs-on: '["self-hosted", "linux"]'`. |
+
+#### Pull request diff check
+
+With `check-diff: warn`, the job named `scar diff check` runs `scar check --diff` on the diff of a pull request (base to head) and writes every scar that matches it to the job summary: its number, type, title and the start of its body. It never fails the run. Without it nothing checks the diff, so a pull request can edit code a scar warns about and stay green.
+
+`check-diff: fail` does the same and also fails the job when a violation pattern trips on the lines the pull request adds. It passes `scar check --fail-violations`, so a scar that matches only by path never turns the run red. That needs a `scar-cli` release newer than 0.38.2; on an older pin the job fails with a message saying so.
+
+The check runs on `pull_request` and `pull_request_target` events and passes without checking on any other. Under `pull_request_target` the scars come from the base branch and nothing from the pull request is executed, so a pull request cannot remove the scars it is checked against. The job asks only for `contents: read`.
 
 A called workflow can never have more token permissions than its caller grants. The lint job asks only for `contents: read`. The review queue job asks for nothing and uses the calling job's token as given, so a caller that never enables the queue never has to grant `issues: write`.
 

@@ -40,6 +40,20 @@
 # The install model needs a release that ships .github/scripts/install-scar.sh
 # and the build group in uv.lock; an older scar-version fails with a clear error.
 #
+# check-diff (#521) is off | warn | fail, off by default. On pull_request and
+# pull_request_target events it runs `scar check --diff` on the PR diff
+# (base...head) and writes every scar that matches, with its number, type,
+# title and the start of its body, to the job summary of the check named
+# "scar diff check". warn never fails. fail also fails the job when a
+# violation: pattern trips on the added lines, through `scar check
+# --fail-violations`: a scar that matches only by path never fails it. Any
+# other value fails the job, so a typo cannot read as a pass. On other events
+# the job passes without checking. Under pull_request_target the scars come
+# from the base branch checkout, so a PR cannot disarm them, and nothing from
+# the PR is executed: only its diff text is read. fail needs a scar-cli that
+# has --fail-violations (releases after 0.38.2). Job permissions are
+# contents: read.
+#
 # Every input reaches the shell through env:. None is expanded inside a run:
 # script, where its value would be parsed as code.
 name: Scar
@@ -92,6 +106,16 @@ on:
         type: boolean
         required: false
         default: false
+      check-diff:
+        description: >-
+          Check the pull request diff against the scars: off, warn or fail.
+          warn writes the matching scars to the job summary and never fails.
+          fail also fails the job when a violation pattern trips (a path match
+          alone never does). Only pull_request and pull_request_target events
+          are checked.
+        type: string
+        required: false
+        default: 'off'
       timezone:
         description: >-
           TZ used to compare review_after dates. Empty means the runner's zone,
@@ -247,3 +271,113 @@ jobs:
       - name: Fail the job if lint failed
         if: env.status != '0'
         run: exit 1
+
+  diff-check:
+    name: scar diff check
+    needs: source
+    # Not skipped on a bad value: the guard step must see it and fail.
+    if: ${{ inputs.check-diff != 'off' }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    permissions:
+      contents: read
+    env:
+      TZ: ${{ inputs.timezone || 'UTC' }}
+      CHECK_DIFF: ${{ inputs.check-diff }}
+    steps:
+      - name: Guard
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          case "$CHECK_DIFF" in
+            warn|fail) ;;
+            *)
+              echo "::error::check-diff must be off, warn or fail"
+              exit 1
+              ;;
+          esac
+          case "$EVENT_NAME" in
+            pull_request|pull_request_target)
+              echo "active=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::notice::check-diff only checks pull request events, skipped"
+              echo "active=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      # The three steps below are the lint job's, byte for byte, except for the
+      # one gating line, so a non-PR event installs nothing. No ref: on
+      # pull_request_target this is the base branch, which supplies the scars,
+      # so the PR cannot disarm them. Nothing from the PR runs.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: ${{ steps.guard.outputs.active == 'true' }}
+        with:
+          fetch-depth: 0   # evidence-reachability checks need full history
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: ${{ steps.guard.outputs.active == 'true' }}
+        with:
+          version: "0.13.12"
+          require-checksums: true
+          enable-cache: false
+
+      - name: Install scar (hash-verified)
+        if: ${{ steps.guard.outputs.active == 'true' }}
+        run: |
+          src=.
+          if [ -n "$SCAR_VERSION" ]; then
+            src="$RUNNER_TEMP/scar-src"
+            git clone --quiet --depth 1 --branch "v$SCAR_VERSION" https://github.com/Daily-Nerd/Scar "$src"
+          fi
+          bash "$src/.github/scripts/install-scar.sh" "$src"
+
+      - name: scar check on the pull request diff
+        if: ${{ steps.guard.outputs.active == 'true' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            git rev-parse --verify --quiet "$sha^{commit}" > /dev/null || git fetch --no-tags origin "$sha"
+          done
+          git diff --no-ext-diff --no-color "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/pr.diff"
+
+          set -- check --diff "$RUNNER_TEMP/pr.diff" --json
+          if [ "$CHECK_DIFF" = "fail" ]; then
+            help=$(scar check --help)
+            case "$help" in
+              *--fail-violations*) set -- "$@" --fail-violations ;;
+              *)
+                echo "::error::check-diff: fail needs a scar-cli with check --fail-violations"
+                exit 1
+                ;;
+            esac
+          fi
+
+          # Keep the exit status, but write the summary first.
+          set +e
+          scar "$@" > "$RUNNER_TEMP/check.json"
+          status=$?
+          set -e
+
+          {
+            echo "## scar diff check"
+            if ! jq -e . "$RUNNER_TEMP/check.json" > /dev/null 2>&1; then
+              echo "scar check did not produce a result (exit $status)."
+            else
+              total=$(jq '(.scars | length)' "$RUNNER_TEMP/check.json")
+              trips=$(jq '(.violations // [] | length)' "$RUNNER_TEMP/check.json")
+              echo "$total scar(s) match this diff, $trips violation(s) tripped."
+              echo
+              jq -r '.scars[] | "- **#\(.id)** (\(.type)) \(.title)\n  > " + (.body | split("\n") | map(select(length > 0)) | .[:3] | join(" ") | gsub("[`<>]"; ""))' "$RUNNER_TEMP/check.json"
+              if [ "$trips" != "0" ]; then
+                echo
+                echo "Violations:"
+                jq -r '.violations[] | "- **#\(.scar_id)** \(.title) in `" + (.path | gsub("[`\n]"; "")) + "`"' "$RUNNER_TEMP/check.json"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$CHECK_DIFF" = "fail" ]; then exit "$status"; fi
+          exit 0
