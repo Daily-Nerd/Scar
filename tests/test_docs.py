@@ -407,6 +407,8 @@ def test_scar_dogfoods_its_own_gate():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "uv run --extra symbols scar lint --fail-orphans" in ci
     assert "uv run --extra symbols scar sweep --exit-code" in ci
+    # The diff check runs on Scar's own PRs before any caller depends on it.
+    assert "check-diff: ${{ matrix.sweep && 'warn' || 'off' }}" in ci
 
 
 SITE_CONFIG = ROOT / "website" / "docusaurus.config.ts"
