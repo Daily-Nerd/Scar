@@ -19,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "scar.yml"
 SCRIPT = ROOT / ".github" / "scripts" / "install-scar.sh"
+ACTION = ROOT / "action.yml"
 
 INSTALL_STEP = "Install scar (hash-verified)"
 
@@ -116,6 +117,85 @@ def test_the_release_lock_pins_the_build_backend():
     assert re.search(r'(?s)name = "hatchling".*?sha256:', lock)
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(r'(?m)^build = \["hatchling', pyproject)
+
+
+# --- action.yml shares the install with the workflow (#525) ------------------
+
+
+def _action_text() -> str:
+    return ACTION.read_text(encoding="utf-8")
+
+
+def _action_code() -> str:
+    """The action without comment-only lines, so prose cannot trip a check."""
+    return "\n".join(ln for ln in _action_text().splitlines() if not ln.lstrip().startswith("#"))
+
+
+def _action_setup_uv() -> str:
+    match = re.search(r"(?ms)^    - name: Install uv\n      uses: astral-sh/setup-uv@.*?(?=^    - |^branding:|\Z)", _action_text())
+    assert match, "action has no setup-uv step"
+    return match.group(0)
+
+
+def _uses_and_with(step: str) -> tuple[str, list[str]]:
+    uses = re.search(r"uses: (\S+ # \S+)", step)
+    assert uses, step
+    withs = [ln.strip() for ln in step.split("with:", 1)[1].splitlines() if ln.strip()]
+    return uses.group(1), withs
+
+
+def test_action_and_workflow_use_the_same_setup_uv_step():
+    """One uv pin for both: they cannot drift apart."""
+    action = _uses_and_with(_action_setup_uv())
+    for name, section in _scar_jobs().items():
+        assert _uses_and_with(_setup_uv(section)) == action, name
+    assert 'version: "0.13.12"' in action[1]
+    assert "require-checksums: true" in action[1]
+    assert "enable-cache: false" in action[1]
+
+
+def test_action_pins_every_external_action_by_full_sha():
+    uses = re.findall(r"(?m)^\s*(?:- )?uses: (\S+)", _action_text())
+    assert uses
+    for ref in uses:
+        assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", ref), f"{ref} is not SHA-pinned"
+
+
+def test_action_installs_with_the_script_the_workflow_calls():
+    text = _action_code()
+    assert "install-scar.sh" in text
+    assert "install-scar.sh" in WORKFLOW.read_text(encoding="utf-8")
+    # Install logic lives in the script only: no export, no pip, no clone.
+    for forbidden in ("uv export", "pip install", "git clone", "--require-hashes", "uvx"):
+        assert forbidden not in text, forbidden
+
+
+def test_action_install_precedes_lint_and_run_blocks_interpolate_nothing():
+    text = _action_code()
+    assert text.index("install-scar.sh") < text.index("- name: scar lint")
+    blocks = re.findall(r"(?ms)^\s+run: \|\n(.*?)(?=^\s+(?:-|[a-z-]+:)\s|^[a-z]+:|\Z)", text)
+    assert blocks
+    assert not any("${{" in block for block in blocks)
+    inline = re.findall(r"(?m)^\s+run: (?!\|)(.*)$", text)
+    assert inline and not any("${{" in line for line in inline)
+
+
+def test_action_probes_the_scar_on_path_for_the_symbols_opt_out():
+    text = _action_text()
+    assert "scar lint --help" in text
+    assert "*--allow-unchecked-symbols*" in text
+
+
+def test_action_documents_the_version_input_as_a_pin_check():
+    text = _action_text()
+    assert "pin the action ref" in text
+
+
+def test_script_version_mismatch_says_to_pin_the_ref(tmp_path):
+    done, _, _ = _run(tmp_path, version="9.9.9", pyproject_version="1.2.3")
+    assert done.returncode != 0
+    assert "::error::" in done.stderr
+    assert "pin the ref" in done.stderr.lower()
 
 
 # --- the script, against a stand-in uv ---------------------------------------

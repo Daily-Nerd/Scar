@@ -247,7 +247,7 @@ The check runs on `pull_request` and `pull_request_target` events and passes wit
 
 A called workflow can never have more token permissions than its caller grants. The lint job asks only for `contents: read`. The review queue job asks for nothing and uses the calling job's token as given, so a caller that never enables the queue never has to grant `issues: write`.
 
-For a job you already own, `action.yml` at the repository root is the lint-only building block (`uses: Daily-Nerd/Scar@vX.Y.Z`, inputs `fail-orphans`, `fail-partial-rot`, `symbols`, `version`, `args`). It follows the same pin rule and expects you to check out with `fetch-depth: 0` first.
+For a job you already own, `action.yml` at the repository root is the lint-only building block (`uses: Daily-Nerd/Scar@vX.Y.Z`, inputs `fail-orphans`, `fail-partial-rot`, `symbols`, `version`, `args`). It follows the same pin rule and expects you to check out with `fetch-depth: 0` first. It installs the way the workflow does: scar and every dependency from the `uv.lock` at the ref you pin, verified against its hashes, with a checksum-verified uv, through the same `install-scar.sh`. The `version` input defaults to the release the action ships in and is kept for compatibility: a different value fails with an error, because only the pinned ref has a lock to verify. To run another release, pin the action ref to it.
 
 Checks not offered in CI, and why:
 
