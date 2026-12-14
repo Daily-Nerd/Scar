@@ -13,14 +13,32 @@
 # together to upgrade. from-checkout is for Scar itself or a fork: it installs
 # the checked-out source, so no version number exists to bump.
 #
+# Install model (#520). Nothing resolves fresh from PyPI. Every job installs
+# scar and all its dependencies from a uv.lock, verified against the hashes in
+# it, with .github/scripts/install-scar.sh (uv export --locked, then pip install
+# --require-hashes). A hash that does not match fails the job.
+#   - scar-version: the job clones Daily-Nerd/Scar at the tag vX.Y.Z and installs
+#     from that checkout's uv.lock. Every release tag carries its lock, so the
+#     tag is the per-version lock and the workflow needs no ref of its own. The
+#     script refuses a checkout whose version is not scar-version. Tags are
+#     mutable on GitHub, so pin the ref as a full SHA to freeze the whole thing.
+#   - from-checkout: the same script, run on the caller's checkout and its own
+#     uv.lock, with no re-resolution.
+# uv itself is pinned to an exact version and its download is checked against
+# the checksum bundled with setup-uv (require-checksums). Every action is pinned
+# by full SHA. To install scar in another job, add the same three steps after
+# `needs: source`: checkout, setup-uv, Install scar. Then call `scar` directly.
+#
 # Symbol anchors can only be checked with the [symbols] extra, so the install
-# spec carries it by default (#492) and `scar lint --fail-orphans` fails when
-# the store has symbol anchors it could not read. symbols: false is the opt-out
+# carries it by default (#492) and `scar lint --fail-orphans` fails when the
+# store has symbol anchors it could not read. symbols: false is the opt-out
 # for a caller that cannot install the extra: it installs without it and passes
 # --allow-unchecked-symbols, so those anchors are counted as live. The flag
 # exists only in scar-cli releases newer than 0.37.3, which are also the first
 # whose --fail-orphans and --fail-partial-rot refuse; on an older pin there is
 # nothing to opt out of, so the flag is passed only when scar lint lists it.
+# The install model needs a release that ships .github/scripts/install-scar.sh
+# and the build group in uv.lock; an older scar-version fails with a clear error.
 #
 # Every input reaches the shell through env:. None is expanded inside a run:
 # script, where its value would be parsed as code.
@@ -31,14 +49,14 @@ on:
     inputs:
       scar-version:
         description: >-
-          scar-cli version to install from PyPI, for example 0.34.0. Use the
+          scar-cli release to install from the uv.lock at its tag, for example 0.34.0. Use the
           release the @vX.Y.Z ref points at. Give this or from-checkout, not
           both.
         type: string
         required: false
       from-checkout:
         description: >-
-          Install scar from the checked-out repository instead of PyPI. For
+          Install scar from the checked-out repository and its uv.lock. For
           running a checkout of Scar itself or a fork. Give this or
           scar-version, not both.
         type: boolean
@@ -89,22 +107,21 @@ on:
         required: false
         default: '"ubuntu-latest"'
 
+# Shared by every job, so the exactly-one rule and the install read one value.
+env:
+  SCAR_VERSION: ${{ inputs.scar-version }}
+  FROM_CHECKOUT: ${{ inputs.from-checkout }}
+  SYMBOLS: ${{ inputs.symbols }}
+
 jobs:
-  # One owner for the install spec. Every other job reads it from here, so
-  # the exactly-one rule and the spec cannot drift between jobs.
+  # One owner for the source rule. Every other job needs it, so the
+  # exactly-one rule cannot drift between jobs.
   source:
     name: scar source
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     permissions: {}
-    env:
-      SCAR_VERSION: ${{ inputs.scar-version }}
-      FROM_CHECKOUT: ${{ inputs.from-checkout }}
-      SYMBOLS: ${{ inputs.symbols }}
-    outputs:
-      from: ${{ steps.pick.outputs.from }}
     steps:
       - name: Choose the scar source
-        id: pick
         run: |
           if [ -n "$SCAR_VERSION" ] && [ "$FROM_CHECKOUT" = "true" ]; then
             echo "::error::give exactly one of scar-version or from-checkout, not both"
@@ -114,13 +131,6 @@ jobs:
             echo "::error::give exactly one of scar-version or from-checkout, got neither"
             exit 1
           fi
-          extra=""
-          if [ "$SYMBOLS" = "true" ]; then extra="[symbols]"; fi
-          if [ "$FROM_CHECKOUT" = "true" ]; then
-            echo "from=.$extra" >> "$GITHUB_OUTPUT"
-          else
-            echo "from=scar-cli$extra==$SCAR_VERSION" >> "$GITHUB_OUTPUT"
-          fi
 
   lint:
     name: scar lint
@@ -129,14 +139,26 @@ jobs:
     permissions:
       contents: read
     env:
-      SCAR_FROM: ${{ needs.source.outputs.from }}
       TZ: ${{ inputs.timezone || 'UTC' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0   # evidence-reachability checks need full history
 
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          require-checksums: true
+          enable-cache: false
+
+      - name: Install scar (hash-verified)
+        run: |
+          src=.
+          if [ -n "$SCAR_VERSION" ]; then
+            src="$RUNNER_TEMP/scar-src"
+            git clone --quiet --depth 1 --branch "v$SCAR_VERSION" https://github.com/Daily-Nerd/Scar "$src"
+          fi
+          bash "$src/.github/scripts/install-scar.sh" "$src"
 
       - name: scar lint
         env:
@@ -150,17 +172,17 @@ jobs:
           if [ "$SYMBOLS" != "true" ]; then
             # A scar-cli older than the gate (0.37.3 and before) has no such
             # flag and no refusal to opt out of, so only pass it when it exists.
-            help=$(uvx --from "$SCAR_FROM" scar lint --help)
+            help=$(scar lint --help)
             case "$help" in
               *--allow-unchecked-symbols*) set -- "$@" --allow-unchecked-symbols ;;
             esac
           fi
-          uvx --from "$SCAR_FROM" scar "$@"
+          scar "$@"
 
       # Runs even when lint failed, so one red run reports both.
       - name: scar sweep
         if: ${{ !cancelled() && inputs.sweep }}
-        run: uvx --from "$SCAR_FROM" scar sweep --exit-code
+        run: scar sweep --exit-code
 
   review-queue:
     name: scar review queue
@@ -172,21 +194,33 @@ jobs:
     # every caller grant it, queue or not. This job uses the calling job's
     # token as given, so a caller that enables the queue grants issues: write.
     env:
-      SCAR_FROM: ${{ needs.source.outputs.from }}
       TZ: ${{ inputs.timezone || 'UTC' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0   # evidence-reachability checks need full history
 
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          require-checksums: true
+          enable-cache: false
+
+      - name: Install scar (hash-verified)
+        run: |
+          src=.
+          if [ -n "$SCAR_VERSION" ]; then
+            src="$RUNNER_TEMP/scar-src"
+            git clone --quiet --depth 1 --branch "v$SCAR_VERSION" https://github.com/Daily-Nerd/Scar "$src"
+          fi
+          bash "$src/.github/scripts/install-scar.sh" "$src"
 
       - name: Build the queue
         # Keep lint's exit code, but let the next step run first: each run
         # step is bash -e, so a bare failure would skip the issue sync.
         run: |
           set +e
-          uvx --from "$SCAR_FROM" scar lint --review-queue > queue.md
+          scar lint --review-queue > queue.md
           echo "status=$?" >> "$GITHUB_ENV"
           exit 0
 

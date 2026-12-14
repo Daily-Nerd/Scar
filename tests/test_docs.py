@@ -245,19 +245,17 @@ def test_reusable_workflow_needs_exactly_one_scar_source():
     assert inputs["from-checkout"]["default"] == "false"
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "x-release-please-version" not in text
-    assert 'uvx --from "scar-cli==' not in text, "install spec must live in the guard step only"
+    assert "uvx" not in text, "scar installs from the hash-verified lock only (#520)"
     assert text.count("Choose the scar source") == 1, "one guard, owned by one job"
     jobs = text.split("\njobs:\n", 1)[1]
     sections = re.split(r"(?m)^  (?=[a-z][a-z-]*:\n)", jobs)[1:]
     by_name = {s.split(":", 1)[0]: s for s in sections}
     assert "source" in by_name, "the source job owns the guard"
     assert "Choose the scar source" in by_name["source"]
-    users = [n for n, s in by_name.items() if "$SCAR_FROM" in s and n != "source"]
+    users = [n for n, s in by_name.items() if "Install scar (hash-verified)" in s]
     assert len(users) >= 2, "expected the lint and review-queue jobs"
     for name in users:
-        section = by_name[name]
-        assert "needs: source" in section, name
-        assert "SCAR_FROM: ${{ needs.source.outputs.from }}" in section, name
+        assert "needs: source" in by_name[name], name
 
 
 def test_reusable_workflow_guard_rejects_both_and_neither():
@@ -820,14 +818,16 @@ def test_relative_links_in_root_docs_resolve():
 
 
 def test_reusable_workflow_installs_the_symbols_extra_once_by_default():
-    """#492: the extra is part of the install spec, computed in the source job
-    only. symbols: false opts out and tells lint to accept unchecked anchors."""
+    """#492: the extra is part of the install, chosen once, in the install
+    script (#520). symbols: false opts out and tells lint to accept unchecked
+    anchors."""
     inputs = _workflow_inputs()
     assert inputs["symbols"]["type"] == "boolean"
     assert inputs["symbols"]["default"] == "true"
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.count('extra="[symbols]"') == 1, "the spec is computed once"
-    assert 'from=.$extra' in text and 'from=scar-cli$extra==$SCAR_VERSION' in text
+    script = (ROOT / ".github" / "scripts" / "install-scar.sh").read_text(encoding="utf-8")
+    assert script.count("--extra symbols") == 1, "the extra is chosen once"
+    assert "--extra" not in text
     assert "--allow-unchecked-symbols" in text
 
 
