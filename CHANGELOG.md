@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.39.0](https://github.com/Daily-Nerd/Scar/compare/v0.38.2...v0.39.0) (2026-12-14)
+
+
+### Features
+
+* **ci:** check the pull request diff against scars in the reusable workflow ([#523](https://github.com/Daily-Nerd/Scar/issues/523)) ([66ed772](https://github.com/Daily-Nerd/Scar/commit/66ed772693a73e3e6c8d88b542e9025004d86b5f)), closes [#521](https://github.com/Daily-Nerd/Scar/issues/521)
+
+
+### Bug Fixes
+
+* **ci:** install scar and its dependencies from a hash-verified lock in the reusable workflow ([#522](https://github.com/Daily-Nerd/Scar/issues/522)) ([879e724](https://github.com/Daily-Nerd/Scar/commit/879e724be28e3b9aac0717da5ef75e61c6f061e2))
+
 ## [0.38.2](https://github.com/Daily-Nerd/Scar/compare/v0.38.1...v0.38.2) (2026-12-06)
 
 
