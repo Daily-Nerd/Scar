@@ -28,6 +28,9 @@ build-backend = "hatchling.build"
 packages = ["src/scar"]
 
 [dependency-groups]
+# The build backend, locked so the reusable workflow can build the project with
+# build isolation off and still verify every byte it runs (#520).
+build = ["hatchling>=1.27"]
 # ruff is pinned, not floated: a version skew between CI and a contributor's
 # machine produces contradictory verdicts on the same code. Bump it here and
 # in .pre-commit-config.yaml together.
