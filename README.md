@@ -102,7 +102,7 @@ jobs:
 
 The ref and `scar-version` are the pin, so the gate only changes when you change those two lines. Inputs and permissions are in the [CI docs](https://daily-nerd.github.io/Scar/docs/agents#reusable-workflow).
 
-To add the lint gate to a job you already own, use the composite action (`action.yml`, repo root). Same pin rule, and check out with full history first:
+To add the lint gate to a job you already own, use the composite action (`action.yml`, repo root). Same pin rule and the same hash-verified install (the ref decides the scar release), and check out with full history first:
 
 ```yaml
 - uses: actions/checkout@v4

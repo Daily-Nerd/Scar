@@ -8,6 +8,19 @@ author: "Daily-Nerd"
 # Check out with fetch-depth: 0 before this step: evidence-reachability checks
 # need full history, and actions/checkout defaults to depth 1.
 #
+# Install model (#525), the same as the workflow's (#520). Scar and every
+# dependency are installed from the uv.lock of this action's own checkout, which
+# is the ref the caller pinned, by .github/scripts/install-scar.sh (uv export
+# --locked, then pip install --require-hashes). A hash mismatch fails the step
+# and puts nothing on PATH. uv is pinned to an exact version and its download is
+# checksum-verified. Nothing resolves fresh from PyPI. The script is the single
+# owner of the install: the workflow calls it too.
+#
+# version: the release this action ships in. It is kept so existing callers do
+# not break, but a version other than the shipped one has no lock to verify, so
+# the install refuses it. To run another scar release, pin the action ref to
+# that release instead.
+#
 # Inputs reach the shell through env:. None is expanded inside a run: script.
 
 inputs:
@@ -20,7 +33,7 @@ inputs:
     required: false
     default: 'false'
   version:
-    description: "scar-cli version to install. Defaults to the release this action ships in, so the ref you pin decides the version."
+    description: "Kept for compatibility. The release this action ships in is the only one that can be installed, from the lock at the ref you pin; any other value fails the install. To use another release, pin the action ref to it (pin the action ref, not this input)."
     required: false
     default: '0.39.0' # x-release-please-version
   symbols:
@@ -36,12 +49,23 @@ runs:
   using: composite
   steps:
     - name: Install uv
-      uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.13.12"
+        require-checksums: true
+        enable-cache: false
+
+    - name: Install scar (hash-verified)
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        SCAR_VERSION: ${{ inputs.version }}
+        SYMBOLS: ${{ inputs.symbols }}
+      run: bash "$ACTION_PATH/.github/scripts/install-scar.sh" "$ACTION_PATH"
 
     - name: scar lint
       shell: bash
       env:
-        SCAR_VERSION: ${{ inputs.version }}
         FAIL_ORPHANS: ${{ inputs.fail-orphans }}
         FAIL_PARTIAL_ROT: ${{ inputs.fail-partial-rot }}
         SYMBOLS: ${{ inputs.symbols }}
@@ -50,20 +74,17 @@ runs:
         set -- lint
         if [ "$FAIL_ORPHANS" = "true" ]; then set -- "$@" --fail-orphans; fi
         if [ "$FAIL_PARTIAL_ROT" = "true" ]; then set -- "$@" --fail-partial-rot; fi
-        extra=""
-        if [ "$SYMBOLS" = "true" ]; then
-          extra="[symbols]"
-        else
+        if [ "$SYMBOLS" != "true" ]; then
           # scar-cli 0.37.3 and older have no such flag and no refusal to opt
           # out of, so only pass it when scar lint lists it.
-          help=$(uvx --from "scar-cli==$SCAR_VERSION" scar lint --help)
+          help=$(scar lint --help)
           case "$help" in
             *--allow-unchecked-symbols*) set -- "$@" --allow-unchecked-symbols ;;
           esac
         fi
         read -r -a extra_args <<< "$SCAR_ARGS"
         set -- "$@" "${extra_args[@]}"
-        uvx --from "scar-cli${extra}==$SCAR_VERSION" scar "$@"
+        scar "$@"
 
 branding:
   icon: "shield"

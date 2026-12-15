@@ -57,13 +57,14 @@ def test_action_declares_expected_inputs_with_defaults():
             f"input '{name}' default {default_match.group(1)!r} != {default!r}")
 
 
-def test_action_installs_scar_cli_from_pypi():
-    """#449: uv, not pip into the runner's system Python, and the pinned
-    version comes from env, never spliced into the script."""
-    text = _text()
+def test_action_installs_scar_from_its_own_lock_with_the_shared_script():
+    """#525: the action installs through the script the workflow uses, from
+    its own checkout, and never resolves from an index."""
+    text = "\n".join(ln for ln in _text().splitlines() if not ln.lstrip().startswith("#"))
     assert "pip install" not in text
-    assert "astral-sh/setup-uv@" in text
-    assert 'uvx --from "scar-cli${extra}==$SCAR_VERSION"' in text
+    assert "uvx" not in text, "uvx resolves fresh from PyPI with no hash check"
+    assert 'bash "$ACTION_PATH/.github/scripts/install-scar.sh" "$ACTION_PATH"' in text
+    assert "ACTION_PATH: ${{ github.action_path }}" in text
 
 
 def test_action_installs_the_symbols_extra_by_default():
@@ -71,7 +72,7 @@ def test_action_installs_the_symbols_extra_by_default():
     anchors, so the extra rides the install unless the caller opts out."""
     text = _text()
     assert "inputs.symbols" in text
-    assert 'extra="[symbols]"' in text
+    assert "SYMBOLS: ${{ inputs.symbols }}" in text
     assert "--allow-unchecked-symbols" in text
 
 

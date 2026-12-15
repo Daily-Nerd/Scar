@@ -184,6 +184,21 @@ jobs:
       # expected and must not fail its PRs.
       check-diff: ${{ matrix.sweep && 'warn' || 'off' }}
 
+  # The lint-only action (action.yml), run from this checkout so its
+  # hash-verified install is exercised on every PR before a release pins it.
+  # Its version input defaults to the same release as pyproject.toml
+  # (release-please bumps both), so the install's version check passes here.
+  action:
+    name: action.yml
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0   # evidence-reachability checks need full history
+      - uses: ./
+
   # Aggregator. Branch protection requires the context "Tests + scar lint", so
   # that name must survive: renaming it would leave every PR waiting on a check
   # that no longer exists, and giving both matrix legs the same name would let a
@@ -192,7 +207,7 @@ jobs:
   # required check can be treated as satisfied.
   test:
     name: Tests + scar lint
-    needs: [matrix-tests, lint, conformance, scar-workflow]
+    needs: [matrix-tests, lint, conformance, scar-workflow, action]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -202,5 +217,6 @@ jobs:
           lint="${{ needs.lint.result }}"
           conformance="${{ needs.conformance.result }}"
           scarwf="${{ needs.scar-workflow.result }}"
-          echo "matrix-tests: $tests / lint: $lint / conformance: $conformance / scar-workflow: $scarwf"
-          [ "$tests" = "success" ] && [ "$lint" = "success" ] && [ "$conformance" = "success" ] && [ "$scarwf" = "success" ] || exit 1
+          action="${{ needs.action.result }}"
+          echo "matrix-tests: $tests / lint: $lint / conformance: $conformance / scar-workflow: $scarwf / action: $action"
+          [ "$tests" = "success" ] && [ "$lint" = "success" ] && [ "$conformance" = "success" ] && [ "$scarwf" = "success" ] && [ "$action" = "success" ] || exit 1

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Install scar and every dependency from a locked checkout, verified by hash.
-# Called by the reusable workflow (.github/workflows/scar.yml), once per job.
+# Called by the reusable workflow (.github/workflows/scar.yml), once per job,
+# and by the composite action (action.yml), on its own checkout (#525).
 #
 #   install-scar.sh <source-dir>
 #
 # <source-dir> is a Scar checkout that carries uv.lock: the caller's own
-# checkout (from-checkout) or Scar cloned at the release tag (scar-version).
+# checkout (from-checkout), Scar cloned at the release tag (scar-version), or
+# the action's own files (github.action_path, at the ref the caller pinned).
 # Env: SYMBOLS=true adds the [symbols] extra; SCAR_VERSION, when set, must be
 # the version of that checkout. RUNNER_TEMP and GITHUB_PATH come from Actions.
 #
@@ -29,7 +31,7 @@ fi
 if [ -n "${SCAR_VERSION:-}" ]; then
   have=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$src/pyproject.toml" | head -n 1)
   if [ "$have" != "$SCAR_VERSION" ]; then
-    echo "::error::scar-version is $SCAR_VERSION but the checkout is $have" >&2
+    echo "::error::scar $SCAR_VERSION was requested but this checkout is $have, and only the checkout has a lock to verify against. Pin the ref (the workflow or action @ref) to the release $SCAR_VERSION instead." >&2
     exit 1
   fi
 fi

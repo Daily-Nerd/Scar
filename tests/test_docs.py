@@ -409,6 +409,11 @@ def test_scar_dogfoods_its_own_gate():
     assert "uv run --extra symbols scar sweep --exit-code" in ci
     # The diff check runs on Scar's own PRs before any caller depends on it.
     assert "check-diff: ${{ matrix.sweep && 'warn' || 'off' }}" in ci
+    # The lint-only action runs here too, from this checkout, so its install
+    # is exercised on every PR before a release pins it.
+    assert re.search(r"^\s+- uses: \./\s*$", ci, re.M)
+    assert "needs.action.result" in ci
+    assert re.search(r"^\s+needs: \[[^\]]*\baction\b[^\]]*\]", ci, re.M)
 
 
 SITE_CONFIG = ROOT / "website" / "docusaurus.config.ts"
