@@ -58,7 +58,7 @@ from .render import injection_context, label_line, rule_line
 from .renames import (anchor_rewrites_text, apply_anchor_rewrites, apply_rename_fix,
                       rename_rewrites)
 from .actor import Actor, resolve_actor
-from .store import (OutsideCandidates, PreparedAmendment, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
+from .store import (CandidateNotRemoved, OutsideCandidates, PreparedAmendment, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
                     check_active_rewrite, init_scars, read_scar, read_scar_text, sanitize_signal_text,
                     slugify)
 from .violation_evidence import is_violation_summary
@@ -1454,16 +1454,17 @@ def _cmd_promote(args) -> int:
         if org is not None:
             output.say(output.fmt("signing {} of {}: {}", done + 1, total, target.name))
         if target in amendments:
-            rc = _amend_one(store, amendments[target], org)
+            rc, written = _amend_one(store, amendments[target], org)
         else:
-            rc = _promote_one(store, target, args, reviewer, from_git, reviewer_source, org)
+            rc, written = _promote_one(store, target, args, reviewer, from_git,
+                                       reviewer_source, org), False
         if rc:
             if org is not None or total > 1:
                 # A batch is a guided queue: what was accepted stays promoted,
                 # the rest stay candidates. A change landing in the instant
                 # between the re-read above and a later write is the one refusal
                 # that can still stop an unsigned batch part-way.
-                output.say(output.fmt("promoted {} of {}", done, total))
+                output.say(output.fmt("promoted {} of {}", done + (1 if written else 0), total))
             return rc
     if org is not None:
         output.say(output.fmt("promoted {} of {}", total, total))
@@ -1545,10 +1546,14 @@ def _accept_amendments(store: ScarStore, amendments: dict[Path, PreparedAmendmen
     return True
 
 
-def _amend_one(store: ScarStore, prepared: PreparedAmendment, org: str | None = None) -> int:
-    """Write one amendment. Under an org the same write carries a new act
-    (_sign_in_place, so a refused or cancelled touch and a file changed during
-    it write nothing) and the candidate is consumed only after that write."""
+def _amend_one(store: ScarStore, prepared: PreparedAmendment,
+               org: str | None = None) -> tuple[int, bool]:
+    """Write one amendment: (exit code, whether the scar was written). Under an
+    org the same write carries a new act (_sign_in_place, so a refused or
+    cancelled touch and a file changed during it write nothing) and the
+    candidate is consumed only after that write. A candidate that cannot be
+    removed after the write is reported as a leftover, never as a failure to
+    amend: the scar changed."""
     signed = org is not None
     try:
         if signed:
@@ -1557,19 +1562,27 @@ def _amend_one(store: ScarStore, prepared: PreparedAmendment, org: str | None = 
             if not ok:
                 for _scar_id, reason, _touch_spent in refused:
                     output.say(output.fmt("{}", reason))
-                return 1
-            store.consume_candidate(prepared.candidate)
+                return 1, False
+            store.consume_written(prepared.candidate)
             path = prepared.target
         else:
             path = store.commit_amendment(prepared)
+        leftover = None
+    except CandidateNotRemoved as exc:
+        path, leftover = prepared.target, exc
     except (ValueError, OSError, UnrecordedRewrite, SignedRecordWouldChange) as exc:
         output.say(output.fmt("{}", exc))
-        return 1
+        return 1, False
     data = {"amended": path.relative_to(store.root).as_posix(),
             "id": prepared.target_scar.id, "candidate": prepared.candidate.name,
             "signed": signed}
     output.render(data=data, tty=lambda: _amend_rich(data), plain=lambda: _amend_plain(data))
-    return 0
+    if leftover is not None:
+        rel = store.rel(prepared.candidate)
+        output.say(output.fmt("{} (the scar is written; remove the leftover with: rm {})",
+                              leftover, rel))
+        return 1, True
+    return 0, True
 
 
 def _cmd_amend(args) -> int:

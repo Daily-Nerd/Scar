@@ -186,6 +186,14 @@ def with_evidence_note(text: str, note: str, actor: Actor) -> str:
     return out.replace("\n", "\r\n") if crlf else out
 
 
+class CandidateNotRemoved(OSError):
+    """The scar was written but its candidate file could not be removed."""
+
+    def __init__(self, candidate: Path, cause: OSError):
+        super().__init__(f"{candidate.name} was not removed: {cause}")
+        self.candidate = candidate
+
+
 class UnreadableScars(Exception):
     """One or more scar files in the store cannot be read (#439). `files` is
     [(path, reason)]. Raised where a short view of the store is not safe,
@@ -788,7 +796,7 @@ class ScarStore:
         reports and promote refuses."""
         self.ensure_unchanged(prepared)
         write_active_scar(prepared.target, prepared.new_text)
-        self.consume_candidate(prepared.candidate)
+        self.consume_written(prepared.candidate)
         return prepared.target
 
     def ensure_unchanged(self, prepared: PreparedAmendment) -> None:
@@ -798,6 +806,16 @@ class ScarStore:
         if read_scar_text(prepared.target, keep_newlines=True) != prepared.original:
             raise ValueError(f"scar {prepared.target_scar.id} changed after the diff was "
                              "shown; nothing written")
+
+    def consume_written(self, candidate: Path) -> None:
+        """consume_candidate for a candidate whose scar is ALREADY written. A
+        failure here is not a failed amendment: the scar changed, only the
+        leftover file remains, so it is raised as its own error that says so
+        and the caller can report the write as done."""
+        try:
+            self.consume_candidate(candidate)
+        except OSError as exc:
+            raise CandidateNotRemoved(candidate, exc) from exc
 
     def consume_candidate(self, candidate: Path) -> None:
         """The one step that removes a candidate once it has been promoted or

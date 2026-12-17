@@ -6,6 +6,7 @@ first touch, a cancelled touch or a lost race writes nothing, and a signed
 amendment leaves a scar whose act matches its record.
 """
 import json
+import os
 
 import pytest
 
@@ -231,3 +232,23 @@ def test_content_only_guarantee_signed(repo, fakes, monkeypatch):
     assert new.evidence[-1].startswith("note: amended ") or "amended" in str(new.evidence[-1])
     assert new.promotion_act != old.promotion_act and new.promotion_receipt == RECEIPT
     assert target.name == "0001-tried-x.deadend.md"
+
+
+def test_signed_amendment_with_a_leftover_candidate_is_reported_as_written(
+        repo, fakes, monkeypatch, capsys):
+    target = signed_target(repo)
+    cand = draft(repo, target)
+    other = new_candidate(repo)
+    tty(monkeypatch, [True, True])
+    cand.parent.chmod(0o500)
+    try:
+        if os.access(cand.parent, os.W_OK):
+            pytest.skip("directory permissions are not enforced here")
+        assert promote(cand.name, other.name) == 1
+        out = capsys.readouterr().out
+    finally:
+        cand.parent.chmod(0o755)
+    assert "harder" in target.read_text() and act_matches(target)
+    assert "amended scar 1" in out and "not removed" in out
+    assert f"rm .scars/candidates/{cand.name}" in out
+    assert "promoted 1 of 2" in out and "promoted 0 of 2" not in out
