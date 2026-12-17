@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.40.0](https://github.com/Daily-Nerd/Scar/compare/v0.39.0...v0.40.0) (2026-12-17)
+
+
+### Features
+
+* **promote:** amendment candidates for active scars ([#530](https://github.com/Daily-Nerd/Scar/issues/530)) ([a53b654](https://github.com/Daily-Nerd/Scar/commit/a53b654491a051da3689e50fc59f9614e1af2036)), closes [#528](https://github.com/Daily-Nerd/Scar/issues/528)
+
+
+### Bug Fixes
+
+* **ci:** install scar in the lint-only action from the hash-verified lock ([#526](https://github.com/Daily-Nerd/Scar/issues/526)) ([507f026](https://github.com/Daily-Nerd/Scar/commit/507f026f7e93c24e738b0f3c9f660f59c11a6ddc)), closes [#525](https://github.com/Daily-Nerd/Scar/issues/525)
+
+
+### Performance Improvements
+
+* **orphan:** judge each pattern anchor once per run ([#531](https://github.com/Daily-Nerd/Scar/issues/531)) ([c8ccd11](https://github.com/Daily-Nerd/Scar/commit/c8ccd111306804faf123b533105b87fe889798ca)), closes [#529](https://github.com/Daily-Nerd/Scar/issues/529)
+
 ## [0.39.0](https://github.com/Daily-Nerd/Scar/compare/v0.38.2...v0.39.0) (2026-12-14)
 
 
