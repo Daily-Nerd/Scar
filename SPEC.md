@@ -47,7 +47,7 @@ evidence:
 expires:
   condition: "sessions become re-derivable from auth tokens"
   review_after: 2027-03-12      # forces a freshness check even without the condition
-status: active           # active | challenged | archived | orphaned
+status: active           # candidate | active | challenged | archived | orphaned | amendment (candidates/ only)
 ---
 
 We ran Redis-backed sessions for 6 weeks in 2024-Q1. Under memory pressure
@@ -69,6 +69,8 @@ amends_base: u...         # fingerprint of that scar's amendable fields when the
 ```
 
 `amends` is required on an amendment: missing, or a value that is empty, zero, negative, not an integer or quoted (`amends: "3"`), is a lint error and `scar promote` refuses the file. `amends` is a positive integer on one line, unquoted. The same keys on a `status: candidate` file are a lint error that names `status: amendment`, and promote refuses it, so a file is never promoted as a new scar because a key was misread. An archived amendment keeps its keys as history. The key written more than once is the same: which line counts is a guess, so none does, and lint reports that `amends` is written more than once. `amends_base` is `u` followed by 46 characters of unpadded base64url, and without `amends` it is an error. An amendment never carries `id`, an act, a receipt or a `note:` evidence entry of its own: promotion ignores the first three and refuses the last. Active scars never carry either key, so their bytes are unchanged. See 5.1 for what promotion does with them.
+
+Every field except the body is written on one line. The writer refuses a value that holds `\n` or `\r` (`title`, `authors`, an anchor, an evidence entry, `status`, and the rest) with an error that names the field, rather than escape it: a line break in a bare value would start a new key on the next read. An archived amendment whose `amends` could not be read keeps the raw text it was read with, so archiving does not turn an unreadable key into a missing one.
 
 ### Type semantics
 
