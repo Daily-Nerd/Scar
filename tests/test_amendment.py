@@ -487,18 +487,6 @@ def test_mixed_batch_ids_n_n_plus_1_via_cli(world, monkeypatch):
                      "0005-z-new.deadend.md"]
 
 
-def test_amendment_under_an_org_is_refused_until_signed_in_place(world, monkeypatch, capsys):
-    import json as _json
-    store, *_ , put = world
-    cand = put()
-    (store.scars_dir / "config.json").write_text(_json.dumps({"org": "uEiX" + "A" * 43,
-                                                              "signed_from": 1}))
-    tty(monkeypatch, [True])
-    before = snapshot(store)
-    assert run(store, monkeypatch, "promote", cand.name, "--yes", "--reviewer", "k") == 1
-    assert snapshot(store) == before
-
-
 @pytest.mark.parametrize("case", sorted(REFUSALS))
 def test_every_refusal_exits_1_through_promote_and_writes_nothing(
         world, monkeypatch, case):

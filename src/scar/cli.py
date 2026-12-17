@@ -804,6 +804,19 @@ def _review_queue_markdown(store, data: dict) -> str:
             add(file, f"--{g['gate']} cannot judge it without the [symbols] extra",
                 "uv tool install 'scar-cli[symbols]'",
                 " or pass --allow-unchecked-symbols")
+    failed = set(data["failed_files"])
+    for a in data.get("amendments", []):
+        # An amendment shows on the row of the scar it would change, in fixed
+        # wording only: nothing the candidate says reaches the issue. One that
+        # fails lint already has its own row, keyed by the candidate file.
+        if a["target_file"] is None or a["candidate"] in failed:
+            continue
+        if a["stale"]:
+            add(a["target_file"], "amendment stale (scar changed since the draft)",
+                f"scar amend {a['target_id']}", " after deleting the candidate")
+        else:
+            add(a["target_file"], "amendment pending",
+                f"scar promote {Path(a['candidate']).name}")
     for rd in data["review_due"]:
         # `scar archive` takes an id; an id-less scar can only be read by path.
         cmd = ("scar why <path>" if rd["id"] is None
@@ -961,6 +974,26 @@ def _cmd_lint(args) -> int:
         for rel, finding in downgrade_findings(numbered_scars, cfg, store.next_id()):
             findings_by_file.append((rel, [finding]))
             failed_files.add(rel)
+    # #528: an amendment is judged against the scar it amends. Errors fail the
+    # run like any other; a stale base is a warning, because the fix is a human
+    # one (delete it, draft again). One verdict function, read by promote too.
+    from .lint import amendment_findings, amendment_verdict
+    numbered_parsed = [(rel, parsed) for rel, parsed in parsed_files if rel in numbered]
+    candidate_parsed = [(rel, parsed) for rel, parsed in parsed_files if rel not in numbered]
+    unreadable_amendments = set(failed_files)  # lint_text already said why
+    for rel, finding in amendment_findings(candidate_parsed, numbered_parsed):
+        findings_by_file.append((rel, [finding]))
+        if finding.level == "error":
+            failed_files.add(rel)
+    amendments = []
+    for rel, cand in candidate_parsed:
+        if cand.amends is None or rel in unreadable_amendments:
+            continue
+        carriers = [(r, sc) for r, sc in numbered_parsed if sc.id == cand.amends]
+        verdict = amendment_verdict(cand, [sc for _, sc in carriers])
+        amendments.append({"candidate": rel, "target_id": cand.amends,
+                           "target_file": carriers[0][0] if len(carriers) == 1 else None,
+                           "stale": verdict.stale})
     # #419: a candidate is measured as it will be promoted, with the id and
     # promoted_from promote will set. Active scars are never measured.
     for f in store.candidates():
@@ -1177,6 +1210,7 @@ def _cmd_lint(args) -> int:
         "failed": failed,
         "failed_files": sorted(failed_files),
         "review_due": _review_due_json(store, review_due),
+        "amendments": amendments,
     }
     if getattr(args, "verify_promotion", False):
         from .verify import verify_store
@@ -1364,23 +1398,25 @@ def _cmd_promote(args) -> int:
     amendments = _prepare_amendments(store, targets, actor, org)
     if amendments is None:
         return 1
-    if amendments and not _accept_amendments(store, amendments, args):
-        return 1
     if org is not None:
-        # Nothing that can be refused without a person is left for mid-batch.
+        # Nothing that can be refused without a person is left for mid-batch,
+        # and an amendment's target is judged before any touch (#528).
         try:
             signedpromote.preflight(store, org, [t for t in targets if t not in amendments],
-                                    reviewer, reviewer_source)
+                                    reviewer, reviewer_source,
+                                    amendments=list(amendments.values()))
         except signedpromote.SignedPromoteError as exc:
             output.say(output.fmt("cannot sign: {}", exc))
             output.say("nothing promoted: no touch was requested")
             return 1
+    if amendments and not _accept_amendments(store, amendments, args):
+        return 1
     total = len(targets)
     for done, target in enumerate(targets):
         if org is not None:
             output.say(output.fmt("signing {} of {}: {}", done + 1, total, target.name))
         if target in amendments:
-            rc = _amend_one(store, amendments[target])
+            rc = _amend_one(store, amendments[target], org)
         else:
             rc = _promote_one(store, target, args, reviewer, from_git, reviewer_source, org)
         if rc:
@@ -1430,14 +1466,10 @@ def _prepare_amendments(store: ScarStore, targets: list[Path], actor: Actor,
     for t in targets:
         if _amends_of(t) is None:
             continue
-        if org is not None:
-            output.say(output.fmt(
-                "refusing to promote {}: amending a scar under an org is signed in place "
-                "by a later step; nothing promoted", t.name))
-            return None
         try:
             prepared = store.prepare_amendment(t, actor, clock.today())
-            check_active_rewrite(prepared.target, prepared.new_text)
+            if org is None:
+                check_active_rewrite(prepared.target, prepared.new_text)
         except (ValueError, OSError, UnrecordedRewrite) as exc:
             output.say(output.fmt("refusing to promote {}: {}", t.name, exc))
             output.say("nothing promoted: the amendment was refused before any write")
@@ -1473,15 +1505,29 @@ def _accept_amendments(store: ScarStore, amendments: dict[Path, PreparedAmendmen
     return True
 
 
-def _amend_one(store: ScarStore, prepared: PreparedAmendment) -> int:
+def _amend_one(store: ScarStore, prepared: PreparedAmendment, org: str | None = None) -> int:
+    """Write one amendment. Under an org the same write carries a new act
+    (_sign_in_place, so a refused or cancelled touch and a file changed during
+    it write nothing) and the candidate is consumed only after that write."""
+    signed = org is not None
     try:
-        path = store.commit_amendment(prepared)
+        if signed:
+            ok, refused = _sign_in_place(store, [_SignTarget(
+                prepared.target_scar, prepared.target, prepared.original, prepared.new_text)])
+            if not ok:
+                for _scar_id, reason, _touch_spent in refused:
+                    output.say(output.fmt("{}", reason))
+                return 1
+            store.consume_candidate(prepared.candidate)
+            path = prepared.target
+        else:
+            path = store.commit_amendment(prepared)
     except (ValueError, OSError, UnrecordedRewrite, SignedRecordWouldChange) as exc:
         output.say(output.fmt("{}", exc))
         return 1
     data = {"amended": path.relative_to(store.root).as_posix(),
             "id": prepared.target_scar.id, "candidate": prepared.candidate.name,
-            "signed": False}
+            "signed": signed}
     output.render(data=data, tty=lambda: _amend_rich(data), plain=lambda: _amend_plain(data))
     return 0
 

@@ -258,3 +258,39 @@ def test_scar_draft_description_does_not_blame_yaml_for_backslashes():
     assert "YAML" not in desc
     assert "path:" in desc
     assert "literal backslash" in desc
+
+
+# -- amendments (#528): drafted with `scar amend`, never through this tool ----
+
+
+def test_draft_refuses_amends_writes_nothing(tmp_path):
+    init_scars(tmp_path)
+    before = sorted(p.name for p in (tmp_path / ".scars").rglob("*"))
+    with pytest.raises(ValueError, match="scar amend"):
+        _handle("tools/call", {
+            "name": "scar_draft",
+            "arguments": {"repo": str(tmp_path), "type": "deadend", "title": "t",
+                          "amends": 3, "anchors": [{"pattern": "redis"}], "body": "b"},
+        })
+    assert sorted(p.name for p in (tmp_path / ".scars").rglob("*")) == before
+
+
+def test_draft_schema_unchanged():
+    (tool,) = [t for t in TOOLS if t["name"] == "scar_draft"]
+    props = set(tool["inputSchema"]["properties"])
+    assert "amends" not in props and "amends_base" not in props
+    assert props == {"repo", "type", "title", "severity", "confidence", "anchors",
+                     "evidence", "body", "slug", "authors", "expires_condition",
+                     "review_after"}
+
+
+def test_why_exposes_amends_keys(tmp_path):
+    init_scars(tmp_path)
+    (tmp_path / ".scars" / "0001-vendor.fence.md").write_text(FENCE)
+    data = json.loads(_text(_handle("tools/call", {
+        "name": "scar_why", "arguments": {"repo": str(tmp_path), "path": "payments/retry.py"}})))
+    (record,) = data["records"]
+    assert record["amends"] is None and record["amends_base"] == ""
+    assert record["title"] == "Sleep is 7s for vendor window" and record["id"] == 1
+    assert {"source", "id", "type", "title", "severity", "confidence", "status",
+            "path_anchors", "evidence", "body"} <= set(record)

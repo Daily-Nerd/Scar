@@ -117,6 +117,13 @@ def _slug(title: str) -> str:
 
 
 def _draft(args: dict[str, Any]) -> dict[str, Any]:
+    # An amendment is a candidate with amends keys. _scar_from_args would drop
+    # them and write a NEW scar (and drop symbol and command anchors this tool
+    # cannot carry), so the argument is refused where it enters (#528).
+    if "amends" in args or "amends_base" in args:
+        raise ValueError(
+            "refusing to draft: amendments are drafted with scar amend <id> "
+            "(this tool would drop symbol and command anchors)")
     store = _store(args.get("repo"))
     scar = _scar_from_args(args)
     findings = lint_text(scar.to_text())

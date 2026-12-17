@@ -969,6 +969,7 @@ is terminal, and the knowledge returns as a new candidate.
 | Command | Effect | Code | Pinned by |
 |---|---|---|---|
 | `scar promote` (org set) | One touch per candidate, written only after acceptance. A batch is a queue: a failure at k leaves 1 to k-1 promoted | `promote_one`, `_promote_one`, `preflight` | `tests/test_promote_signed.py` |
+| `scar promote --yes` (an amendment) | The content fields, the `amended` note and, under an org, the act in one write of the same file, same id and name. Under an org only an active target is amended, after a y/N and with one touch; a cancelled touch, a refused sign or a file changed during the touch writes nothing and keeps the candidate | `_amend_one`, `_sign_in_place`, `prepare_amendment`, `commit_amendment` | `tests/test_amendment_signed.py` |
 | `scar resign --id N` | Signs the record as it stands and swaps only the act and receipt lines. Refused when the act already matches | `resign_target`, `resign_one`, `_cmd_resign` | `tests/test_resign.py` |
 | `scar reanchor --apply` | One touch. Anchors, notes and act in one write. Refuses otherwise | `_reanchor_apply`, `_sign_in_place` | `tests/test_sign_in_place.py` |
 | `scar orphan --fix-renames` | Unsigned scars first with no touch, then signed scars in id order, one touch each. Each moved anchor gets a `fix-renames <date>: path <old> -> <new> (git -M)` note in the same write. A cancel stops the asking | `_orphan_fix_renames`, `_sign_in_place` | `tests/test_sign_in_place.py` |
