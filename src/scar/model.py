@@ -203,6 +203,11 @@ class Scar:
     # never be mistaken for a new scar and promoted as one.
     amends: int | None = None
     amends_base: str = ""
+    # The raw text of every `amends:` line that could not be read as a positive
+    # int (none for an absent key or a good one), so a rewrite writes back what
+    # it read: an archived amendment keeps its keys as history, a missing key
+    # is never invented and a present one never dropped.
+    amends_raw: tuple[str, ...] = ()
 
     @property
     def is_amendment(self) -> bool:
@@ -233,8 +238,9 @@ class Scar:
         lines = ["---"]
         if self.amends is not None:
             lines.append(f"amends: {self.amends}")
-            if self.amends_base:
-                lines.append(f"amends_base: {self.amends_base}")
+        lines += [f"amends: {raw}".rstrip() for raw in self.amends_raw]
+        if self.amends_base:
+            lines.append(f"amends_base: {self.amends_base}")
         if self.id is not None:
             lines.append(f"id: {self.id}")
         # Free text is written bare unless parsing it bare would drop
@@ -296,7 +302,7 @@ AMENDABLE = ("title", "severity", "confidence", "path_anchors", "pattern_anchors
 PRESERVED = ("id", "type", "status", "created", "authors", "promoted_by",
              "promoted_by_source", "promotion_act", "promotion_receipt",
              "promoted_from", "evidence")
-AMENDMENT_META = ("unreadable_fields", "amends", "amends_base")
+AMENDMENT_META = ("unreadable_fields", "amends", "amends_base", "amends_raw")
 # The names `amends` can leave in unreadable_fields: present but not a positive
 # whole number, or present on more than one line (which one would win is a
 # guess, so neither does).
@@ -445,6 +451,12 @@ def _amends(front: str, unreadable: list[str]) -> int | None:
     return None
 
 
+def _amends_raw(front: str) -> tuple[str, ...]:
+    """The text after every `amends:` key, as written. Only called for an
+    `amends` that _amends could not read, so it is the value to write back."""
+    return tuple(m.strip() for m in re.findall(r"^[ \t]*amends:(.*)$", front, re.MULTILINE))
+
+
 def _act_scalar(front: str, name: str) -> str:
     """The value of the first column-0 `promotion_act` / `promotion_receipt`
     line, read through ACT_LINE_RE and given the same comment strip and unquote
@@ -545,4 +557,5 @@ def parse_scar_text(text: str) -> Scar:
         body=body.strip(),
         amends=amends,
         amends_base=_scalar(front, "amends_base"),
+        amends_raw=_amends_raw(front) if amends is None else (),
     )

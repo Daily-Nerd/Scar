@@ -338,3 +338,19 @@ def test_a_pending_amendment_candidate_keeps_its_free_pass_on_evidence():
     msgs = [f.message for f in lint_text(amendment_text(base))]
     assert not any("no evidence links" in m for m in msgs)
     assert not any("amendment keys" in m for m in msgs)
+
+
+# -- an archived amendment keeps the keys it was read with -----------------------
+
+@pytest.mark.parametrize("keys", [
+    "amends: abc\n", "amends:\n", "amends: 0\n", "amends: 3\namends: 4\n",
+    "amends: abc\namends_base: uAAAA\n", "amends_base: uAAAA\n"])
+def test_archiving_an_amendment_keeps_its_keys_as_read(world, monkeypatch, capsys, keys):
+    store, target, base, put = world
+    cand = put(text=amendment_text(base, amends="3").replace("amends: 3\n", keys, 1)
+               .replace(f"amends_base: {base}\n", ""))
+    before = [ln for ln in cand.read_text().splitlines() if ln.startswith("amends")]
+    assert run(store, monkeypatch, "archive", cand.name, "--reason", "r", "--reviewer", "k") == 0
+    after = cand.read_text()
+    assert [ln for ln in after.splitlines() if ln.startswith("amends")] == before
+    assert "status: archived" in after
