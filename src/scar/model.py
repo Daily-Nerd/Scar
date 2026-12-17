@@ -147,9 +147,25 @@ class Scar:
     revives_if: str = ""
     status: str = "active"
     body: str = ""
+    # #528: an amendment candidate names the active scar it would change
+    # (`amends`) and the fingerprint of that scar's amendable content when the
+    # draft was made (`amends_base`). Neither is ever written onto an active
+    # scar. A present-but-malformed `amends` leaves None here and its name in
+    # unreadable_fields: is_amendment stays True, so it can never be mistaken
+    # for a new scar and promoted as one.
+    amends: int | None = None
+    amends_base: str = ""
+
+    @property
+    def is_amendment(self) -> bool:
+        return self.amends is not None or "amends" in self.unreadable_fields
 
     def to_text(self) -> str:
         lines = ["---"]
+        if self.amends is not None:
+            lines.append(f"amends: {self.amends}")
+            if self.amends_base:
+                lines.append(f"amends_base: {self.amends_base}")
         if self.id is not None:
             lines.append(f"id: {self.id}")
         # Free text is written bare unless parsing it bare would drop
@@ -196,6 +212,22 @@ class Scar:
             lines.append(f"revives_if: {_quote(self.revives_if)}")
         lines += [f"status: {self.status}", "---", "", self.body.strip(), ""]
         return "\n".join(lines)
+
+
+# Every Scar field is in exactly ONE of these three sets (pinned by
+# tests/test_record.py against dataclasses.fields(Scar), so a new field fails
+# until someone decides which it is). An amendment (#528) replaces AMENDABLE
+# from the candidate, keeps PRESERVED from the active scar (evidence only
+# grows), and never carries AMENDMENT_META onto the target. Hash, merge and
+# scaffold all iterate AMENDABLE, so a field added there is picked up by all
+# three with no other edit.
+AMENDABLE = ("title", "severity", "confidence", "path_anchors", "pattern_anchors",
+             "symbol_anchors", "command_anchors", "expires_condition", "review_after",
+             "review_after_firings", "violation", "revives_if", "body")
+PRESERVED = ("id", "type", "status", "created", "authors", "promoted_by",
+             "promoted_by_source", "promotion_act", "promotion_receipt",
+             "promoted_from", "evidence")
+AMENDMENT_META = ("unreadable_fields", "amends", "amends_base")
 
 
 _TRAILING_COMMENT_RE = re.compile(r"\s+#.*$")
@@ -251,10 +283,14 @@ def _evidence_line(entry: str) -> str:
     return entry
 
 
-def _field(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
-    m = re.search(rf"^\s*{name}:\s*(.+?)\s*$", front, re.MULTILINE)
+def _raw_field(front: str, name: str, strip_comment: bool = True) -> str | None:
+    """The ONE frontmatter key lookup. None when the key is absent, "" when it
+    is present with nothing after the colon (missing key is not a value). Only
+    horizontal whitespace may sit around the colon: `\\s*` there also matched
+    the newline, so an empty `title:` captured the next line as its value."""
+    m = re.search(rf"^[ \t]*{name}:[ \t]*(.*?)[ \t\r]*$", front, re.MULTILINE)
     if not m:
-        return default
+        return None
     value = m.group(1)
     # A free-text scalar (title) can legitimately contain a '#' (e.g. an issue
     # ref) and is written unquoted by to_text(); stripping it as a comment
@@ -262,6 +298,11 @@ def _field(front: str, name: str, default: str = "", strip_comment: bool = True)
     if strip_comment:
         value = _strip_inline_comment(value)
     return value
+
+
+def _field(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
+    """The value of `name:`, or *default* when the key is absent or empty."""
+    return _raw_field(front, name, strip_comment) or default
 
 
 def _scalar(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
@@ -322,6 +363,20 @@ def _flow_list(front: str, name: str, unreadable: list[str]) -> list[str]:
     return items
 
 
+def _amends(front: str, unreadable: list[str]) -> int | None:
+    """The positive int in `amends:`. Absent is None. Present but anything else
+    (empty, 0, negative, 3.5, abc, [3]) is None AND "amends" in `unreadable`,
+    so the file stays an amendment that lint refuses instead of becoming a new
+    scar (missing key is not a value)."""
+    raw = _raw_field(front, "amends")
+    if raw is None:
+        return None
+    if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
+        return int(raw)
+    unreadable.append("amends")
+    return None
+
+
 def _act_scalar(front: str, name: str) -> str:
     """The value of the first column-0 `promotion_act` / `promotion_receipt`
     line, read through ACT_LINE_RE and given the same comment strip and unquote
@@ -364,6 +419,7 @@ def parse_scar_text(text: str) -> Scar:
 
     unreadable: list[str] = []
     authors = _flow_list(front, "authors", unreadable)
+    amends = _amends(front, unreadable)
 
     # Evidence values get the same inline-comment strip as scalar fields (#69,
     # #144): the template documents evidence lines WITH trailing comments, and
@@ -419,4 +475,6 @@ def parse_scar_text(text: str) -> Scar:
         revives_if=_scalar(front, "revives_if"),
         status=_scalar(front, "status", "active"),
         body=body.strip(),
+        amends=amends,
+        amends_base=_scalar(front, "amends_base"),
     )

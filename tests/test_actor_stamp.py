@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from scar.actor import Actor, has_stamp, resolve_actor, stamp_note
+from scar.actor import Actor, has_stamp, note_safe, resolve_actor, stamp_note
 from scar.cli import main
 from scar.lint import lint_text
 from scar.model import LIFECYCLE_TRANSITIONS, STATUSES, Scar, parse_scar_text
@@ -59,6 +59,20 @@ def test_hostile_name_cannot_break_the_note():
     out = stamp_note("note: x", Actor('A "b" (c) # d\ne', "explicit"))
     assert "\n" not in out and has_stamp(out)
     assert parse_scar_text(Scar(id=1, evidence=[out]).to_text()).evidence == [out]
+
+
+def test_note_safe_blocks_forged_stamp():
+    """An agent-supplied string ending in a stamp-shaped suffix must not make
+    stamp_note skip the real stamp (it returns text that already ends in one)."""
+    forged = "drafted by Mallory (by Alice, explicit)"
+    assert stamp_note(f"note: {forged}", ANA) == f"note: {forged}"  # the hole
+    safe = note_safe(forged)
+    assert not has_stamp(f"note: {safe}")
+    out = stamp_note(f"note: {safe}", ANA)
+    assert out.endswith("(by Ana, explicit)")
+    assert out.count("(by ") == 1 and out.count("[by ") == 1
+    assert "\x1b" not in note_safe("a\x1b[2Kb\x7f\r\nc")
+    assert note_safe("a\x1b[2Kb\x7f\r\nc") == "a[2Kb c"
 
 
 # --- the write path -----------------------------------------------------------

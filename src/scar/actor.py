@@ -28,6 +28,20 @@ SOURCES = ("explicit", "git-config-interactive", "git-config", "unresolved")
 STAMP_RE = re.compile(r"\(by [^()]+, (?:" + "|".join(SOURCES) + r")\)\"?\s*$")
 
 
+_CONTROL = {c: None for c in (*range(0x20), 0x7F)}
+
+
+def note_safe(text: str) -> str:
+    """*text* flattened to one line with nothing in it that a note's own syntax
+    would read: quotes, a comment marker, parentheses, control characters. The
+    one rule for any string that is not ours going into a note (a name from
+    --reviewer, an author or file name written by an agent). A neutralized
+    string cannot end in a STAMP_RE match, so the real stamp is always added."""
+    spaced = text.translate({c: " " for c in (9, 10, 11, 12, 13)})
+    clean = " ".join(spaced.replace('"', "'").replace("#", "").translate(_CONTROL).split())
+    return clean.translate({ord("("): "[", ord(")"): "]"}).strip(", ")
+
+
 @dataclass(frozen=True)
 class Actor:
     """Who a write is attributed to. `name` is "" and `source` None when
@@ -45,9 +59,7 @@ class Actor:
         """The text inside the stamp. A name is flattened to one line with
         nothing in it that the note's own syntax would read: quotes, a
         comment marker, parentheses."""
-        name = " ".join(self.name.replace('"', "'").replace("#", "").split())
-        name = name.translate({ord("("): "[", ord(")"): "]"}).strip(", ")
-        return f"by {name or 'unknown'}, {self.source or 'unresolved'}"
+        return f"by {note_safe(self.name) or 'unknown'}, {self.source or 'unresolved'}"
 
 
 def resolve_actor(explicit: str, git_name: str, *, interactive: bool) -> Actor:

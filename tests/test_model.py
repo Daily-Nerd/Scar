@@ -714,3 +714,72 @@ def test_malformed_authors_is_flagged_not_guessed(raw):
 def test_authors_round_trip(authors):
     s = Scar(title="t", path_anchors=["src/"], authors=authors)
     assert parse_scar_text(s.to_text()).authors == authors
+
+
+@pytest.mark.parametrize("empty_key", ["title", "created", "type", "severity", "status"])
+def test_field_does_not_cross_newlines(empty_key):
+    """An empty `key:` must not capture the NEXT line: _field's `\\s*` after the
+    colon matched the newline, so `title:` then `severity: high` read the title
+    as "severity: high"."""
+    lines = {
+        "title": "title:",
+        "created": "created:",
+        "type": "type:",
+        "severity": "severity:",
+        "status": "status:",
+    }
+    front = ["---", "id: 1", lines[empty_key], "confidence: 0.7", "---", "", "body"]
+    s = parse_scar_text("\n".join(front) + "\n")
+    assert s.confidence == 0.7
+    for value in (s.title, s.created, s.type, s.severity, s.status):
+        assert "confidence" not in value
+    # An empty value reads as the field's default, as it always did on the last line.
+    defaults = {"title": s.title == "", "created": s.created == "", "type": s.type == "deadend",
+                "severity": s.severity == "medium", "status": s.status == "active"}
+    assert defaults[empty_key]
+
+
+# --- amendment keys (#528) ----------------------------------------------------
+
+BASE = "u" + "A" * 46
+
+
+def _with_amends(line: str) -> str:
+    return VALID.replace("---\nid: 7\n", f"---\n{line}\nid: 7\n", 1)
+
+
+def test_amends_roundtrip():
+    s = parse_scar_text(_with_amends(f"amends: 3\namends_base: {BASE}"))
+    assert (s.amends, s.amends_base, s.is_amendment) == (3, BASE, True)
+    assert s.unreadable_fields == []
+    text = s.to_text()
+    assert text.startswith(f"---\namends: 3\namends_base: {BASE}\nid: 7\n")
+    again = parse_scar_text(text)
+    assert (again.amends, again.amends_base) == (3, BASE)
+
+
+def test_no_amends_bytes_unchanged():
+    s = parse_scar_text(VALID)
+    assert s.amends is None and s.amends_base == "" and not s.is_amendment
+    assert "amends" not in s.to_text()
+    assert s.to_text() == parse_scar_text(s.to_text()).to_text()
+
+
+@pytest.mark.parametrize("raw", ["abc", "3.5", "", "[3]", "0", "-2"])
+def test_malformed_amends_is_unreadable(raw):
+    s = parse_scar_text(_with_amends(f"amends: {raw}"))
+    assert "amends" in s.unreadable_fields
+    assert s.amends is None
+    assert s.is_amendment
+    assert s.title == "Redis sessions failed"  # an empty value cannot eat the next line
+
+
+def test_amends_absent_is_not_amendment():
+    s = parse_scar_text(VALID)
+    assert "amends" not in s.unreadable_fields
+    assert not s.is_amendment
+
+
+def test_amends_inline_comment_tolerated():
+    s = parse_scar_text(_with_amends("amends: 3  # the scar to change"))
+    assert s.amends == 3 and "amends" not in s.unreadable_fields

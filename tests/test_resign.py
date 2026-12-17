@@ -448,12 +448,14 @@ def test_resign_is_registered_through_add():
 
 
 def test_a_write_that_would_change_the_record_asks_for_no_touch(repo, fakes, capsys):
-    # An empty `severity:` reads the next line as its value (the parser's
-    # field pattern spans the newline), so taking the act lines out would
-    # change the record the person is about to approve.
+    # An empty `- path:` anchor reads the next line as its value (the anchor
+    # list patterns, unlike the scalar `_field`, still span the newline), so
+    # putting new act lines where the old ones were changes the record the
+    # person is about to approve. A scalar key can no longer be used for this:
+    # `_field` stopped crossing newlines in #528.
     signer, _ = fakes
-    put(repo, "---\nid: 1\ntype: deadend\ntitle: T\nseverity:\n" + STALE
-        + "anchors:\n  - path: src/\nstatus: active\n---\n\nBody.\n")
+    put(repo, "---\nid: 1\ntype: deadend\ntitle: T\nseverity: high\nanchors:\n  - path:\n"
+        + STALE + "status: active\n---\n\nBody.\n")
     before = snapshot(repo)
     assert main(["resign", "--id", "1"]) == 1
     out = capsys.readouterr().out
