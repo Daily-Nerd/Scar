@@ -15,7 +15,7 @@ from pathlib import Path
 from . import presence
 from .actor import Actor, has_stamp, stamp_note
 from .atomic import atomic_write_text
-from .lint import lint_text
+from .lint import amendment_verdict, lint_text
 from .model import (LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError, Scar,
                     parse_scar_text, policy)
 from .record import record_hash
@@ -238,6 +238,42 @@ def read_scar(path: Path) -> Scar:
     return parse_scar_text(read_scar_text(path))
 
 
+def _check_rewrite(path: Path, new_text: str) -> tuple[Path, str | None]:
+    """The two gates of write_active_scar (signed-record rule, unrecorded
+    rewrite) as a pure judgement: raises what the write would raise, writes
+    nothing. Returns the resolved target and the file's current raw text."""
+    target = Path(os.path.realpath(path))
+    try:
+        raw_old = read_scar_text(target, keep_newlines=True)
+        old = parse_scar_text(_to_lf(raw_old))
+    except ParseError:
+        raw_old = old = None
+    try:
+        new = parse_scar_text(new_text)
+    except ParseError:
+        new = None
+    if old is not None and act_matches_record(old):
+        # A matching act that is unchanged proves the record is unchanged
+        # too. A different matching act is only legitimate over a record
+        # that changed: over the same record it is an altered act line.
+        keeps = new is not None and act_matches_record(new) is True and (
+            new.promotion_act == old.promotion_act
+            or record_hash(new) != record_hash(old))
+        if not keeps:
+            raise SignedRecordWouldChange(old.id)
+    if (old is not None and new is not None
+            and _noted_state(new) != _noted_state(old) and not _appends_evidence(old, new)):
+        raise UnrecordedRewrite(old.id)
+    return target, raw_old
+
+
+def check_active_rewrite(path: Path, new_text: str) -> None:
+    """Raise exactly what write_active_scar(path, new_text) would raise, and
+    write nothing (#528). A batch that rewrites active scars asks this for each
+    one before the first write, so a refusal never lands mid-batch (#377)."""
+    _check_rewrite(path, new_text)
+
+
 def write_active_scar(path: Path, new_text: str) -> None:
     """The one in-place write of an active scar file (#412).
 
@@ -268,28 +304,7 @@ def write_active_scar(path: Path, new_text: str) -> None:
     already carries a CR is the caller's own bytes (the signing path keeps
     them) and is written as given. A file with mixed endings is not guessed
     at: the text is written as given."""
-    target = Path(os.path.realpath(path))
-    try:
-        raw_old = read_scar_text(target, keep_newlines=True)
-        old = parse_scar_text(_to_lf(raw_old))
-    except ParseError:
-        raw_old = old = None
-    try:
-        new = parse_scar_text(new_text)
-    except ParseError:
-        new = None
-    if old is not None and act_matches_record(old):
-        # A matching act that is unchanged proves the record is unchanged
-        # too. A different matching act is only legitimate over a record
-        # that changed: over the same record it is an altered act line.
-        keeps = new is not None and act_matches_record(new) is True and (
-            new.promotion_act == old.promotion_act
-            or record_hash(new) != record_hash(old))
-        if not keeps:
-            raise SignedRecordWouldChange(old.id)
-    if (old is not None and new is not None
-            and _noted_state(new) != _noted_state(old) and not _appends_evidence(old, new)):
-        raise UnrecordedRewrite(old.id)
+    target, raw_old = _check_rewrite(path, new_text)
     if raw_old is not None and _is_all_crlf(raw_old) and "\r" not in new_text:
         new_text = new_text.replace("\n", "\r\n")
     atomic_write_text(target, new_text, copymode_from=target)
@@ -608,6 +623,28 @@ class ScarStore:
                 continue
         return max(ids, default=0) + 1
 
+    def allocate_ids(self, candidates: list[Path]) -> list[int | None]:
+        """The ONE owner of the ids a batch will be handed (#528): next_id()
+        and one more per non-amendment candidate, in order; None for an
+        amendment, which takes no id. A list, not a mapping, so a repeated
+        argument cannot collapse. promote's plan, the signing preflight and
+        lint's render-fit all read this instead of predicting `base + i`.
+        Raises UnparseableCandidate for a file that cannot be parsed."""
+        nxt, out = self.next_id(), []
+        for cand in candidates:
+            if self._parse_candidate_file(cand).is_amendment:
+                out.append(None)
+            else:
+                out.append(nxt)
+                nxt += 1
+        return out
+
+    def amendment_target(self, scar_id: int) -> list[tuple[Path, Scar]]:
+        """Every numbered scar carrying `scar_id`: one for a healthy store,
+        none when it is missing, several when a duplicate id exists (the
+        verdict refuses that). Candidates are never targets."""
+        return [(f, s) for f, s in self.parsed() if s.id == scar_id]
+
     def scars_for_path(self, rel: str) -> list[tuple[Path, Scar]]:
         """History of pain for a repo-relative path, any status. Bidirectional:
         query under an anchor (editing inside a protected dir) OR anchor under
@@ -674,6 +711,17 @@ class ScarStore:
         errors = [f for f in findings if f.level == "error"]
         if errors:
             raise ValueError(f"refusing to promote, lint errors: {'; '.join(f.message for f in errors)}")
+        if current is not None and current.amends is not None:
+            verdict = amendment_verdict(
+                current, [s for _, s in self.amendment_target(current.amends)])
+            if verdict.errors:
+                raise ValueError(f"refusing to promote {candidate.name}: "
+                                 f"{'; '.join(verdict.errors)}")
+            if verdict.stale:
+                raise ValueError(
+                    f"refusing to promote {candidate.name}: scar {current.amends} changed "
+                    "since the amendment was drafted; delete it and run "
+                    f"scar amend {current.amends}")
 
     def _destination(self, candidate: Path, scar: Scar, scar_id: int) -> Path:
         """Where promoting *candidate* as *scar_id* will land. Raises if that
@@ -688,17 +736,21 @@ class ScarStore:
 
     def plan_promotions(self, candidates: list[Path]) -> tuple[list[Path], list[str]]:
         """Destinations for a batch, in order, computed with the ids promote
-        will hand out (next_id() + position) and without writing anything.
+        will hand out (allocate_ids) and without writing anything.
         Returns (destinations, errors); a non-empty errors list means the
         batch must not run. Callers validate each file with check_promotable
         first. Ids in a batch are distinct, so only an existing file can collide."""
-        base = self.next_id()
         dests: list[Path] = []
         errors: list[str] = []
-        for i, cand in enumerate(candidates):
+        try:
+            ids = self.allocate_ids(candidates)
+        except UnparseableCandidate as exc:
+            return dests, [str(exc)]
+        for cand, scar_id in zip(candidates, ids):
+            if scar_id is None:
+                continue  # an amendment has no destination of its own
             try:
-                scar = self._parse_candidate_file(cand)
-                dest = self._destination(cand, scar, base + i)
+                dest = self._destination(cand, self._parse_candidate_file(cand), scar_id)
             except ValueError as exc:
                 errors.append(str(exc))
                 continue
@@ -706,7 +758,8 @@ class ScarStore:
         return dests, errors
 
     def prepare_promotion(self, candidate: Path, reviewer: str,
-                          reviewer_source: str | None = None) -> "PreparedPromotion":
+                          reviewer_source: str | None = None,
+                          scar_id: int | None = None) -> "PreparedPromotion":
         """Everything promote will write, computed and written nowhere: no
         file, no unlink, no id used up (#392). A signing step can sit between
         this and commit_promotion without a half-promoted state to undo."""
@@ -714,8 +767,14 @@ class ScarStore:
         # written, so a refusal changes no file and burns no id.
         self.check_promotable(candidate)
         candidate = self.candidate_path(candidate)
+        if scar_id is None:
+            scar_id = self.allocate_ids([candidate])[0]
+        if scar_id is None:
+            amends = self._parse_candidate_file(candidate).amends
+            raise ValueError(f"{candidate.name} amends scar {amends}; "
+                             "it is promoted as an amendment")
         text = read_scar_text(candidate)
-        scar = self.as_promoted(candidate, parse_scar_text(text))
+        scar = self.as_promoted(candidate, parse_scar_text(text), scar_id)
         scar.status = "active"
         # #287: the reviewer is who VOUCHED, its own key. Never appended to
         # authors (that was #182's dedup, which an agent could turn into a
@@ -739,14 +798,14 @@ class ScarStore:
             candidate=candidate, scar=scar,
             destination=self._destination(candidate, scar, scar.id))
 
-    def as_promoted(self, candidate: Path, scar: Scar) -> Scar:
-        """`scar` with the two record fields promotion decides: the next free
-        id and promoted_from. The one place they are set, so lint can measure
+    def as_promoted(self, candidate: Path, scar: Scar, scar_id: int) -> Scar:
+        """`scar` with the two record fields promotion decides: the id it is
+        given (from allocate_ids) and promoted_from. The one place they are set, so lint can measure
         the record a candidate will sign without promoting it (#419).
         promoted_from is always overwritten, like promoted_by: only promote
         knows the real source. `candidate` must be resolved and inside
         candidates/, so this is the same string however the path was typed."""
-        scar.id = self.next_id()
+        scar.id = scar_id
         scar.promoted_from = candidate.relative_to(
             self.scars_dir.resolve()).as_posix()
         return scar

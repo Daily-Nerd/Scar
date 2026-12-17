@@ -22,7 +22,7 @@ from rich_argparse import RichHelpFormatter
 
 from .firing_log import read_firing_log_records
 from .lint import Finding, _is_redos_prone, lint_text, render_fit_findings
-from .record import render_fit
+from .record import apply_amendment, render_fit
 from .match import (
     _armed_candidates,
     _violation_lines,
@@ -949,8 +949,17 @@ def _cmd_lint(args) -> int:
             candidate = parse_scar_text(texts[f])
         except ParseError:
             continue  # lint_text already reported it as an error
-        fit_findings = render_fit_findings(
-            f.name, render_fit(store.as_promoted(f, candidate)))
+        candidate_id = store.allocate_ids([f])[0]
+        if candidate_id is not None:
+            measured = store.as_promoted(f, candidate, candidate_id)
+        else:
+            # An amendment has no id: what is signed is the merged record,
+            # under its target's id (#528). No unique target, nothing to measure.
+            targets = store.amendment_target(candidate.amends) if candidate.amends else []
+            if len(targets) != 1:
+                continue
+            measured = apply_amendment(targets[0][1], candidate)
+        fit_findings = render_fit_findings(f.name, render_fit(measured))
         if fit_findings:
             findings_by_file.append((str(f.relative_to(store.root)), fit_findings))
     failed = len(failed_files)

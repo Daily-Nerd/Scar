@@ -105,12 +105,13 @@ def preflight(store: ScarStore, org: str, targets: list[Path], reviewer: str,
     first prompt so a batch never starts what it cannot finish: the machine
     checks, then the render check of every candidate as it will be promoted.
     Touches no file and asks for no signature."""
-    base = store.next_id()
-    head = machine_checks(store, org, base)
-    for i, target in enumerate(targets):
-        prepared = store.prepare_promotion(target, reviewer, reviewer_source)
-        # The id this scar will get once the ones before it are written.
-        prepared.scar.id = base + i
+    head = machine_checks(store, org, store.next_id())
+    # The id each scar will get once the ones before it are written: the one
+    # owner, so an amendment (None) takes none and shifts nothing.
+    for target, scar_id in zip(targets, store.allocate_ids(targets)):
+        if scar_id is None:
+            continue
+        prepared = store.prepare_promotion(target, reviewer, reviewer_source, scar_id=scar_id)
         render_check(store, org, prepared.scar, head, target.name)
 
 

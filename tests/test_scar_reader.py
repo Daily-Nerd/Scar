@@ -299,7 +299,7 @@ def test_status_says_an_unopenable_scar_is_unreadable(locked, capsys):
 # caller cannot bring the traceback back (#501).
 RAW_OSERROR_READERS = {
     ("store", "read_scar"),               # the reader itself
-    ("store", "write_active_scar"),       # write gate: reads the file it is about to replace
+    ("store", "_check_rewrite"),          # write gate (write_active_scar, check_active_rewrite): reads the file it is about to replace
     ("store", "append_evidence_note"),            # file came from parsed(), readable a moment ago
     ("store", "prepare_promotion"),       # runs check_promotable first, which refuses
     ("renames", "apply_anchor_rewrites"),  # callers pass paths taken from parsed()

@@ -188,3 +188,22 @@ def test_plain_output_shows_the_warning(repo, capsys):
     write(repo, "candidates/big.md", "candidate", LONG, with_id=False)
     main(["lint"])
     assert "signer's limit" in capsys.readouterr().out
+
+
+def test_amendment_measured_with_target_id(repo, capsys, monkeypatch):
+    """#528: an amendment has no id of its own; lint measures the record it
+    would leave behind (the merged scar) under the target's id."""
+    from scar import cli
+    from scar.record import amendable_hash
+    target = write(repo, "0003-t.fence.md", "active", "short", with_id=True)
+    base = amendable_hash(parse_scar_text(target.read_text()))
+    (repo / ".scars" / "candidates" / "amend-3-t.md").write_text(
+        f"---\namends: 3\namends_base: {base}\ntype: fence\ntitle: T\nseverity: low\n"
+        "confidence: 0.5\ncreated: 2026-11-02\nauthors: [\"claude-code\"]\n"
+        f"anchors:\n  - path: src/x.py\nstatus: candidate\n---\n\n{LONG}\n")
+    measured = []
+    real = cli.render_fit
+    monkeypatch.setattr(cli, "render_fit", lambda scar: measured.append(scar.id) or real(scar))
+    _, msgs = fit_messages(capsys)
+    assert measured == [3]
+    assert len(msgs) == 1 and msgs[0].startswith("candidate amend-3-t.md: record is ")
