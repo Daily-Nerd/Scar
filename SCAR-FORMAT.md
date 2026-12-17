@@ -54,7 +54,9 @@ is deliberate: consumers in hook hot-paths parse with zero dependencies.
 | `expires.condition` | recommended | quoted string | what change obsoletes this scar |
 | `expires.review_after` | recommended | ISO date | forces periodic freshness contact |
 | `expires.review_after_firings` | optional | non-negative integer | forces a review once the scar has fired this many times since its last revision; absent ⇒ per-type default (`landmine` 10, `fence` 15, `deadend` disabled), `0` ⇒ never escalate |
-| `status` | yes | `candidate` \| `active` \| `challenged` \| `archived` \| `orphaned` \| `template` | lifecycle §5 |
+| `status` | yes | `candidate` \| `amendment` \| `active` \| `challenged` \| `archived` \| `orphaned` \| `template` | lifecycle §5. `amendment` lives in `candidates/` only and is written by `scar amend`, never by hand |
+| `amends` | amendments | positive integer, unquoted, one line | id of the active or challenged scar the amendment would change. An amendment without a readable one is a lint error; active scars never carry it |
+| `amends_base` | amendments | `u` + 46 base64url characters | fingerprint of that scar's amendable fields when the draft was made; a mismatch later is a lint warning. Needs `amends`; active scars never carry it |
 | `receipt_id` | reserved | string ref | **reserved, not yet parsed.** Optional pointer to a cryptographic provenance receipt; see note below. |
 
 `receipt_id` is a forward-compatibility reservation, not a live field. Scar's

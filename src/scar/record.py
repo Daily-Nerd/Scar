@@ -13,12 +13,16 @@ and render_fit only predicts it so an author hears about it while drafting.
 from __future__ import annotations
 
 import base64
+import copy
+import difflib
 import hashlib
+import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from .model import Scar
+from . import presence
+from .model import AMENDABLE, Scar
 
 
 def promotion_subject(repo: Path | str, scar_id: int) -> str | None:
@@ -73,6 +77,59 @@ def record_hash(scar: Scar) -> str:
     return "u" + base64.urlsafe_b64encode(b"\x12\x20" + digest).decode("ascii").rstrip("=")
 
 
+def act_matches_record(scar: Scar) -> bool | None:
+    """True when the scar's act matches its record, False when it does not,
+    None when there is no act to judge (none, no id, or unreadable)."""
+    if not scar.promotion_act or scar.id is None:
+        return None
+    try:
+        signed = presence.act_inputs_hash(scar.promotion_act)
+    except presence.MalformedAct:
+        return None
+    return signed == record_hash(scar)
+
+
+def signed_record_would_change(old: Scar | None, new: Scar | None) -> bool:
+    """The ONE judgement of the signed-record rule (#412): no rewrite turns an
+    act that matches its record into one that does not. A matching act that is
+    unchanged proves the record is unchanged too; a different matching act is
+    only legitimate over a record that changed (over the same record it is an
+    altered act line). The write gate and the amendment verdict both ask this,
+    so lint, promote and the queue cannot disagree. `old` None (no readable
+    file) is never a signed record."""
+    if old is None or not act_matches_record(old):
+        return False
+    keeps = new is not None and act_matches_record(new) is True and (
+        new.promotion_act == old.promotion_act
+        or record_hash(new) != record_hash(old))
+    return not keeps
+
+
+def signed_record_message(scar_id: int | None) -> str:
+    return (f"scar {scar_id} is signed: this rewrite would change its record "
+            "(or its promotion_act) under a signed act, so nothing was written")
+
+
+def amendable_bytes(scar: Scar) -> bytes:
+    """The canonical bytes of a scar's AMENDABLE fields (#528): a domain tag and
+    compact sorted JSON of the parsed values, so quoting, key order and line
+    endings cannot change them, a missing review_after_firings (null) differs
+    from an explicit 0, and 0.80 equals 0.8. Adding a name to AMENDABLE changes
+    every hash on purpose: a pending amendment then reads stale, loudly."""
+    values = {name: getattr(scar, name) for name in AMENDABLE}
+    values["body"] = scar.body.replace("\r\n", "\n").replace("\r", "\n").rstrip()
+    return b"scar-amendable-v1\n" + json.dumps(
+        values, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def amendable_hash(scar: Scar) -> str:
+    """The fingerprint an amendment records as `amends_base`: same shape as
+    record_hash. It guards against an accident (the scar changed since the
+    draft), it is NOT authentication: anyone who can read the scar can copy it."""
+    digest = hashlib.sha256(amendable_bytes(scar)).digest()
+    return "u" + base64.urlsafe_b64encode(b"\x12\x20" + digest).decode("ascii").rstrip("=")
+
+
 # The signer's render limits for the block that shows a record (#419). It
 # refuses, never truncates, so a record over either cannot be signed.
 MAX_RECORD_BYTES = 2048
@@ -99,6 +156,29 @@ class RenderFit:
         return self.bytes_over == 0 and self.lines_over == 0
 
 
+def _printable(byte: int) -> bool:
+    """The signer's one byte rule: printable ASCII (0x20 to 0x7E) is shown as
+    itself, any other byte as the four characters `\\xHH`. _block_lines counts by
+    it; the diff shown before a prompt uses escape_display, which is gentler on
+    readable non-ASCII text and equal to this rule for ASCII."""
+    return 0x20 <= byte <= 0x7E
+
+
+def escape_display(text: str) -> str:
+    """*text* with every character that can hide or fake content written as the
+    `\\xhh` of each of its UTF-8 bytes (lowercase hex): C0 and C1 controls,
+    DEL, format characters (bidi overrides, zero-width), the line and paragraph
+    separators, and anything else that is not printable (`str.isprintable`,
+    which also covers no-break and other exotic spaces, private use and
+    unassigned code points). Printable text in any script is kept, so a
+    non-English scar stays readable in a diff. A newline is escaped too: split
+    lines first. Display only: the signer's block still escapes every non-ASCII
+    byte (`_printable`)."""
+    return "".join(
+        ch if ch.isprintable() else "".join(f"\\x{b:02x}" for b in ch.encode("utf-8", "surrogatepass"))
+        for ch in text)
+
+
 def _block_lines(raw: bytes) -> int:
     """Block lines the signer renders for `raw`. Per source line: a printable
     ASCII byte (0x20 to 0x7E) is one character, any other byte is the four
@@ -113,7 +193,7 @@ def _block_lines(raw: bytes) -> int:
         total += 1
         size = 0
         for byte in piece:
-            width = 1 if 0x20 <= byte <= 0x7E else 4
+            width = 1 if _printable(byte) else 4
             if size + width > _WRAP_WIDTH:
                 total += 1
                 size = 0
@@ -127,3 +207,39 @@ def render_fit(scar: Scar) -> RenderFit:
     id, and promoted_from when promote sets it)."""
     raw = promoted_record(scar)
     return RenderFit(bytes=len(raw), lines=_block_lines(raw))
+
+
+def apply_amendment(target: Scar, candidate: Scar) -> Scar:
+    """The target as it would read after *candidate* amends it (#528): AMENDABLE
+    fields from the candidate, everything else from the target. Evidence only
+    grows: the target's entries in order, then every candidate entry it lacks
+    that is not a note, whatever its kind (a candidate's notes are dropped:
+    notes are written by commands, stamped, never by an agent). AMENDMENT_META is cleared. Pure:
+    nothing is written, no note is added, both arguments are unchanged."""
+    merged = copy.deepcopy(target)
+    for name in AMENDABLE:
+        setattr(merged, name, copy.deepcopy(getattr(candidate, name)))
+    merged.evidence += [e for e in candidate.evidence
+                        if not e.startswith("note:") and e not in target.evidence]
+    merged.unreadable_fields = []
+    merged.amends = None
+    merged.amends_base = ""
+    return merged
+
+
+def _lines(text: str) -> list[str]:
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
+def amendment_diff(old_text: str, new_text: str, rel: str) -> list[str]:
+    """Unified diff of the file's own text against the text that will be
+    written, every line passed through escape_display. Callers pass the raw
+    bytes read and the bytes about to be written, never the text of two parsed
+    records, so a key or comment the rewrite drops and a line it moves show up."""
+    # Split on "\\n" only: str.splitlines also breaks on CR, VT, FF, FS, NEL and
+    # U+2028, which would drop exactly the bytes escape_display must show.
+    lines = difflib.unified_diff(
+        _lines(old_text), _lines(new_text),
+        fromfile=f"{rel} (now)", tofile=f"{rel} (amended)", lineterm="", n=3)
+    return [escape_display(line) for line in lines]

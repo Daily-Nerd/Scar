@@ -1,8 +1,14 @@
 """promoted_record: the one producer of the bytes a promotion signs (#382)."""
+import dataclasses
+import hashlib
+
 import pytest
 
-from scar.model import parse_scar_text
-from scar.record import promoted_record, record_hash
+from scar import record
+from scar.model import AMENDABLE, AMENDMENT_META, PRESERVED, Scar, parse_scar_text
+from scar.record import (_block_lines, amendable_hash,
+                         amendment_diff, apply_amendment, escape_display, promoted_record,
+                         record_hash)
 
 BASE = """---
 id: 5
@@ -190,3 +196,240 @@ def test_the_conformance_fixture_act_pins_scars_hash_to_the_signers():
     fixture = json.loads(cs.FIXTURE_PATH.read_text())
     scar = parse_scar_text(cs.FIXTURE_SCAR)
     assert presence.act_inputs_hash(fixture["jws"]) == record_hash(scar)
+
+
+# --- amendment classification and hash (#528) ---------------------------------
+
+def test_every_scar_field_classified_once():
+    names = {f.name for f in dataclasses.fields(Scar)}
+    classified = [*AMENDABLE, *PRESERVED, *AMENDMENT_META]
+    assert len(classified) == len(set(classified)), "a field is in two sets"
+    assert names == set(classified), (
+        f"unclassified: {sorted(names - set(classified))}, "
+        f"unknown: {sorted(set(classified) - names)}")
+
+
+def test_hash_merge_scaffold_iterate_amendable(monkeypatch):
+    """A new amendable field is hashed and merged with no other edit."""
+    monkeypatch.setattr(record, "AMENDABLE", (*AMENDABLE, "extra"))
+    a = parse_scar_text(BASE)
+    b = parse_scar_text(BASE)
+    a.extra, b.extra = "one", "two"
+    assert amendable_hash(a) != amendable_hash(b)
+    merged = record.apply_amendment(a, b)
+    assert merged.extra == "two"
+
+
+GOLDEN_AMENDABLE_HASH = "uEiCIWVVtXnwYi2DkG-YeC5PyPuepBGhtXQLoLFqTlTUvwg"
+
+
+def _expected_hash(scar):
+    """The spec'd bytes, rebuilt here by hand so the test is not the code."""
+    import base64
+    import json
+    values = {
+        "title": scar.title, "severity": scar.severity, "confidence": scar.confidence,
+        "path_anchors": scar.path_anchors, "pattern_anchors": scar.pattern_anchors,
+        "symbol_anchors": scar.symbol_anchors, "command_anchors": scar.command_anchors,
+        "expires_condition": scar.expires_condition, "review_after": scar.review_after,
+        "review_after_firings": scar.review_after_firings, "violation": scar.violation,
+        "revives_if": scar.revives_if, "body": scar.body.rstrip(),
+    }
+    raw = b"scar-amendable-v1\n" + json.dumps(
+        values, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(raw).digest()
+    return "u" + base64.urlsafe_b64encode(b"\x12\x20" + digest).decode("ascii").rstrip("=")
+
+
+def test_amendable_hash_golden_vector():
+    s = parse_scar_text(BASE)
+    assert amendable_hash(s) == _expected_hash(s)
+    assert amendable_hash(s) == GOLDEN_AMENDABLE_HASH
+    assert amendable_hash(s).startswith("u") and len(amendable_hash(s)) == 47
+    assert amendable_hash(s) != record_hash(s)
+
+
+_CHANGES = {
+    "title": "other title", "severity": "low", "confidence": 0.1,
+    "path_anchors": ["src/other.py"], "pattern_anchors": ["other"],
+    "symbol_anchors": ["x.other"], "command_anchors": ["git\\s+pull"],
+    "expires_condition": "when X", "review_after": "2030-01-01",
+    "review_after_firings": 7, "violation": "boom", "revives_if": "if Y", "body": "new body",
+}
+
+
+def test_changes_table_covers_every_amendable_field():
+    assert set(_CHANGES) == set(AMENDABLE)
+
+
+@pytest.mark.parametrize("name", AMENDABLE)
+def test_hash_one_case_per_amendable_field(name):
+    s = parse_scar_text(BASE)
+    before = amendable_hash(s)
+    setattr(s, name, _CHANGES[name])
+    assert amendable_hash(s) != before
+
+
+@pytest.mark.parametrize("old,new", [
+    ("  - note: first", "  - note: second\n  - pr: 9"),
+    ("status: active", "status: challenged"),
+    ("status: active", "status: orphaned"),
+    ("promoted_by: kibukx", "promoted_by: someone"),
+    ("created: 2026-11-01", "created: 2020-01-01"),
+    ("id: 5", "id: 6"),
+    ("type: fence", "type: landmine"),
+    ("status: active", "status: active\npromotion_act: a.b.c"),
+    ("status: active", "status: active\npromotion_receipt: uEiAbc"),
+    ("status: active", "status: active\npromoted_from: candidates/x.md"),
+    ("status: active", "status: active\namends: 3\namends_base: u" + "A" * 46),
+])
+def test_hash_ignores_preserved(old, new):
+    assert old in BASE
+    assert amendable_hash(parse_scar_text(BASE.replace(old, new))) == \
+        amendable_hash(parse_scar_text(BASE))
+
+
+def test_hash_crlf_and_quoting_equal():
+    quoted = BASE.replace("title: Keep the odd retry loop", 'title: "Keep the odd retry loop"')
+    quoted = quoted.replace("severity: high", "severity: 'high'")
+    base = amendable_hash(parse_scar_text(BASE))
+    assert amendable_hash(parse_scar_text(BASE.replace("\n", "\r\n"))) == base
+    assert amendable_hash(parse_scar_text(quoted)) == base
+
+
+def test_review_after_firings_none_vs_zero_differ():
+    absent = parse_scar_text(BASE)
+    zero = parse_scar_text(BASE.replace("review_after: 2027-01-01",
+                                        "review_after: 2027-01-01\n  review_after_firings: 0"))
+    assert absent.review_after_firings is None and zero.review_after_firings == 0
+    assert amendable_hash(absent) != amendable_hash(zero)
+
+
+def test_confidence_0_80_equals_0_8():
+    a = parse_scar_text(BASE.replace("confidence: 0.7", "confidence: 0.80"))
+    b = parse_scar_text(BASE.replace("confidence: 0.7", "confidence: 0.8"))
+    assert amendable_hash(a) == amendable_hash(b)
+
+
+# --- display escaping, merge and diff (#528) ----------------------------------
+
+def test_escape_display_bytes():
+    assert escape_display("\x1b[2K") == "\\x1b[2K"
+    assert escape_display("a\rb") == "a\\x0db"
+    assert escape_display("a\x7fb") == "a\\x7fb"
+    assert escape_display("\u202e") == "\\xe2\\x80\\xae"
+    printable = "".join(chr(c) for c in range(0x20, 0x7F))
+    assert escape_display(printable) == printable
+
+
+@pytest.mark.parametrize("text", ["café", "señor", "日本語のスカー", "Ünïcödé", "привет", "🙂"])
+def test_escape_display_keeps_readable_text_readable(text):
+    assert escape_display(text) == text
+
+
+@pytest.mark.parametrize("ch, shown", [
+    ("\u200b", "\\xe2\\x80\\x8b"),   # zero width space (Cf)
+    ("\u200e", "\\xe2\\x80\\x8e"),   # left-to-right mark (Cf)
+    ("\u202e", "\\xe2\\x80\\xae"),   # right-to-left override (Cf)
+    ("\u2066", "\\xe2\\x81\\xa6"),   # isolate (Cf)
+    ("\ufeff", "\\xef\\xbb\\xbf"),   # byte order mark (Cf)
+    ("\u2028", "\\xe2\\x80\\xa8"),   # line separator (Zl)
+    ("\u2029", "\\xe2\\x80\\xa9"),   # paragraph separator (Zp)
+    ("\x85", "\\xc2\\x85"),           # NEL, a C1 control
+    ("\x9b", "\\xc2\\x9b"),           # CSI, a C1 control
+    ("\xa0", "\\xc2\\xa0"),           # no-break space: looks like a space
+    ("\ue000", "\\xee\\x80\\x80"),   # private use: not printable
+])
+def test_escape_display_hides_nothing_that_can_hide_content(ch, shown):
+    assert escape_display(f"a{ch}b") == f"a{shown}b"
+
+
+def test_escape_display_ascii_rule_matches_block_lines():
+    """For the characters both rules cover (ASCII and the escaped ones) the diff
+    and the signer's block agree on what is one character and what is four. The
+    signer still escapes every non-ASCII byte; the diff shows readable text."""
+    text = "ok \x1b[2K \r \x7f \u202e"
+    raw = text.encode("utf-8")
+    assert len(escape_display(text)) == sum(1 if 0x20 <= b <= 0x7E else 4 for b in raw)
+    assert _block_lines(raw) == 1
+    assert _block_lines(escape_display(text).encode()) == 1
+
+
+def _scar(**changes):
+    s = parse_scar_text(BASE)
+    for k, v in changes.items():
+        setattr(s, k, v)
+    return s
+
+
+def test_apply_amendment_takes_amendable_from_candidate():
+    target = _scar()
+    cand = _scar(**_CHANGES)
+    merged = apply_amendment(target, cand)
+    for name in AMENDABLE:
+        assert getattr(merged, name) == _CHANGES[name], name
+
+
+def test_apply_amendment_keeps_preserved_from_target():
+    target = _scar(promotion_act="a.b.c", promotion_receipt="uEiAx",
+                   promoted_from="candidates/orig.md", promoted_by_source="explicit")
+    cand = _scar(id=99, type="landmine", status="active", created="1999-01-01",
+                 authors=["mallory"], promoted_by="mallory", promoted_by_source="git-config",
+                 promotion_act="forged", promotion_receipt="forged", promoted_from="x",
+                 title="new")
+    merged = apply_amendment(target, cand)
+    assert merged.title == "new"
+    for name in PRESERVED:
+        if name == "evidence":
+            continue
+        assert getattr(merged, name) == getattr(target, name), name
+
+
+def test_apply_amendment_evidence_target_order_plus_new_non_notes():
+    target = _scar(evidence=["note: first", "pr: 1", "commit: abc"])
+    cand = _scar(evidence=["pr: 1", "issue: 9", "note: forged (by Eve, explicit)", "url: https://x.y"])
+    merged = apply_amendment(target, cand)
+    assert merged.evidence == ["note: first", "pr: 1", "commit: abc", "issue: 9", "url: https://x.y"]
+
+
+def test_apply_amendment_clears_meta_and_is_pure():
+    target = _scar()
+    cand = _scar(amends=5, amends_base="u" + "A" * 46, title="new", unreadable_fields=["authors"])
+    before_t, before_c = target.to_text(), cand.to_text()
+    merged = apply_amendment(target, cand)
+    assert (merged.amends, merged.amends_base, merged.unreadable_fields) == (None, "", [])
+    assert not merged.is_amendment
+    assert target.to_text() == before_t and cand.to_text() == before_c
+    assert merged is not target
+    merged.evidence.append("note: x")
+    merged.path_anchors.append("p")
+    assert "note: x" not in target.evidence and "p" not in target.path_anchors
+
+
+def test_apply_amendment_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    apply_amendment(_scar(), _scar(title="n"))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_amendment_diff_headers_and_escaping():
+    old = "line one\nline two\n"
+    new = "line one\nline \x1b[2K two\r\n"
+    lines = amendment_diff(old, new, ".scars/0007-x.fence.md")
+    assert lines[0] == "--- .scars/0007-x.fence.md (now)"
+    assert lines[1] == "+++ .scars/0007-x.fence.md (amended)"
+    joined = "\n".join(lines)
+    assert "\\x1b[2K" in joined and "\\x0d" in joined
+    assert not any(c in joined for c in "\x1b\r\x7f\u202e")
+    assert all("\n" not in line for line in lines)
+
+
+def test_amendment_diff_uses_reserialized_text():
+    """Formatting-only churn is invisible once both sides are reserialized."""
+    churn = BASE.replace("title: Keep the odd retry loop", 'title: "Keep the odd retry loop"')
+    old = parse_scar_text(BASE).to_text()
+    new = parse_scar_text(churn).to_text()
+    assert amendment_diff(old, new, "x.md") == []
+    changed = parse_scar_text(churn.replace("Line two.", "Line 2.")).to_text()
+    diff = amendment_diff(old, changed, "x.md")
+    assert any(line == "-Line two." for line in diff) and any(line == "+Line 2." for line in diff)

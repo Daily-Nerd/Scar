@@ -241,7 +241,7 @@ def test_changed_record_with_a_new_act_made_for_it_is_written(repo):
     new_text = _with_act_line(moved, _act_for(moved))
     write_active_scar(p, new_text)
     assert p.read_text() == new_text
-    from scar.store import act_matches_record
+    from scar.record import act_matches_record
     assert act_matches_record(parse_scar_text(p.read_text())) is True
 
 
@@ -366,8 +366,9 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "scar"
 #   atomic.py    THE atomic replace (fdopen + os.replace), owned once (#430); the
 #                gate, gc, cascade and the hook failure size cap all call it
 #   store.py     init README/keep, candidate write, the exclusive create in
-#                commit_promotion (the signing path); the gate's own write is
-#                now a call to atomic.py, so 6 -> 4
+#                commit_promotion (the signing path), the amendment candidate's
+#                exclusive create (#528, under candidates/ only); the gate's own
+#                write is now a call to atomic.py, so 6 -> 4, then 5
 #   cli.py       init example seed, a log append, candidate write
 #   mcp.py       candidate write (scar_draft)
 #   gc / cascade absent: their atomic replace moved to atomic.py (2 -> 0 each)
@@ -384,7 +385,7 @@ ALLOWED_WRITE_SITES = {
     "hooks.py": 4,
     "installer.py": 8,
     "mcp.py": 1,
-    "store.py": 4,
+    "store.py": 5,
 }
 
 _WRITE_ATTRS = {"write_text", "write_bytes"}
@@ -437,3 +438,26 @@ def test_no_module_writes_a_file_outside_the_known_sites():
 
 def test_renames_has_no_write_of_its_own():
     assert "renames.py" not in _write_sites()
+
+
+def test_check_active_rewrite_matches_write_active_scar(tmp_path):
+    """#528: the pre-write check raises exactly what the write raises, and
+    writes nothing."""
+    from scar.store import UnrecordedRewrite, check_active_rewrite, write_active_scar
+    text = ("---\nid: 1\ntype: deadend\ntitle: T\nseverity: low\nconfidence: 0.5\n"
+            "created: 2026-06-10\nauthors: [a]\nanchors:\n  - path: src/\n"
+            "evidence:\n  - commit: abc1234\nstatus: active\n---\n\nBody.\n")
+    path = tmp_path / "0001-t.deadend.md"
+    path.write_text(text)
+    changed = text.replace("status: active", "status: challenged")  # status moves, no note
+    with pytest.raises(UnrecordedRewrite):
+        check_active_rewrite(path, changed)
+    with pytest.raises(UnrecordedRewrite):
+        write_active_scar(path, changed)
+    assert path.read_text() == text
+    ok = changed.replace("  - commit: abc1234\n",
+                         "  - commit: abc1234\n  - note: challenged 2026-07-01: x (by a, explicit)\n")
+    check_active_rewrite(path, ok)  # no raise, no write
+    assert path.read_text() == text
+    write_active_scar(path, ok)
+    assert path.read_text() == ok

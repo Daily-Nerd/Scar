@@ -284,3 +284,24 @@ def test_the_fixed_paths_are_never_taken_from_the_environment(repo, fakes, monke
     monkeypatch.setenv("SCAR_CHECKER", str(decoy / "handsal-check"))
     assert run(*make(repo, 1)) == 0
     assert len(signer.calls("sign")) == 1
+
+
+def test_mixed_batch_ids_n_n_plus_1(repo):
+    """#528: unsigned plan for [new, amendment, new] hands out N and N+1; the
+    amendment has no destination and shifts nothing."""
+    from scar.record import amendable_hash
+    target = repo / ".scars" / "0001-tried-1.deadend.md"
+    target.write_text(CANDIDATE.format(n=1).replace("status: candidate", "status: active")
+                      .replace("---\n", "---\nid: 1\n", 1))
+    base = amendable_hash(parse_scar_text(target.read_text()))
+    cdir = repo / ".scars" / "candidates"
+    (cdir / "a.md").write_text(CANDIDATE.format(n=2))
+    (cdir / "am.md").write_text(CANDIDATE.format(n=1).replace(
+        "---\n", f"---\namends: 1\namends_base: {base}\n", 1).replace(
+        "status: candidate", "status: amendment"))
+    (cdir / "b.md").write_text(CANDIDATE.format(n=3))
+    store = ScarStore.discover(repo)
+    n = store.next_id()
+    dests, errors = store.plan_promotions([cdir / "a.md", cdir / "am.md", cdir / "b.md"])
+    assert errors == []
+    assert [int(d.name.split("-")[0]) for d in dests] == [n, n + 1]

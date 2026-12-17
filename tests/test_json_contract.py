@@ -409,3 +409,66 @@ def test_draft_check_keys_on_every_path(case, tmp_path, monkeypatch, capsys):
         assert all(isinstance(data[k], int) for k in _COUNTS)
     if "reason" in data:
         assert data["reason"] in {"not_git_repo", "throttled", "no_store", "error"}
+
+
+# -- amendments (#528): an additive, non-guaranteed key ----------------------
+
+
+def _amendment_candidate(repo, name, base, *, amends="1", title="Scar one, amended"):
+    (repo / ".scars" / "candidates" / name).write_text(
+        f"---\namends: {amends}\namends_base: {base}\ntype: deadend\ntitle: {title}\n"
+        "severity: medium\nconfidence: 0.7\ncreated: 2026-06-11\nauthors: [k]\n"
+        "anchors:\n  - path: src/\nstatus: amendment\n---\n\nA better body.\n",
+        encoding="utf-8")
+
+
+def test_lint_json_amendments_key(repo, capsys):
+    from scar.model import parse_scar_text
+    from scar.record import amendable_hash
+    base = amendable_hash(parse_scar_text(
+        (repo / ".scars" / "0001-a.deadend.md").read_text(encoding="utf-8")))
+    _amendment_candidate(repo, "amend-1-pending.md", base)
+    _amendment_candidate(repo, "amend-1-stale.md", "u" + "Z" * 46, title="Another")
+    _amendment_candidate(repo, "amend-9-missing.md", base, amends="9")
+    _amendment_candidate(repo, "amend-abc-bad.md", base, amends="abc")
+    assert main(["lint", "--json"]) == 1
+    rows = {r["candidate"]: r for r in json.loads(capsys.readouterr().out)["amendments"]}
+    assert rows[".scars/candidates/amend-1-pending.md"] == {
+        "candidate": ".scars/candidates/amend-1-pending.md", "target_id": 1,
+        "target_file": ".scars/0001-a.deadend.md", "stale": False}
+    assert rows[".scars/candidates/amend-1-stale.md"]["stale"] is True
+    missing = rows[".scars/candidates/amend-9-missing.md"]
+    assert missing["target_id"] == 9 and missing["target_file"] is None
+    assert ".scars/candidates/amend-abc-bad.md" not in rows
+
+
+def test_lint_stale_amendment_is_a_warning_not_a_failure(repo, capsys):
+    (repo / ".scars" / "candidates" / "broken.md").unlink()
+    _amendment_candidate(repo, "amend-1-stale.md", "u" + "Z" * 46)
+    assert main(["lint", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert any(f["level"] == "warning" and "scar amend 1" in f["message"]
+               for f in data["findings"])
+    assert data["failed"] == 0
+
+
+def test_lint_error_amendment_fails_the_run(repo, capsys):
+    (repo / ".scars" / "candidates" / "broken.md").unlink()
+    _amendment_candidate(repo, "amend-9-missing.md", "u" + "Z" * 46, amends="9")
+    assert main(["lint", "--json"]) == 1
+    data = json.loads(capsys.readouterr().out)
+    assert ".scars/candidates/amend-9-missing.md" in data["failed_files"]
+
+
+def test_guaranteed_keys_unchanged_with_amendments(repo, capsys):
+    _amendment_candidate(repo, "amend-1-x.md", "u" + "Z" * 46)
+    assert main(ARGV["lint"]) in (0, 1)
+    assert GUARANTEED["lint"] <= set(json.loads(capsys.readouterr().out))
+
+
+def test_status_counts_candidates_includes_amendment(repo, capsys):
+    _amendment_candidate(repo, "amend-1-x.md", "u" + "Z" * 46)
+    assert main(ARGV["status"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert "amend-1-x.md" in data["candidates"]
+    assert data["counts"]["candidates"] == len(data["candidates"])

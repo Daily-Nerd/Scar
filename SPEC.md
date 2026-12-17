@@ -47,7 +47,7 @@ evidence:
 expires:
   condition: "sessions become re-derivable from auth tokens"
   review_after: 2027-03-12      # forces a freshness check even without the condition
-status: active           # active | challenged | archived | orphaned
+status: active           # candidate | active | challenged | archived | orphaned | amendment (candidates/ only)
 ---
 
 We ran Redis-backed sessions for 6 weeks in 2024-Q1. Under memory pressure
@@ -60,6 +60,17 @@ become stateless/re-derivable. Postgres-backed sessions are intentional.
 ```
 
 An `id` identifies one scar. `scar lint` reports an id carried by more than one numbered scar file as an error on each of them (two branches that each promote a candidate both take the next number), naming the other files and the next free id. It does not renumber: firing-log rows and evidence notes already reference the number, so which scar keeps it is a human call. Candidates are not checked: promotion assigns their id, and they never fire.
+
+An **amendment** is a file in `candidates/` with `status: amendment` that carries two extra keys, written first in the frontmatter. The status is the one thing that makes a file an amendment: a file is one if and only if its status is `amendment`, whatever keys it holds.
+
+```yaml
+amends: 7                 # id of the active or challenged scar to change
+amends_base: u...         # fingerprint of that scar's amendable fields when the draft was made (10.17)
+```
+
+`amends` is required on an amendment: missing, or a value that is empty, zero, negative, not an integer or quoted (`amends: "3"`), is a lint error and `scar promote` refuses the file. `amends` is a positive integer on one line, unquoted. The same keys on a `status: candidate` file are a lint error that names `status: amendment`, and promote refuses it, so a file is never promoted as a new scar because a key was misread. An archived amendment keeps its keys as history. The key written more than once is the same: which line counts is a guess, so none does, and lint reports that `amends` is written more than once. `amends_base` is `u` followed by 46 characters of unpadded base64url, and without `amends` it is an error. An amendment never carries `id`, an act, a receipt or a `note:` evidence entry of its own: promotion ignores the first three and refuses the last. Active scars never carry either key, so their bytes are unchanged. See 5.1 for what promotion does with them.
+
+Every field except the body is written on one line. The writer refuses a value that holds `\n` or `\r` (`title`, `authors`, an anchor, an evidence entry, `status`, and the rest) with an error that names the field, rather than escape it: a line break in a bare value would start a new key on the next read. An archived amendment whose `amends` could not be read keeps the raw text it was read with, so archiving does not turn an unreadable key into a missing one.
 
 ### Type semantics
 
@@ -91,6 +102,8 @@ scar why <path>           # human-readable history of pain for a file/dir
 scar challenge <id>       # open a challenge: contest staleness with evidence
 scar reactivate <id>      # return a challenged or orphaned scar to active (refused while every anchor is dead)
 scar harvest              # mine git history, emit candidate scars to .scars/candidates/
+scar amend <id>           # scaffold an amendment (status: amendment) for an active or challenged scar into .scars/candidates/ (writes nothing else)
+scar promote <candidate>  # candidate -> active; an amendment (status: amendment) changes its target in place and is removed, after a y/N (--yes to skip the question)
 scar status               # active/orphaned/challenged/expiring counts; repo health
 scar inject --path <p>    # machine mode: top-k scars for one edit as hook JSON
 scar inject --diff <d>    # machine mode: top-k scars for a unified diff as hook JSON
@@ -102,7 +115,7 @@ scar agent config <name>  # print setup snippets for supported agent runtimes
 An interactive `scar add` authoring command was specced but intentionally never
 built: copying `.scars/template.md` into `candidates/` plus `scar promote`
 covers authoring without a bespoke command. Shipped
-extras not shown above: `lint`, `promote`, `orphan`, `hook`, `skill`.
+extras not shown above: `lint`, `orphan`, `hook`, `skill`.
 
 ## 4. Agent integration
 
@@ -118,7 +131,7 @@ Also `PostToolUse`/stop-hook prompt: *"You appear to have abandoned approach X a
 
 ### 4.2 MCP server
 
-`scar mcp` exposes: `scar_query(paths|content|diff)`, `scar_why(path)`, `scar_draft(type, title, body, anchors, evidence)` (writes to `candidates/`, never directly to active). Intended for any MCP-capable agent (Codex, Cursor, Windsurf, opencode, custom). Stdio transport is newline-delimited JSON per the MCP spec ([#162](https://github.com/Daily-Nerd/Scar/issues/162), fixed).
+`scar mcp` exposes: `scar_query(paths|content|diff)` (each match also carries `amends` and `amends_base`: `amends` is `null` and `amends_base` is `""` on active scars), `scar_why(path)` (its records also carry `amends` and `amends_base`: `amends` is `null` and `amends_base` is `""` on active scars), `scar_draft(type, title, body, anchors, evidence)` (writes to `candidates/`, never directly to active; it refuses an `amends` argument, because amendments are drafted with `scar amend <id>`, which carries the anchors the tool would drop). Intended for any MCP-capable agent (Codex, Cursor, Windsurf, opencode, custom). Stdio transport is newline-delimited JSON per the MCP spec ([#162](https://github.com/Daily-Nerd/Scar/issues/162), fixed).
 
 ### 4.3 Ranking and the fatigue budget
 
@@ -142,7 +155,9 @@ any status but archived ──archive──▶ archived   (terminal)
 | active, orphaned | challenged | `scar challenge` |
 | active, challenged | orphaned | `scar orphan --apply` (every anchor dead) |
 | challenged, orphaned | active | `scar reactivate` (an orphaned scar needs a live anchor) |
-| candidate, active, challenged, orphaned | archived | `scar archive` |
+| candidate, amendment, active, challenged, orphaned | archived | `scar archive` |
+
+An `amendment` is a file's status, not a scar's: promote consumes it (the file is removed, the target's content is rewritten and the target keeps its own status), so there is no move from `amendment` to `active`. It can only be archived, in place, with its history kept (5.1).
 
 Each move writes a dated evidence note that names who made it (see
 "Who did it" below). `archived` is terminal. The legal
@@ -181,6 +196,22 @@ these commands by not passing them, not by a gate.
 - Partial rot (a dead anchor on a scar whose other anchors still live) is advisory by default. `scar lint --fail-partial-rot` opts into a non-zero exit when any is found, and the GitHub Action exposes it as the `fail-partial-rot` input (default `false`). It is independent of `--fail-orphans`: neither implies the other. Partial rot is computed from git, so when git is unavailable the list is empty and the gate passes, matching `--fail-orphans` (#91).
 - When the reset point cannot be determined (untracked scar file, or no git history), the count reported is a **lifetime** count and says so. A since-revision count and a lifetime count are different quantities and must never share one label.
 - Archive keeps everything: Scar's own history is negative knowledge.
+
+### 5.1 Amending an active scar
+
+Changing what an active scar says is not a transition of that scar: its status, id, file name and history stay. The change goes through an amendment file (`status: amendment`), so the human gate of `promote` still applies.
+
+1. `scar amend 7` writes `.scars/candidates/amend-7-<slug>.md` with `status: amendment`: the scar's amendable fields, `amends: 7` and `amends_base` (10.17), a placeholder in `authors` that lint rejects until it is replaced, and nothing else. It refuses a missing, candidate, orphaned or archived target, a second pending amendment for the same id, and, under an org, a challenged target. An archived amendment candidate stays in `candidates/` as history, so a new draft takes the next free name (`amend-7-<slug>-2.md`).
+2. The author edits the candidate. `scar lint` judges it (missing target, status, type change, a `note:` entry, a base that no longer matches, nothing changed).
+3. `scar promote amend-7-<slug>.md` prints the diff of the target's own bytes against the bytes that will be written (so a key, comment or line the rewrite drops or moves shows), then asks `y/N`. Every target is read again after the last answer and before the first write; one that changed writes nothing. `--yes` skips the question and still prints the diff. Without a terminal and without `--yes` it refuses. New scars in the same batch never ask. A "no" stops the batch before any write.
+
+The classification is one list of fields in `record.py`. **Amendable** (taken from the candidate): `title`, `severity`, `confidence`, the four anchor lists, `expires_condition`, `review_after`, `review_after_firings`, `violation`, `revives_if`, `body`. **Preserved** (kept from the target): `id`, `type`, `status`, `created`, `authors`, `promoted_by`, `promoted_by_source`, `promotion_act`, `promotion_receipt`, `promoted_from`, and `evidence`, to which the non-note entries of the candidate that the target does not already hold are appended. Everything a candidate says in a preserved field is ignored, never merged. `type` must be equal, since it is part of the file name.
+
+One dated note is appended in the same write, stamped with the actor like every other note: `amended <date>: from candidates/<name>, drafted by <authors> (by <name>, <source>)`. The write goes through the gate of 10.8. Under an org the target must be active, the act is renewed in the same write after one touch, and a cancelled touch writes nothing (10.12). A challenged target is amended only when no org is configured; lint, `scar amend`, the review queue and `scar promote` read the same verdict, org included. Only an active or challenged scar can be amended; an orphaned one is reactivated or reanchored first.
+
+An amendment is consumed by promote or retired by `scar archive`; it never becomes an active scar. `archived` stays terminal.
+
+Version skew: a CLI older than the release that added amendments knows only `status: candidate` as promotable, so it refuses an amendment file (`status is amendment, only candidate can be promoted`) and its `scar lint` reports `invalid status 'amendment'`. Nothing is promoted and no duplicate scar is written. Update that CLI to use amendments; pinning `scar-version` in `scar.yml` only governs CI, not a local promote, which is why the status carries the control.
 
 ## 6. Harvest heuristics (v0)
 
@@ -271,16 +302,20 @@ Top-level keys, and the keys of each object inside the listed arrays.
 | Command | Guaranteed top-level | Array item keys |
 |---|---|---|
 | `lint` | `files` int, `findings` array, `failed` int, `orphans`, `partial_rot`, `symbol_drift`, `revivals`, `reverse_hints`, `unreachable_evidence` arrays, `symbols_unchecked` array of int, `gates_refused` array (empty unless a requested gate refused, #492), `shallow_clone` bool. `symbols_unchecked_files` array of str names the unchecked scars that have no id | `findings[]`: `file`, `level`, `message`. `gates_refused[]`: `gate` str (`fail-orphans` or `fail-partial-rot`), `scar_ids` array of int, `files` array of str, `files_without_id` array of str, `reason` str |
-| `status` | `scars_dir` str, `active`, `challenged`, `candidates`, `review_due`, `orphan_detected`, `orphaned`, `partial_rot`, `broken` arrays, `counts` object | `active[]`: `id`, `type`, `severity`, `title`. `candidates[]` are strings. `counts`: `active`, `candidates`, `orphan_detected`, `orphaned`, `partial_rot`, `broken` |
+| `status` | `scars_dir` str, `active`, `challenged`, `candidates`, `amendments` (additive), `review_due, `orphan_detected`, `orphaned`, `partial_rot`, `broken` arrays, `counts` object | `active[]`: `id`, `type`, `severity`, `title`. `candidates[]` are strings and include the amendments awaiting promote; `amendments[]` names which of them are amendments (`counts.amendments` is its length, additive). `counts`: `active`, `candidates`, `orphan_detected`, `orphaned`, `partial_rot`, `broken` |
 | `check` | `paths` array of str, `scars` array | `scars[]`: `id`, `type`, `severity`, `confidence`, `status`, `title`, `body` |
 | `sweep` | `files` int (tracked files swept), `skipped` int (tracked files with no readable content: oversized or binary), `scars` int (scars armed on at least one swept file), `hits` array | `hits[]`: `id` int, `type`, `severity`, `title`, `source` (scar file, repo-relative), `path`, `line` int (1-based), `excerpt` |
 | `why` | `path` str, `records` array | `records[]`: `id`, `type`, `status`, `title`, `file`, `body` |
 | `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count`, `violations`. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
-| `gc` | `removed_markers` int, `dropped_firings` int, `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`. `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
+| `gc` | `removed_markers` int, `dropped_firings` int, `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`, `amendment` (bool, additive: the file is an amendment). `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
 | `orphan` | `orphan_detected`, `partial_rot` arrays (list mode). `--apply`: `orphaned` bool, `scar_id` int, `path` str, `reason` str. `--fix-renames`: `fixed`, `skipped`, `refused` arrays | `--fix-renames` `fixed[]`: `scar_id` int, `renamed` object, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `reanchor` | `proposals`, `pattern_diagnostics` arrays (list mode). `--apply`: `fixed`, `skipped`, `refused` arrays | `--apply` `fixed[]`: `anchor_kind`, `dead_anchor`, `proposed_anchor`, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `resign` | `signed` bool, `id` int. `path` str **only when `signed` is true**; `reason` str and `touch_spent` bool **only when it is false** | none |
 | `draft-check` | `triggered` bool **or null**, `revert_language`, `revert_commits`, `reset_hard`, `churn` ints. `message` str **only when `triggered` is true** (and a store exists). `reason` str **only when something stopped the nudge**: `not_git_repo`, `throttled`, `no_store`, `error`. A skip object (nothing analyzed) is `triggered` (`null`) plus `reason` only, with no counts; see the table after §9.3 | n/a |
+
+`lint` also carries an additive `amendments` array, not part of the guaranteed set: one object per amendment (`status: amendment`) that passed its own lint, with `candidate` (repo-relative path), `target_id` (int), `target_file` (str, or `null` when no scar has that id) and `stale` (bool). A verdict error (no such scar, an archived or orphaned target, a changed type, a `note:` entry, a no-op) is a `findings[]` error and fails the run. A stale base is a warning and does not.
+
+`lint --review-queue` marks the target's own row with `amendment pending` (suggested command: `scar promote <candidate file>`) or `amendment stale (scar changed since the draft)` (suggested command: `scar amend <id>` after deleting the candidate). The candidate's file name appears only inside a code span; no title, body or author of the candidate reaches the queue.
 
 `gc` mutates state. A consumer that only wants to observe MUST pass
 `--dry-run`; `dry_run` echoes back which mode ran.
@@ -901,6 +936,8 @@ It is raised only for a code path that forgot its note, so it is a bug in Scar,
 not a refusal. A file that does not parse, before or after, has no record to
 compare and is not judged by this rule.
 
+An amendment (5.1) is such a write. It changes the record, so it keeps every evidence entry, appends the `amended` note, and without an org is checked by `check_active_rewrite` before anything is written: a scar whose act matches but that has no org to renew it is refused up front, so a batch never half-writes. Under an org it signs the new record in place (10.12).
+
 The limit: a tool signs only a scar whose act matches its record. A scar with a
 stale act, or with no act (pinned or not), is written with no touch by
 `scar reanchor --apply` and `scar orphan --fix-renames`, and lint reports it.
@@ -939,6 +976,8 @@ steps 1 and 2 on the new text, and before step 6 they read the file again and
 refuse if it changed since it was judged. Promote creates the active file with
 an exclusive create. The others write through the gate.
 
+An amendment under an org runs the same steps for one scar already on disk: steps 1 and 2 on the merged text before any prompt (`preflight` also refuses a challenged target there), the y/N of 5.1, then steps 3 to 6 through the in-place write, which reads the file again and refuses if it changed. The candidate is removed only after that write.
+
 Nothing reaches disk unless the checker answered `valid: true` with reason `ok`
 for these exact bytes, this subject and the consumer `scar`. A refusal after
 the touch says the touch was spent and leaves the file as it was.
@@ -951,6 +990,7 @@ Only an active scar is ever signed (`check_signable_status`, `resign_target`).
 | Status | Signed | Why |
 |---|---|---|
 | `candidate` | no | Promotion signs it as it becomes active |
+| `amendment` | no | Promotion signs the target it amends, never the file |
 | `active` | yes | |
 | `challenged` | no | Refused: only an active scar is signed |
 | `orphaned` | no | Refused: only an active scar is signed |
@@ -969,6 +1009,7 @@ is terminal, and the knowledge returns as a new candidate.
 | Command | Effect | Code | Pinned by |
 |---|---|---|---|
 | `scar promote` (org set) | One touch per candidate, written only after acceptance. A batch is a queue: a failure at k leaves 1 to k-1 promoted | `promote_one`, `_promote_one`, `preflight` | `tests/test_promote_signed.py` |
+| `scar promote --yes` (an amendment) | The content fields, the `amended` note and, under an org, the act in one write of the same file, same id and name. Under an org only an active target is amended, after a y/N and with one touch; a cancelled touch, a refused sign or a file changed during the touch writes nothing and keeps the candidate | `_amend_one`, `_sign_in_place`, `prepare_amendment`, `commit_amendment` | `tests/test_amendment_signed.py` |
 | `scar resign --id N` | Signs the record as it stands and swaps only the act and receipt lines. Refused when the act already matches | `resign_target`, `resign_one`, `_cmd_resign` | `tests/test_resign.py` |
 | `scar reanchor --apply` | One touch. Anchors, notes and act in one write. Refuses otherwise | `_reanchor_apply`, `_sign_in_place` | `tests/test_sign_in_place.py` |
 | `scar orphan --fix-renames` | Unsigned scars first with no touch, then signed scars in id order, one touch each. Each moved anchor gets a `fix-renames <date>: path <old> -> <new> (git -M)` note in the same write. A cancel stops the asking | `_orphan_fix_renames`, `_sign_in_place` | `tests/test_sign_in_place.py` |
@@ -1002,6 +1043,8 @@ it could never be cleared. The message ends with the command that clears it
 or orphaned one `scar reactivate N`, then `scar resign --id N`. A scar with no
 id has no number to resign, so `act-no-id` says to make the file a candidate
 and run `scar promote`.
+
+Amendments are judged separately and never by this table (they carry no act; `amendment` is not act-judged). Only a pending one (status `amendment`) is judged: an archived amendment is history, lint skips it, and it is absent from the `amendments` list and the review queue. `scar lint` reports as errors: a missing, unreadable or repeated `amends`, `amends` or `amends_base` on a `status: candidate` file (the message names `status: amendment`), `amends_base` without `amends` or a malformed one, no scar with that id, an id carried by several scars, a target that is not active or challenged (under an org, not active), a changed `type`, a `note:` entry, and an amendment that changes nothing (its amendable fields equal the target's and it adds no evidence). It reports as a warning an `amends_base` that no longer matches the target (`scar changed since the draft`, remedy: delete the candidate and run `scar amend` again). `scar promote` refuses on any of them and writes nothing.
 
 ### 10.14 Verify states
 
@@ -1037,3 +1080,13 @@ never lint errors. Only `rechecked: true` from the checker is `verified`.
 pinned by `tests/test_write_gate.py` and the size boundaries by
 `tests/test_render_fit.py`. The contract test only checks that the constants and
 the outcomes stated here match them.
+
+### 10.17 The amendment base
+
+`amends_base` is `amendable_hash` of the target at the time the draft was made: `u` plus unpadded base64url of a SHA-256 multihash (`0x12 0x20` then 32 bytes), the same shape as the record hash of 10.2. It is computed over the parsed amendable fields of 5.1, as the bytes `scar-amendable-v1\n` followed by compact, key-sorted JSON of those fields (the body with line endings normalized and trailing whitespace removed). Quoting, key order and CRLF in the file cannot change it, and `confidence: 0.80` and `0.8` are equal. A missing `review_after_firings` and `0` are different values. Evidence, status, notes, act and receipt are outside it, so a challenge note added after the draft does not make the draft stale. Adding a field to the amendable list changes every hash, and every pending amendment then reads stale: loud on purpose.
+
+Its job is to stop an amendment written against an old version of a scar from silently replacing a newer one. It guards against accident, not forgery. It is not authentication: anyone who can write a candidate can copy the current hash into it, and nothing here claims otherwise. What stands between an amendment and an active scar is the human who runs `scar promote` and reads the diff, and under an org the touch of 10.12. The diff shown is the file's own bytes against the bytes that will be written, so a key or comment the rewrite drops and a line it moves are visible, and every character that can hide or fake content (controls, format characters such as a bidirectional override or a zero-width space, line and paragraph separators, exotic spaces) is shown as the `\xhh` of its bytes, so an escape sequence in a candidate cannot hide a line. Printable text in any script is shown as it is.
+
+### 10.18 Tests that pin amendments
+
+`tests/test_amendment_status.py` (the status, the refusals, every listing surface), `tests/test_record.py` (classification, hash vector, merge, escaping), `tests/test_amendment.py` and `tests/test_amendment_signed.py` (flow, refusals, signing), `tests/test_lint.py` (the verdict table) and `tests/test_docs.py` (this text).

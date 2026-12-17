@@ -338,6 +338,7 @@ STATUS_DATA = {
     "active": [{"type": "deadend", "id": 1, "file": "f.md", "severity": "high", "title": "One [x]"}],
     "challenged": [{"type": "fence", "id": 2, "file": "f.md", "title": "Two"}],
     "candidates": ["c1.md"],
+    "amendments": [],
     "review_due": [{"type": "deadend", "id": 1, "file": "f.md", "review_after": "2020-01-01"}],
     "firing_review": [{"type": "deadend", "id": 1, "file": "f.md", "count": 5, "threshold": 5,
                        "since": None, "undated": True,
@@ -346,7 +347,7 @@ STATUS_DATA = {
     "orphaned": [{"type": "landmine", "id": 3, "file": "f.md", "title": "Three"}],
     "partial_rot": [{"scar_id": 4, "file": "f.md", "reason": "one anchor dead"}],
     "broken": ["bad.md"],
-    "counts": {"active": 1, "candidates": 1, "orphan_detected": 1, "orphaned": 1,
+    "counts": {"active": 1, "candidates": 1, "amendments": 0, "orphan_detected": 1, "orphaned": 1,
                "partial_rot": 1, "broken": 1, "firing_review": 1},
 }
 

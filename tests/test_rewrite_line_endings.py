@@ -154,3 +154,39 @@ def test_write_active_scar_writes_text_that_carries_its_own_crs_as_given(tmp_pat
     mixed = p.read_bytes().decode().replace("confidence: 0.8\r\n", "confidence: 0.9\n")
     write_active_scar(p, mixed)
     assert p.read_bytes().decode() == mixed
+
+
+# -- a lone CR in a CRLF file (#528 review, round 3) -------------------------
+# The signed path reads the file untranslated, so a lone CR stayed inside a
+# value and the writer refused it with a traceback. The reader (and lint) turn
+# it into a line end; the one translation now serves both.
+
+def _lone_cr(path):
+    raw = path.read_bytes()
+    assert b"created: 2026-06-10" in raw  # outside the signed record
+    path.write_bytes(raw.replace(b"created: 2026-06-10", b"created: 2026-06-10\rX", 1))
+
+
+def test_with_evidence_note_reads_text_as_the_file_layer_does():
+    from scar.actor import Actor
+    from scar.model import parse_scar_text
+    from scar.store import with_evidence_note
+    text = ("---\r\nid: 1\r\ntype: fence\r\ntitle: A\r\ncreated: 2026-01-01\rB\r\nseverity: medium\r\n"
+            "status: active\r\n---\r\n\r\nbody\r\n")
+    out = with_evidence_note(text, "note: moved", Actor("t", "explicit"))
+    assert "\n" not in out.replace("\r\n", "")
+    scar = parse_scar_text(out.replace("\r\n", "\n"))
+    assert scar.created == "2026-01-01" and scar.evidence[-1].startswith("note: moved")
+
+
+def test_signed_fix_renames_reads_a_lone_cr_like_the_unsigned_path(tmp_path, monkeypatch, capsys, fakes):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    p, argv, _ = _fix_renames(repo, True)
+    _to_crlf(p)
+    _lone_cr(p)
+    capsys.readouterr()
+    assert main(argv) == 0, capsys.readouterr().out
+    out = p.read_bytes().decode()
+    assert "src/old_home.py" not in out.split("evidence:")[0]

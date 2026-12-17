@@ -1,6 +1,9 @@
 import json
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).parent.parent
 
@@ -525,14 +528,53 @@ def _public_copy() -> list[Path]:
 ROOT_DOCS = ["SPEC.md", "SCAR-FORMAT.md", "AGENTS.md", "CONTRIBUTING.md"]
 
 
+def _published_files(root: Path) -> set[Path]:
+    """Files git publishes: tracked, plus new ones that are not ignored.
+
+    Public copy is what a reader gets from the repository, so a git-ignored
+    local file (experiment run output) is not part of it. Fails loudly when git
+    cannot answer; guessing from the file system is how ignored files got in.
+    """
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        check=True, capture_output=True,
+    ).stdout.decode("utf-8")
+    return {root / name for name in out.split("\0") if name}
+
+
 def _house_style_copy() -> list[Path]:
     """Public copy plus the root docs and every text file under experiments/."""
+    published = _published_files(ROOT)
     files = _public_copy() + [ROOT / name for name in ROOT_DOCS]
     files += sorted(
         p for p in (ROOT / "experiments").rglob("*")
-        if p.is_file() and p.suffix in {".md", ".py", ".txt"} and "__pycache__" not in p.parts
+        if p in published and p.suffix in {".md", ".py", ".txt"} and "__pycache__" not in p.parts
     )
     return files
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_ignored_files_are_not_public_copy(tmp_path):
+    """Public copy is what git publishes: tracked files, and new files not ignored."""
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("runs/\n", encoding="utf-8")
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "out.md").write_text("a " + EM_DASH + " b\n", encoding="utf-8")
+    (tmp_path / "doc.md").write_text("a " + EM_DASH + " b\n", encoding="utf-8")
+    (tmp_path / "new.md").write_text("fresh\n", encoding="utf-8")
+    _git(tmp_path, "add", ".gitignore", "doc.md")
+    published = _published_files(tmp_path)
+    assert tmp_path / "doc.md" in published
+    assert tmp_path / "new.md" in published
+    assert tmp_path / "runs" / "out.md" not in published
+
+
+def test_published_files_fails_loudly_without_git(tmp_path):
+    with pytest.raises(subprocess.CalledProcessError):
+        _published_files(tmp_path)  # not a git repository
 
 
 def test_public_copy_has_no_em_dash():
@@ -893,3 +935,103 @@ def test_check_diff_never_runs_on_a_non_pr_event_and_reads_only_the_base_store()
     # Under pull_request_target the default checkout is the base branch, which
     # is what must supply the scars: a PR must not be able to disarm them.
     assert "ref:" not in job.split("actions/checkout", 1)[1].split("- uses: astral", 1)[0]
+
+
+# --- #528: amendments are documented where a reader looks ---------------------
+
+AMENDMENT_DOCS = {
+    "SPEC.md": ["scar amend", "amends_base", "not authentication", "--yes", "older"],
+    "README.md": ["scar amend", "--yes"],
+    "website/docs/agents.md": ["scar amend", "amends_base", "amendment pending", "older"],
+    "AGENTS.md": ["scar amend"],
+    "src/scar/skills/scar-authoring/SKILL.md": ["scar amend"],
+}
+
+
+@pytest.mark.parametrize("name", sorted(AMENDMENT_DOCS))
+def test_amendment_documented(name):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    missing = [needle for needle in AMENDMENT_DOCS[name] if needle not in text]
+    assert not missing, f"{name} does not mention: {missing}"
+
+
+def test_website_does_not_say_the_act_is_kept_under_an_org():
+    """Under an org the same write signs the amended record, so the act is
+    renewed. The website said it was kept, which is true only without an org."""
+    text = (ROOT / "website/docs/agents.md").read_text(encoding="utf-8")
+    sentence = next(line for line in text.splitlines() if "scar amend <id>" in line)
+    assert "the act and the existing evidence are kept" not in sentence
+    assert "renewed" in sentence
+
+
+def test_spec_documents_what_scar_query_returns_for_amendments():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    line = next(ln for ln in spec.splitlines() if ln.startswith("`scar mcp` exposes"))
+    assert "each match also carries `amends` and `amends_base`" in line
+
+
+def test_spec_documents_the_amends_values_it_refuses():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    assert '`amends: "3"`' in spec          # a quoted number is not a number
+    assert "more than once" in spec         # a duplicate key is ambiguous
+    assert "archived amendment" in spec     # history, never judged
+
+
+def test_review_queue_comment_names_the_candidate_file_name():
+    src = (ROOT / "src/scar/cli.py").read_text(encoding="utf-8")
+    block = src.split("# An amendment shows on the row of the scar it would change", 1)[1][:400]
+    assert "nothing the candidate says reaches the issue" not in block
+
+
+def test_spec_names_the_amendment_sections():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    assert "### 5.1 Amending an active scar" in spec
+    assert "### 10.17 The amendment base" in spec
+    # the base fingerprint guards against accident, and says so
+    assert "accident, not forgery" in spec
+
+
+def test_amendment_docs_carry_no_attribution_or_session_link():
+    pattern = re.compile(r"generated with|claude\.ai/code/session", re.IGNORECASE)
+    hits = [
+        f"{name}: {m.group(0)}"
+        for name in AMENDMENT_DOCS
+        for m in pattern.finditer((ROOT / name).read_text(encoding="utf-8"))
+    ]
+    assert not hits, hits
+
+
+def test_amendment_docs_say_what_the_code_does():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    agents = (ROOT / "website" / "docs" / "agents.md").read_text(encoding="utf-8")
+    record = (ROOT / "src" / "scar" / "record.py").read_text(encoding="utf-8")
+    # 10.17: the diff is the file's own bytes against the bytes to be written
+    sec = spec[spec.index("### 10.17 The amendment base"):]
+    sec = sec[:sec.index("\n### ", 10)] if "\n### " in sec[10:] else sec
+    assert "re-serialized" not in sec and "reserialized" not in sec
+    assert "bytes" in sec and "printable" in sec.lower()
+    doc = record[record.index("def amendment_diff"):]
+    assert "reserialized" not in doc.split('"""')[1]
+    # 4.2: the empty values are null and "", not "empty"
+    assert "empty on active scars" not in spec
+    assert "`amends` is `null` and `amends_base` is `\"\"` on active scars" in spec
+    # apply_amendment appends every non-note entry
+    assert "url/commit/issue/" not in record
+    # agents.md names the no-org signed refusal of 10.8
+    assert "Without an org the existing act is left as it is" not in agents
+    assert "would change its record" in agents
+
+
+def test_docs_say_amendments_have_their_own_status_and_old_clis_refuse_them():
+    """Version skew (#528): the control is the status, not a pinned version, so
+    no document may tell people an older CLI promotes an amendment."""
+    texts = {n: (ROOT / n).read_text(encoding="utf-8")
+             for n in ("SPEC.md", "README.md", "AGENTS.md", "website/docs/agents.md",
+                       "src/scar/skills/scar-authoring/SKILL.md")}
+    for name, text in texts.items():
+        assert "status: amendment" in text, name
+        assert "as a new, duplicate scar" not in text, name
+        assert "promotes such a candidate as a duplicate" not in text, name
+        assert "so pin `scar-version` to a release" not in text, name
+    for name in ("SPEC.md", "README.md", "website/docs/agents.md"):
+        assert "refuses" in texts[name] and "older" in texts[name], name

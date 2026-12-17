@@ -714,3 +714,87 @@ def test_malformed_authors_is_flagged_not_guessed(raw):
 def test_authors_round_trip(authors):
     s = Scar(title="t", path_anchors=["src/"], authors=authors)
     assert parse_scar_text(s.to_text()).authors == authors
+
+
+# --- amendment keys (#528) ----------------------------------------------------
+
+BASE = "u" + "A" * 46
+
+
+def _with_amends(line: str) -> str:
+    return VALID.replace("---\nid: 7\n", f"---\n{line}\nid: 7\n", 1)
+
+
+def test_amends_roundtrip():
+    s = parse_scar_text(_with_amends(f"amends: 3\namends_base: {BASE}"))
+    assert (s.amends, s.amends_base, s.has_amendment_keys) == (3, BASE, True)
+    assert s.unreadable_fields == []
+    text = s.to_text()
+    assert text.startswith(f"---\namends: 3\namends_base: {BASE}\nid: 7\n")
+    again = parse_scar_text(text)
+    assert (again.amends, again.amends_base) == (3, BASE)
+
+
+def test_no_amends_bytes_unchanged():
+    s = parse_scar_text(VALID)
+    assert s.amends is None and s.amends_base == "" and not s.has_amendment_keys
+    assert "amends" not in s.to_text()
+    assert s.to_text() == parse_scar_text(s.to_text()).to_text()
+
+
+@pytest.mark.parametrize("raw", ["abc", "3.5", "", "[3]", "0", "-2"])
+def test_malformed_amends_is_unreadable(raw):
+    s = parse_scar_text(_with_amends(f"amends: {raw}"))
+    assert "amends" in s.unreadable_fields
+    assert s.amends is None
+    assert s.has_amendment_keys
+    assert s.title == "Redis sessions failed"  # an empty value cannot eat the next line
+
+
+def test_amends_absent_is_not_amendment():
+    s = parse_scar_text(VALID)
+    assert "amends" not in s.unreadable_fields
+    assert not s.has_amendment_keys
+
+
+def test_amends_inline_comment_tolerated():
+    s = parse_scar_text(_with_amends("amends: 3  # the scar to change"))
+    assert s.amends == 3 and "amends" not in s.unreadable_fields
+
+
+# --- a line break in a single-line field cannot start a key (#528) -----------
+
+# The line ends of the format are LF and the CR the file layer translates; the other separators are
+# ordinary characters and tests/test_line_end_parity.py pins that they round-trip.
+LINE_BREAKS = ["\n", "\r"]
+SINGLE_LINE_FIELDS = {
+    "title": "x", "type": "x", "severity": "x", "created": "x", "promoted_by": "x",
+    "promoted_by_source": "x", "promoted_from": "x", "promotion_act": "x",
+    "promotion_receipt": "x", "expires_condition": "x", "review_after": "x",
+    "violation": "x", "revives_if": "x", "status": "x", "amends_base": "x",
+    "authors": ["x"], "path_anchors": ["x"], "pattern_anchors": ["x"],
+    "symbol_anchors": ["x"], "command_anchors": ["x"], "evidence": ["note: x"],
+}
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS, ids=lambda b: f"U+{ord(b):04X}")
+@pytest.mark.parametrize("name", sorted(SINGLE_LINE_FIELDS))
+def test_to_text_refuses_a_line_break_in_a_single_line_field(name, brk):
+    from scar.model import LineBreakInField
+    value = SINGLE_LINE_FIELDS[name]
+    value = [value[0] + brk + "amends: 1"] if isinstance(value, list) else value + brk + "amends: 1"
+    scar = Scar(title="T", status="candidate", authors=["a"])
+    setattr(scar, name, value)
+    with pytest.raises(LineBreakInField, match=name):
+        scar.to_text()
+
+
+def test_the_body_keeps_its_line_breaks():
+    s = Scar(title="T", authors=["a"], body="one\ntwo\u2028three")
+    assert parse_scar_text(s.to_text()).body == "one\ntwo\u2028three"
+
+
+def test_the_injected_title_never_reaches_a_file():
+    s = Scar(title="Tried X\namends: 1", status="candidate", authors=["a"])
+    with pytest.raises(ValueError):
+        s.to_text()

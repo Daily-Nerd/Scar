@@ -24,11 +24,14 @@ class StatusPolicy:
     signable: a tool may sign its record (`scar resign`, signing in place).
     act_judged: lint judges its act (unreadable, stale, or missing and not
       pinned in pre_signing). Only a status a command can sign, or reach a signable
-      status from, is judged, so every act error lint raises has a remedy."""
+      status from, is judged, so every act error lint raises has a remedy.
+    pending: a file in candidates/ waiting for a person's `scar promote`
+      (candidate and amendment): it never fires and is held to the draft rules."""
     moves: tuple[str, ...] = ()
     fires: bool = False
     signable: bool = False
     act_judged: bool = False
+    pending: bool = False
 
 
 # #377, #442: the ONE table of lifecycle policy, defined here beside the parser
@@ -40,7 +43,14 @@ class StatusPolicy:
 # reports it). Because nothing can sign an archived scar, lint does not judge
 # its act: an error there could never be cleared.
 LIFECYCLE: dict[str, StatusPolicy] = {
-    "candidate": StatusPolicy(moves=("active", "archived")),
+    "candidate": StatusPolicy(moves=("active", "archived"), pending=True),
+    # #528: an amendment file. Promote CONSUMES it (the file is removed and its
+    # target is rewritten, the target's own status unchanged), so promote is not
+    # an edge here: amendment -> active does not exist, which is the point. A
+    # CLI that predates amendments reads this status as "not candidate" and
+    # refuses it, instead of promoting it as a new duplicate scar. The only
+    # status move is retiring the draft in place (scar archive), history kept.
+    "amendment": StatusPolicy(moves=("archived",), pending=True),
     "active": StatusPolicy(moves=("challenged", "archived", "orphaned"),
                            fires=True, signable=True, act_judged=True),
     "challenged": StatusPolicy(moves=("active", "archived", "orphaned"),
@@ -71,7 +81,20 @@ def signable_after_move(status: str) -> str | None:
                  if policy(new).signable and (status, new) not in PROMOTE_ONLY), None)
 
 
+def unsignable_reason(scar_id: int | None, status: str) -> str | None:
+    """Why a scar in `status` cannot be signed where it stands, or None when it
+    can. The ONE wording, read by the signing step (`check_signable_status`) and
+    by the amendment verdict, so lint, amend, the review queue and promote say
+    the same thing about the same target."""
+    if policy(status).signable:
+        return None
+    first = (f"; run scar reactivate {scar_id} --reason ... first"
+             if signable_after_move(status) else "")
+    return f"scar #{scar_id} is {status}: only an active scar is signed{first}"
+
+
 STATUSES = tuple(LIFECYCLE)
+AMENDMENT_STATUS = "amendment"
 
 _FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?(.*)$", re.DOTALL)
 
@@ -93,6 +116,30 @@ def is_valid_url(value: str) -> bool:
 
 class ParseError(ValueError):
     """Text is not a scar (no/malformed frontmatter)."""
+
+
+class LineBreakInField(ValueError):
+    """A single-line field holds a line break, so writing it would start a new
+    key (a title of "x\\namends: 1" is an amendment). Nothing is written."""
+
+
+# The ONE definition of where a line ends for a scar file. The parser's own line
+# end is LF (`^`/`$` in MULTILINE mode and `.` work on it); the file layer also
+# reads a lone CR as a line end (`read_scar_text` translates newlines like open()). `to_text`
+# refuses exactly those two, so by construction no value parsed from a file can
+# be refused when it is written back, and a refused one is exactly what would
+# start a new key on the next read. VT, FF, NEL, U+2028 and U+2029 are ordinary
+# characters inside a value: released parsers read them so, and main's own
+# `scar challenge --reason` can write one into a note.
+_FILE_LINE_ENDS = "\n\r"
+_LINE_BREAK_RE = re.compile("[" + _FILE_LINE_ENDS + "]")
+# The fields to_text writes on one line. The body is the only free-form field.
+_SINGLE_LINE_TEXT = ("type", "title", "severity", "created", "promoted_by",
+                     "promoted_by_source", "promoted_from", "promotion_act",
+                     "promotion_receipt", "expires_condition", "review_after",
+                     "violation", "revives_if", "status", "amends_base")
+_SINGLE_LINE_LISTS = ("authors", "path_anchors", "pattern_anchors", "symbol_anchors",
+                      "command_anchors", "evidence")
 
 
 @dataclass
@@ -148,8 +195,52 @@ class Scar:
     status: str = "active"
     body: str = ""
 
+    # #528: an amendment candidate names the active scar it would change
+    # (`amends`) and the fingerprint of that scar's amendable content when the
+    # draft was made (`amends_base`). Neither is ever written onto an active
+    # scar. A present-but-malformed `amends` leaves None here and its name in
+    # unreadable_fields; the file is an amendment by its status alone, so it can
+    # never be mistaken for a new scar and promoted as one.
+    amends: int | None = None
+    amends_base: str = ""
+    # The raw text of every `amends:` line that could not be read as a positive
+    # int (none for an absent key or a good one), so a rewrite writes back what
+    # it read: an archived amendment keeps its keys as history, a missing key
+    # is never invented and a present one never dropped.
+    amends_raw: tuple[str, ...] = ()
+
+    @property
+    def is_amendment(self) -> bool:
+        """The ONE discriminator (#528): the status, nothing else. Whether the
+        amendment keys are well formed is lint's question, never this one's."""
+        return self.status == AMENDMENT_STATUS
+
+    @property
+    def has_amendment_keys(self) -> bool:
+        """Any trace of `amends` / `amends_base`, readable or not. A file that
+        has them without the amendment status is an error, never a new scar."""
+        return (self.amends is not None or bool(self.amends_base) or any(
+            name in self.unreadable_fields for name in AMENDS_UNREADABLE))
+
+    def _refuse_line_breaks(self) -> None:
+        """The ONE place a field is checked before it is written: a line break
+        in a bare single-line value starts a new key, so it is refused here for
+        every field and every caller, never escaped."""
+        for name in _SINGLE_LINE_TEXT:
+            if _LINE_BREAK_RE.search(getattr(self, name) or ""):
+                raise LineBreakInField(f"{name} holds a line break; refusing to write it")
+        for name in _SINGLE_LINE_LISTS:
+            if any(_LINE_BREAK_RE.search(v) for v in getattr(self, name)):
+                raise LineBreakInField(f"{name} holds a line break; refusing to write it")
+
     def to_text(self) -> str:
+        self._refuse_line_breaks()
         lines = ["---"]
+        if self.amends is not None:
+            lines.append(f"amends: {self.amends}")
+        lines += [f"amends: {raw}".rstrip() for raw in self.amends_raw]
+        if self.amends_base:
+            lines.append(f"amends_base: {self.amends_base}")
         if self.id is not None:
             lines.append(f"id: {self.id}")
         # Free text is written bare unless parsing it bare would drop
@@ -198,6 +289,24 @@ class Scar:
         return "\n".join(lines)
 
 
+# Every Scar field is in exactly ONE of these three sets (pinned by
+# tests/test_record.py against dataclasses.fields(Scar), so a new field fails
+# until someone decides which it is). An amendment (#528) replaces AMENDABLE
+# from the candidate, keeps PRESERVED from the active scar (evidence only
+# grows), and never carries AMENDMENT_META onto the target. Hash, merge and
+# scaffold all iterate AMENDABLE, so a field added there is picked up by all
+# three with no other edit.
+AMENDABLE = ("title", "severity", "confidence", "path_anchors", "pattern_anchors",
+             "symbol_anchors", "command_anchors", "expires_condition", "review_after",
+             "review_after_firings", "violation", "revives_if", "body")
+PRESERVED = ("id", "type", "status", "created", "authors", "promoted_by",
+             "promoted_by_source", "promotion_act", "promotion_receipt",
+             "promoted_from", "evidence")
+AMENDMENT_META = ("unreadable_fields", "amends", "amends_base", "amends_raw")
+# The names `amends` can leave in unreadable_fields: present but not a positive
+# whole number, or present on more than one line (which one would win is a
+# guess, so neither does).
+AMENDS_UNREADABLE = ("amends", "amends_duplicate")
 _TRAILING_COMMENT_RE = re.compile(r"\s+#.*$")
 
 
@@ -322,6 +431,32 @@ def _flow_list(front: str, name: str, unreadable: list[str]) -> list[str]:
     return items
 
 
+def _amends(front: str, unreadable: list[str]) -> int | None:
+    """The positive int in `amends:`. Absent is None. Present but anything else
+    (empty, 0, negative, 3.5, abc, [3]) is None AND "amends" in `unreadable`,
+    so the file stays an amendment that lint refuses instead of becoming a new
+    scar (missing key is not a value). Present on more than one line is also
+    unreadable: which one would win is a guess. The value is read by the same
+    `_field` every other key uses; this function only decides presence."""
+    keys = len(re.findall(r"^\s*amends:", front, re.MULTILINE))
+    if not keys:
+        return None
+    if keys > 1:
+        unreadable.append("amends_duplicate")
+        return None
+    raw = _field(front, "amends")
+    if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
+        return int(raw)
+    unreadable.append("amends")
+    return None
+
+
+def _amends_raw(front: str) -> tuple[str, ...]:
+    """The text after every `amends:` key, as written. Only called for an
+    `amends` that _amends could not read, so it is the value to write back."""
+    return tuple(m.strip() for m in re.findall(r"^[ \t]*amends:(.*)$", front, re.MULTILINE))
+
+
 def _act_scalar(front: str, name: str) -> str:
     """The value of the first column-0 `promotion_act` / `promotion_receipt`
     line, read through ACT_LINE_RE and given the same comment strip and unquote
@@ -364,6 +499,7 @@ def parse_scar_text(text: str) -> Scar:
 
     unreadable: list[str] = []
     authors = _flow_list(front, "authors", unreadable)
+    amends = _amends(front, unreadable)
 
     # Evidence values get the same inline-comment strip as scalar fields (#69,
     # #144): the template documents evidence lines WITH trailing comments, and
@@ -419,4 +555,7 @@ def parse_scar_text(text: str) -> Scar:
         revives_if=_scalar(front, "revives_if"),
         status=_scalar(front, "status", "active"),
         body=body.strip(),
+        amends=amends,
+        amends_base=_scalar(front, "amends_base"),
+        amends_raw=_amends_raw(front) if amends is None else (),
     )

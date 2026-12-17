@@ -19,6 +19,7 @@ Stdlib only: the parser and the hooks import the store, which imports this.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 SOURCES = ("explicit", "git-config-interactive", "git-config", "unresolved")
@@ -26,6 +27,29 @@ SOURCES = ("explicit", "git-config-interactive", "git-config", "unresolved")
 # A stamp as written: "(by <name>, <source>)" at the end of the note text, or
 # just before the closing quote of a quoted note.
 STAMP_RE = re.compile(r"\(by [^()]+, (?:" + "|".join(SOURCES) + r")\)\"?\s*$")
+
+
+_CONTROL = {c: None for c in (*range(0x20), 0x7F)}
+
+
+def note_safe(text: str, *, keep_hash: bool = False) -> str:
+    """*text* flattened to one line with nothing in it that a note's own syntax
+    would read: quotes, a comment marker, parentheses, control characters, and
+    invisible format characters (bidi overrides, zero-width marks, BOM, soft
+    hyphen: Unicode category Cf) that a screen would not show. The
+    one rule for any string that is not ours going into a note (a name from
+    --reviewer, an author or file name written by an agent). A neutralized
+    string cannot end in a STAMP_RE match. keep_hash keeps "#" for text a person
+    typed (a reason citing #528): the writer quotes a note that holds " #", so
+    only a file name or an author, which nothing quotes for, loses it."""
+    spaced = text.translate({c: " " for c in (9, 10, 11, 12, 13)})
+    # Invisible characters the terminal or a reader acts on without showing them:
+    # format characters (bidi overrides, zero-width joiners, BOM, soft hyphen)
+    # and C1 controls. Dropped, not replaced, so they cannot split a word either.
+    spaced = "".join(c for c in spaced if unicodedata.category(c) not in ("Cf", "Cc"))
+    hashless = spaced if keep_hash else spaced.replace("#", "")
+    clean = " ".join(hashless.replace('"', "'").translate(_CONTROL).split())
+    return clean.translate({ord("("): "[", ord(")"): "]"}).strip(", ")
 
 
 @dataclass(frozen=True)
@@ -45,9 +69,7 @@ class Actor:
         """The text inside the stamp. A name is flattened to one line with
         nothing in it that the note's own syntax would read: quotes, a
         comment marker, parentheses."""
-        name = " ".join(self.name.replace('"', "'").replace("#", "").split())
-        name = name.translate({ord("("): "[", ord(")"): "]"}).strip(", ")
-        return f"by {name or 'unknown'}, {self.source or 'unresolved'}"
+        return f"by {note_safe(self.name) or 'unknown'}, {self.source or 'unresolved'}"
 
 
 def resolve_actor(explicit: str, git_name: str, *, interactive: bool) -> Actor:
@@ -63,15 +85,22 @@ def resolve_actor(explicit: str, git_name: str, *, interactive: bool) -> Actor:
 
 
 def stamp_note(note: str, actor: Actor) -> str:
-    """*note* with the actor stamp at its end. A quoted note keeps its closing
-    quote last, so `note: "x"` becomes `note: "x (by A, explicit)"`. A note that
-    already ends in a stamp is returned as it is, so stamping twice is not a
-    second claim."""
-    if STAMP_RE.search(note):
-        return note
+    """*note* with the actor stamp at its end, always. A quoted note keeps its
+    closing quote last, so `note: "x"` becomes `note: "x (by A, explicit)"`.
+    A note that already looks stamped is stamped again: text that looks like a
+    stamp is not ours (it came from a reason, a file name, an author), and the
+    real stamp must be the last thing in the note. Callers pass such text
+    through note_safe first, so it cannot read as one at all."""
     if note.endswith('"') and note.count('"') >= 2:
         return f'{note[:-1]} ({actor.label})"'
     return f"{note} ({actor.label})"
+
+
+def lifecycle_note(verb: str, date: str, reason: str, actor: Actor) -> str:
+    """The one place a status-change note is built: `note: <verb> <date>:
+    <reason>` with the reason (typed by whoever ran the command, so not ours)
+    made safe, then the real stamp."""
+    return stamp_note(f"note: {verb} {date}: {note_safe(reason, keep_hash=True)}", actor)
 
 
 def has_stamp(entry: str) -> bool:

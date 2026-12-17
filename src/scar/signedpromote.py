@@ -18,13 +18,13 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from . import config, presence
-from .record import promoted_record, promotion_subject, record_hash
-from .model import (_FRONTMATTER_RE, ACT_LINE_RE, ParseError, Scar, parse_scar_text, policy,
-                    signable_after_move)
-from .store import (PreparedPromotion, ScarStore, UnreadableScars, act_matches_record,
+from .record import act_matches_record, promoted_record, promotion_subject, record_hash
+from .model import (_FRONTMATTER_RE, ACT_LINE_RE, ParseError, Scar, parse_scar_text, unsignable_reason)
+from .store import (PreparedAmendment, PreparedPromotion, ScarStore, UnreadableScars,
                     read_scar_text, write_active_scar)
 
 
@@ -100,18 +100,26 @@ def render_check(store: ScarStore, org: str, scar: Scar, head: dict, name: str) 
 
 
 def preflight(store: ScarStore, org: str, targets: list[Path], reviewer: str,
-              reviewer_source: str | None) -> None:
+              reviewer_source: str | None,
+              amendments: Sequence[PreparedAmendment] = ()) -> None:
     """Everything that can be refused without a person, checked before the
     first prompt so a batch never starts what it cannot finish: the machine
     checks, then the render check of every candidate as it will be promoted.
-    Touches no file and asks for no signature."""
-    base = store.next_id()
-    head = machine_checks(store, org, base)
-    for i, target in enumerate(targets):
-        prepared = store.prepare_promotion(target, reviewer, reviewer_source)
-        # The id this scar will get once the ones before it are written.
-        prepared.scar.id = base + i
+    An amendment is judged as a re-signing is (#528): its target's status, then
+    the record it would sign, so a target that cannot be signed is refused
+    before the touch of any scar earlier in the batch. Touches no file and asks
+    for no signature."""
+    head = machine_checks(store, org, store.next_id())
+    # The id each scar will get once the ones before it are written: the one
+    # owner, so an amendment (None) takes none and shifts nothing.
+    for target, scar_id in zip(targets, store.allocate_ids(targets)):
+        if scar_id is None:
+            continue
+        prepared = store.prepare_promotion(target, reviewer, reviewer_source, scar_id=scar_id)
         render_check(store, org, prepared.scar, head, target.name)
+    for p in amendments:
+        check_signable_status(p.target_scar)
+        new_record_checks(store, org, p.target, p.new_text, head)
 
 
 def sign_record(store: ScarStore, scar: Scar, org: str, name: str) -> tuple[str, str]:
@@ -253,11 +261,9 @@ def check_signable_status(scar: Scar) -> None:
     (#442), the rule `scar resign` and every rewrite that signs in place
     apply. Only active can: a signed scar that is challenged (or orphaned) is
     not signed again by a rewrite; `scar reactivate` brings it back first."""
-    if not policy(scar.status).signable:
-        first = (f"; run scar reactivate {scar.id} --reason ... first"
-                 if signable_after_move(scar.status) else "")
-        raise SignedPromoteError(
-            f"scar #{scar.id} is {scar.status}: only an active scar is signed{first}")
+    why = unsignable_reason(scar.id, scar.status)
+    if why:
+        raise SignedPromoteError(why)
 
 
 def new_record_checks(store: ScarStore, org: str, path: Path, new_text: str,

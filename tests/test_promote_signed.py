@@ -279,3 +279,26 @@ def test_a_candidate_that_carries_an_act_does_not_keep_it_without_a_signature(re
     assert main(["promote", "tried-x", "--reviewer", "k"]) == 0
     scar = parse_scar_text((repo / ".scars" / "0001-tried-x.deadend.md").read_text())
     assert scar.promotion_act == "" and scar.promotion_receipt == ""
+
+
+def test_preflight_ids_mixed_batch(repo, fakes, monkeypatch):
+    """#528: an amendment in the batch takes no id, so the render check sees
+    N and N+1 for the two new scars around it."""
+    from scar import signedpromote
+    from scar.record import amendable_hash
+    target = repo / ".scars" / "0001-tried-x.deadend.md"
+    target.write_text(CANDIDATE.replace("status: candidate", "status: active")
+                      .replace("---\n", "---\nid: 1\n", 1))
+    base = amendable_hash(parse_scar_text(target.read_text()))
+    amend = candidate(repo, "amend-1-x.md", CANDIDATE.replace(
+        "---\n", f"---\namends: 1\namends_base: {base}\n", 1).replace(
+        "status: candidate", "status: amendment"))
+    new_a, new_b = candidate(repo, "a.md"), candidate(repo, "b.md")
+    store = ScarStore.discover(repo)
+    n = store.next_id()
+    seen = []
+    monkeypatch.setattr(signedpromote, "render_check",
+                        lambda store_, org, scar, head, name: seen.append((name, scar.id)))
+    set_org(repo)
+    signedpromote.preflight(store, ORG, [new_a, amend, new_b], "kibukx", "explicit")
+    assert seen == [("a.md", n), ("b.md", n + 1)]

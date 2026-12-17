@@ -95,7 +95,7 @@ def _scar_text(act_line=""):
 def test_act_matches_record_is_false_when_only_a_decoy_matches():
     from scar.model import parse_scar_text
     from scar.record import record_hash
-    from scar.store import act_matches_record
+    from scar.record import act_matches_record
     mine = record_hash(parse_scar_text(_scar_text()))
     # The act names another record under inputs_hash, and this record's hash
     # under every plausible neighbouring key.

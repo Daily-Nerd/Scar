@@ -465,3 +465,93 @@ def test_json_status_entries_carry_file_for_every_scar_id(tmp_path, monkeypatch,
     data = json.loads(_plain(capsys, "status", "--json"))
     assert data["orphan_detected"][0]["file"] == ".scars/0001-gone.landmine.md"
     assert data["active"][0]["file"] == ".scars/0001-gone.landmine.md"
+
+
+# -- amendments (#528) --------------------------------------------------------
+
+
+def _amendment_world(tmp_path, monkeypatch):
+    from scar.model import parse_scar_text
+    from scar.record import amendable_hash
+    _repo(tmp_path, monkeypatch)
+    _write(tmp_path, "0001-live.landmine.md", id=1, title="Live scar", anchors=["src/live/"])
+    _commit(tmp_path)
+    scar = parse_scar_text((tmp_path / ".scars" / "0001-live.landmine.md").read_text())
+    return tmp_path, amendable_hash(scar)
+
+
+def _amend(root, name, base, *, amends="1", title="A sound new title"):
+    (root / ".scars" / "candidates" / name).write_text(
+        f"---\namends: {amends}\namends_base: {base}\ntype: landmine\ntitle: {title}\n"
+        "severity: medium\nconfidence: 0.8\ncreated: 2026-06-11\nauthors: [k]\n"
+        "anchors:\n  - path: src/live/\nstatus: amendment\n---\n\nHOSTILE-BODY-TEXT\n")
+
+
+def _aqueue(capsys):
+    capsys.readouterr()
+    main(["lint", "--review-queue"])
+    return capsys.readouterr().out
+
+
+def test_amendment_states_inert(tmp_path, monkeypatch, capsys):
+    root, base = _amendment_world(tmp_path, monkeypatch)
+    _amend(root, "amend-1-`x`@user #7.md", base, title="# x `y` @user \u2014 [l](http://e.co)")
+    out = _aqueue(capsys)
+    assert "amendment pending" in out
+    assert _md_code("scar promote amend-1-`x`@user #7.md") in out
+    for hostile in ("@user \u2014", "HOSTILE-BODY-TEXT", "[l](http", "# x `y`"):
+        assert hostile not in out
+    assert "\u2014" not in out
+    assert not re.search(r"(?<!`)#\d", out.replace(_md_code("scar promote amend-1-`x`@user #7.md"), ""))
+
+
+def test_stale_row_tail_wording(tmp_path, monkeypatch, capsys):
+    root, _ = _amendment_world(tmp_path, monkeypatch)
+    _amend(root, "amend-1-stale.md", "u" + "Z" * 46)
+    out = _aqueue(capsys)
+    assert ("amendment stale (scar changed since the draft). Suggested: "
+            "`scar amend 1` after deleting the candidate") in out
+    assert "scar 1 " in out and out.count("- [ ] scar 1 ") == 1
+
+
+def test_pending_and_other_states_share_the_targets_row(tmp_path, monkeypatch, capsys):
+    root, base = _amendment_world(tmp_path, monkeypatch)
+    (root / ".scars" / "0001-live.landmine.md").write_text(
+        (root / ".scars" / "0001-live.landmine.md").read_text().replace(
+            "created:", "review_after: 2020-01-01\ncreated:"))
+    from scar.model import parse_scar_text
+    from scar.record import amendable_hash
+    base = amendable_hash(parse_scar_text(
+        (root / ".scars" / "0001-live.landmine.md").read_text()))
+    _amend(root, "amend-1-x.md", base)
+    out = _aqueue(capsys)
+    assert out.count("- [ ] scar 1 ") == 1
+    row = next(r for r in out.splitlines() if r.startswith("- [ ] scar 1 "))
+    assert "amendment pending" in row and "review_after 2020-01-01 passed" in row
+
+
+def test_missing_target_row_keyed_by_candidate(tmp_path, monkeypatch, capsys):
+    root, base = _amendment_world(tmp_path, monkeypatch)
+    _amend(root, "amend-9-gone.md", base, amends="9")
+    out = _aqueue(capsys)
+    assert f"- [ ] {_md_code('.scars/candidates/amend-9-gone.md')}: file has lint errors" in out
+
+
+def test_no_amendments_output_identical(tmp_path, monkeypatch, capsys):
+    root, _ = _amendment_world(tmp_path, monkeypatch)
+    assert _aqueue(capsys) == ""
+
+
+def test_cap_unchanged_with_amendments(tmp_path, monkeypatch, capsys):
+    import scar.cli as cli
+    _repo(tmp_path, monkeypatch)
+    for i in range(1, 41):
+        _write(tmp_path, f"{i:04d}-live.landmine.md", id=i, title=f"Live scar {i} " + "t" * 40,
+               anchors=["src/live/"])
+    _commit(tmp_path)
+    for i in range(1, 41):
+        _amend(tmp_path, f"amend-{i}-x.md", "u" + "Z" * 46, amends=str(i))
+    monkeypatch.setattr(cli, "_QUEUE_BODY_LIMIT", 3000)
+    out = _aqueue(capsys)
+    assert len(out) <= 3000 and "more row(s) omitted" in out
+    assert out.count("amendment stale") > 3

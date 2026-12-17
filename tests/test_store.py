@@ -446,7 +446,8 @@ def test_ensure_candidates_dir_recreates_missing_folder_idempotently(repo):
 from scar.model import STATUSES  # noqa: E402
 from scar.store import LIFECYCLE_TRANSITIONS  # noqa: E402
 
-NON_CANDIDATE = [s for s in STATUSES if s != "candidate"]
+# An amendment is refused by its own rules (test_amendment_status.py).
+NON_CANDIDATE = [s for s in STATUSES if s not in ("candidate", "amendment")]
 
 
 def _snapshot(repo):
@@ -670,3 +671,124 @@ def test_seen_receipts_are_unique_and_empty_for_a_fresh_store(repo):
     _scar_with_receipt(repo, "0001-a.fence.md", "uEiSame", "active")
     _scar_with_receipt(repo, "0002-b.fence.md", "uEiSame", "active")
     assert store.seen_receipts() == ["uEiSame"]
+
+
+# --- #528: the three id predictors agree on a batch of new scars -------------
+
+def test_new_scar_batch_ids_unchanged(repo, monkeypatch, capsys):
+    """Characterization, written before the id owner refactor: a batch of only
+    new scars gets N, N+1, N+2 from plan_promotions and from the signing
+    preflight's render check, and lint measures each candidate as promoted
+    alone (all N). The refactor to one owner must keep every number."""
+    from scar import cli, signedpromote
+    cdir = repo / ".scars" / "candidates"
+    paths = [cdir / f"c{i}.md" for i in range(3)]
+    for p in paths:
+        p.write_text(CANDIDATE)
+    store = ScarStore.discover(repo)
+    base = store.next_id()
+
+    dests, errors = store.plan_promotions(paths)
+    assert errors == []
+    assert [int(d.name.split("-")[0]) for d in dests] == [base, base + 1, base + 2]
+
+    seen = []
+    monkeypatch.setattr(signedpromote, "machine_checks", lambda *a, **k: {})
+    monkeypatch.setattr(signedpromote, "render_check",
+                        lambda store_, org, scar, head, name: seen.append(scar.id))
+    signedpromote.preflight(store, "org", paths, "kibukx", "explicit")
+    assert seen == [base, base + 1, base + 2]
+
+    fits = []
+    real = cli.render_fit
+    monkeypatch.setattr(cli, "render_fit", lambda scar: fits.append(scar.id) or real(scar))
+    monkeypatch.chdir(repo)
+    cli.main(["lint"])
+    capsys.readouterr()
+    assert fits == [base] * 3
+
+
+# --- #528: one owner of id allocation, amendments take no id -------------------
+
+ACTIVE = """\
+---
+id: 3
+type: deadend
+title: Tried X, failed
+severity: medium
+confidence: 0.7
+created: 2026-06-10
+authors: ["claude-code"]
+promoted_by: kibukx
+anchors:
+  - path: src/
+evidence:
+  - commit: abc1234
+status: active
+---
+
+Why X failed.
+"""
+
+
+def _amendment_text(base, amends=3, title="Tried X, failed harder", status="amendment"):
+    return (f"---\namends: {amends}\namends_base: {base}\ntype: deadend\ntitle: {title}\n"
+            "severity: medium\nconfidence: 0.7\ncreated: 2026-06-11\n"
+            'authors: ["claude-code"]\nanchors:\n  - path: src/\n'
+            f"status: {status}\n---\n\nWhy X failed, in more detail.\n")
+
+
+def _target_base(path):
+    from scar.model import parse_scar_text
+    from scar.record import amendable_hash
+    return amendable_hash(parse_scar_text(path.read_text()))
+
+
+@pytest.fixture
+def with_target(repo):
+    """A store with active scar 3 and a helper that drops an amendment for it."""
+    target = repo / ".scars" / "0003-tried-x.deadend.md"
+    target.write_text(ACTIVE)
+    cdir = repo / ".scars" / "candidates"
+
+    def amendment(name="amend-3-tried-x.md", **kw):
+        p = cdir / name
+        p.write_text(_amendment_text(kw.pop("base", _target_base(target)), **kw))
+        return p
+    return repo, target, amendment
+
+
+def test_allocate_ids_mixed_batch(with_target):
+    repo, _, amendment = with_target
+    cdir = repo / ".scars" / "candidates"
+    (cdir / "a.md").write_text(CANDIDATE)
+    (cdir / "b.md").write_text(CANDIDATE)
+    am = amendment()
+    store = ScarStore.discover(repo)
+    n = store.next_id()
+    assert store.allocate_ids([cdir / "a.md", am, cdir / "b.md"]) == [n, None, n + 1]
+
+
+def test_allocate_ids_returns_list_repeated_arg(repo):
+    cdir = repo / ".scars" / "candidates"
+    (cdir / "a.md").write_text(CANDIDATE)
+    store = ScarStore.discover(repo)
+    n = store.next_id()
+    assert store.allocate_ids([cdir / "a.md", cdir / "a.md"]) == [n, n + 1]
+
+
+def test_allocate_ids_unparseable_raises(repo):
+    from scar.store import UnparseableCandidate
+    bad = repo / ".scars" / "candidates" / "bad.md"
+    bad.write_text("# not a scar\n")
+    store = ScarStore.discover(repo)
+    with pytest.raises(UnparseableCandidate):
+        store.allocate_ids([bad])
+
+
+def test_prepare_promotion_refuses_amendment_as_new(with_target):
+    repo, _, amendment = with_target
+    am = amendment()
+    store = ScarStore.discover(repo)
+    with pytest.raises(ValueError, match="amends scar 3"):
+        store.prepare_promotion(am, reviewer="kibukx")

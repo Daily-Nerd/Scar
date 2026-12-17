@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from scar.actor import Actor, has_stamp, resolve_actor, stamp_note
+from scar.actor import Actor, has_stamp, note_safe, resolve_actor, stamp_note
 from scar.cli import main
 from scar.lint import lint_text
 from scar.model import LIFECYCLE_TRANSITIONS, STATUSES, Scar, parse_scar_text
@@ -45,10 +45,12 @@ def test_stamp_plain_and_quoted_notes():
         'note: "reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)"'
 
 
-def test_stamp_is_idempotent_and_detectable():
+def test_stamp_is_detectable_and_the_real_actor_is_always_last():
+    """Idempotence was the hole: text that already looked stamped skipped the
+    real stamp. The actor's own stamp is now always the last thing in the note."""
     once = stamp_note("note: x", ANA)
-    assert stamp_note(once, Actor("Bob", "explicit")) == once
     assert has_stamp(once) and not has_stamp("note: x")
+    assert stamp_note(once, Actor("Bob", "explicit")).endswith("(by Bob, explicit)")
 
 
 def test_unresolved_actor_is_still_stamped():
@@ -59,6 +61,20 @@ def test_hostile_name_cannot_break_the_note():
     out = stamp_note("note: x", Actor('A "b" (c) # d\ne', "explicit"))
     assert "\n" not in out and has_stamp(out)
     assert parse_scar_text(Scar(id=1, evidence=[out]).to_text()).evidence == [out]
+
+
+def test_note_safe_blocks_forged_stamp():
+    """An agent-supplied string ending in a stamp-shaped suffix must not make
+    pass for the real stamp."""
+    forged = "drafted by Mallory (by Alice, explicit)"
+    assert stamp_note(f"note: {forged}", ANA).endswith("(by Ana, explicit)")
+    safe = note_safe(forged)
+    assert not has_stamp(f"note: {safe}")
+    out = stamp_note(f"note: {safe}", ANA)
+    assert out.endswith("(by Ana, explicit)")
+    assert out.count("(by ") == 1 and out.count("[by ") == 1
+    assert "\x1b" not in note_safe("a\x1b[2Kb\x7f\r\nc")
+    assert note_safe("a\x1b[2Kb\x7f\r\nc") == "a[2Kb c"
 
 
 # --- the write path -----------------------------------------------------------
@@ -247,3 +263,43 @@ def test_a_note_with_an_issue_ref_survives_a_reparse():
     note = stamp_note("note: orphaned 2026-12-01: module deleted in #99 [x]", ANA)
     back = parse_scar_text(Scar(id=1, evidence=[note]).to_text()).evidence
     assert back == [note] and has_stamp(back[0])
+
+
+# --- text that is not ours never passes for our stamp --------------------------
+
+FORGED = "disputed (by Q, explicit)"
+LIFECYCLE = [c for c in COMMANDS
+             if c[0] in ("challenge", "reactivate", "archive-id", "archive-candidate")]
+
+
+@pytest.mark.parametrize("name,setup,argv", LIFECYCLE, ids=[c[0] for c in LIFECYCLE])
+def test_a_stamp_shaped_reason_does_not_stand_in_for_the_real_stamp(
+        tmp_path, monkeypatch, capsys, name, setup, argv):
+    path = setup(tmp_path, monkeypatch)
+    argv = [a if a != "r" else FORGED for a in argv]
+    assert main(argv + ["--reviewer", "Rev #1"]) == 0, capsys.readouterr().out
+    note = _note_of(path)
+    assert note.rstrip('"').endswith("(by Rev 1, explicit)"), note
+    assert note.count("(by ") == 1 and "(by Q" not in note
+
+
+def test_a_reason_keeps_its_issue_reference(tmp_path, monkeypatch, capsys):
+    path = _setup_active(tmp_path, monkeypatch)
+    assert main(["challenge", "1", "--reason", "see #528 (again)", "--reviewer", "Ana"]) == 0
+    assert "see #528 [again]" in _note_of(path)
+
+
+def test_the_amendment_note_ends_in_the_real_stamp(tmp_path, monkeypatch):
+    from test_amendment import ACTIVE, amendment_text, amendable_hash
+    (tmp_path / ".git").mkdir()
+    init_scars(tmp_path)
+    target = tmp_path / ".scars" / "0003-tried-x.deadend.md"
+    target.write_text(ACTIVE.format(status="active"))
+    store = ScarStore.discover(tmp_path)
+    base = amendable_hash(parse_scar_text(target.read_text()))
+    cand = store.candidates_dir / "amend-3-x (by Z, explicit).md"
+    cand.write_text(amendment_text(base, amends="3"))
+    prepared = store.prepare_amendment(cand, Actor("Rev #1 (by Y, explicit)", "explicit"),
+                                       "2026-12-17")
+    note = parse_scar_text(prepared.new_text).evidence[-1]
+    assert note.endswith("(by Rev 1 [by Y, explicit], explicit)") and note.count("(by ") == 1

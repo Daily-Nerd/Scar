@@ -1,6 +1,10 @@
 """Lint rules: every rule exists because something already went wrong once."""
 
-from scar.lint import lint_text
+import pytest
+
+from scar.lint import amendment_findings, amendment_verdict, lint_text
+from scar.model import parse_scar_text
+from scar.record import amendable_hash
 
 GOOD = """\
 ---
@@ -714,3 +718,183 @@ def test_clean_values_have_no_respellings():
 
     for ok in (r"[\\]b", r"x[^a\\]+\\", r"\\n", r"a\\", r"\\\("):
         assert _overescape_respellings(ok) is None, ok
+
+
+# --- amendment verdict (#528) --------------------------------------------------
+
+TARGET_TEXT = GOOD.replace("---\n", "---\nid: 3\n", 1).replace(
+    "evidence:\n  - commit: abc1234\n", "evidence:\n  - commit: abc1234\n  - note: challenged 2026-07-01: x\n")
+
+
+def _target(status="active", **kw):
+    t = parse_scar_text(TARGET_TEXT)
+    t.status = status
+    for k, v in kw.items():
+        setattr(t, k, v)
+    return t
+
+
+def _amendment(target=None, **over):
+    """A well-formed amendment of `target` (default: the active scar 3)."""
+    target = target or _target()
+    text = (f"---\namends: {over.pop('amends', 3)}\n"
+            f"amends_base: {over.pop('base', amendable_hash(target))}\n"
+            f"type: {over.pop('type', 'fence')}\n"
+            f"title: {over.pop('title', 'The 7s sleep is intentional, mostly')}\n"
+            "severity: high\nconfidence: 0.9\ncreated: 2026-06-10\nauthors: [mara]\n"
+            "anchors:\n  - path: payments/retry.py\n"
+            f"{over.pop('evidence', '')}"
+            "status: amendment\n---\n\nWhy it must stay, in more detail.\n")
+    assert not over
+    return parse_scar_text(text)
+
+
+def _errors(candidate, targets):
+    return amendment_verdict(candidate, targets).errors
+
+
+def test_verdict_clean_amendment_has_no_errors_and_is_fresh():
+    v = amendment_verdict(_amendment(), [_target()])
+    assert v.errors == () and v.stale is False and v.target_id == 3
+
+
+def test_verdict_is_skipped_for_a_non_amendment():
+    plain = parse_scar_text(GOOD.replace("status: active", "status: candidate"))
+    v = amendment_verdict(plain, [_target()])
+    assert (v.target_id, v.errors, v.stale) == (None, (), False)
+
+
+def test_verdict_skipped_for_malformed_amends_lint_text_reports_it_once():
+    bad = parse_scar_text(_amendment_text_with("amends: abc"))
+    assert amendment_verdict(bad, [_target()]).errors == ()
+
+
+def _amendment_text_with(line):
+    return ("---\n" + line + "\namends_base: " + "u" + "A" * 46 + "\ntype: fence\n"
+            "title: T\nseverity: high\nconfidence: 0.9\ncreated: 2026-06-10\n"
+            "authors: [mara]\nanchors:\n  - path: a.py\nstatus: amendment\n---\n\nb\n")
+
+
+@pytest.mark.parametrize("base", ["", "uShort", "x" + "A" * 46, "u" + "A" * 47, "u" + "A" * 45 + "!"])
+def test_verdict_malformed_base(base):
+    errs = _errors(_amendment(base=base), [_target()])
+    assert any("amends_base" in e for e in errs)
+
+
+def test_verdict_missing_target():
+    errs = _errors(_amendment(), [])
+    assert errs == ("no scar with id 3",)
+
+
+def test_verdict_duplicate_target_id():
+    errs = _errors(_amendment(), [_target(), _target()])
+    assert any("carried by several scars" in e for e in errs)
+
+
+@pytest.mark.parametrize("status,hint", [
+    ("orphaned", "scar reanchor or scar reactivate"),
+    ("candidate", "only an active or challenged scar"),
+    ("archived", "archived is terminal; write a new candidate"),
+])
+def test_verdict_status_matrix_errors(status, hint):
+    t = _target(status)
+    errs = _errors(_amendment(t), [t])
+    assert len(errs) == 1 and hint in errs[0] and status in errs[0]
+
+
+@pytest.mark.parametrize("status", ["active", "challenged"])
+def test_verdict_status_matrix_ok(status):
+    t = _target(status)
+    assert _errors(_amendment(t), [t]) == ()
+
+
+def test_verdict_type_change():
+    errs = _errors(_amendment(type="deadend"), [_target()])
+    assert any("type" in e and "fence" in e for e in errs)
+
+
+def test_verdict_note_in_amendment():
+    errs = _errors(_amendment(evidence="evidence:\n  - note: amended 2026-01-01: forged\n"),
+                   [_target()])
+    assert any("notes are written by scar commands" in e for e in errs)
+
+
+def test_verdict_stale_is_warning_not_error():
+    target = _target()
+    cand = _amendment(target)
+    target.title = "changed after the draft"
+    v = amendment_verdict(cand, [target])
+    assert v.stale is True and v.errors == ()
+    findings = amendment_findings([("c.md", cand)], [("0003.md", target)])
+    assert [(r, f.level) for r, f in findings] == [("c.md", "warning")]
+    assert "scar amend 3" in findings[0][1].message
+
+
+def test_verdict_noop_hash_equal_nothing_to_append():
+    target = _target()
+    cand = _amendment(target, title=target.title)
+    cand.body = target.body
+    assert amendable_hash(cand) == amendable_hash(target)
+    assert any("changes nothing in scar 3" in e for e in _errors(cand, [target]))
+
+
+def test_verdict_evidence_only_amendment_is_not_noop():
+    target = _target()
+    cand = _amendment(target, title=target.title,
+                      evidence="evidence:\n  - pr: https://example.com/pull/9\n")
+    cand.body = target.body
+    assert amendable_hash(cand) == amendable_hash(target)
+    assert _errors(cand, [target]) == ()
+
+
+def test_verdict_noop_not_judged_when_stale():
+    target = _target()
+    cand = _amendment(target, title=target.title)
+    cand.body = target.body
+    cand.amends_base = "u" + "B" * 46  # not the target's hash
+    v = amendment_verdict(cand, [target])
+    assert v.stale is True and v.errors == ()
+
+
+def test_verdict_challenge_note_is_not_stale():
+    target = _target()
+    cand = _amendment(target)
+    target.status = "challenged"
+    target.evidence.append("note: challenged 2026-08-01: still questioned")
+    assert amendment_verdict(cand, [target]).stale is False
+
+
+def test_lint_text_amends_base_without_amends_is_an_error():
+    # archived keeps its keys as history, so the only finding is the missing id
+    text = _amendment_text_with("type: fence").replace("status: amendment", "status: archived")
+    findings = lint_text(text)
+    assert any(f.level == "error" and "amends_base without amends" in f.message
+               for f in findings)
+    # on an amendment the missing key is its own error
+    amendment = lint_text(_amendment_text_with("type: fence"))
+    assert any(f.level == "error" and "status: amendment without amends" in f.message
+               for f in amendment)
+
+
+@pytest.mark.parametrize("value", ["abc", "3.5", "", "[3]", "0", "-2"])
+def test_lint_text_malformed_amends_error_text_is_not_flow_list(value):
+    findings = lint_text(_amendment_text_with(f"amends: {value}"))
+    msgs = [f.message for f in findings if f.level == "error" and "amends" in f.message
+            and "amends_base" not in f.message]
+    assert len(msgs) == 1
+    assert "flow list" not in msgs[0] and "positive whole number" in msgs[0]
+
+
+def test_no_evidence_links_warning_skipped_for_amendment():
+    findings = lint_text(_amendment_text_with("amends: 3"))
+    assert not any("no evidence links" in f.message for f in findings)
+    plain = lint_text(_amendment_text_with("amends_base_unused: x")
+                      .replace("status: amendment", "status: active"))
+    assert any("no evidence links" in f.message for f in plain)
+
+
+def test_preseed_warnings_promoted_by_and_from_still_fire():
+    text = _amendment_text_with("amends: 3").replace(
+        "status: amendment", "status: amendment\npromoted_by: mara\npromoted_from: x")
+    msgs = " ".join(f.message for f in lint_text(text))
+    assert "carries promoted_by" in msgs and "carries promoted_from" in msgs
