@@ -177,7 +177,10 @@ def with_evidence_note(text: str, note: str, actor: Actor) -> str:
     CRLF file comes back all CRLF, never a mix of the two. Raises ParseError
     for text that is not a scar."""
     crlf = text.startswith("---\r\n")
-    scar = parse_scar_text(text.replace("\r\n", "\n") if crlf else text)
+    # The same translation read_scar_text applies (one owner, _to_lf): text
+    # handed over untranslated (keep_newlines) holds a lone CR the reader and
+    # lint count as a line end, and to_text would refuse it as a line break.
+    scar = parse_scar_text(_to_lf(text))
     scar.evidence.append(stamp_note(note, actor))
     out = scar.to_text()
     return out.replace("\n", "\r\n") if crlf else out
@@ -212,9 +215,7 @@ def read_scar_text(path: Path, *, keep_newlines: bool = False) -> str:
         raise ParseError(
             f"not valid UTF-8 (byte {exc.start}: {exc.reason}); scar can never fire"
         ) from None
-    if not keep_newlines:
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-    return text
+    return text if keep_newlines else _to_lf(text)
 
 
 def _to_lf(text: str) -> str:
