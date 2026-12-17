@@ -283,27 +283,55 @@ def _evidence_line(entry: str) -> str:
     return entry
 
 
-def _list_item_re(kinds: str) -> re.Pattern[str]:
-    """The ONE `- kind: value` list-line pattern (anchors and evidence). Same
-    rule as `_raw_field`: only horizontal whitespace around the colon, because
-    `\\s*` there also matched the newline and an empty `- path:` captured the
-    NEXT line as its value. An empty value matches nothing."""
-    return re.compile(rf"^[ \t]*-[ \t]*({kinds}):[ \t]*(\S.*?)[ \t\r]*$", re.MULTILINE)
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _continuation(front: str, end: int, key_indent: int) -> str:
+    """The value a key kept on the line AFTER it: the next non-blank line,
+    but only when it is indented deeper than the key's own line (YAML
+    continuation). A line at the same or a lower indent is another key or list
+    item and is never swallowed. "" when there is none."""
+    for line in front[end + 1:].split("\n"):
+        if line.strip():
+            return line.strip() if _indent(line) > key_indent else ""
+    return ""
+
+
+_LIST_ITEM_RE: dict[str, re.Pattern[str]] = {}
+
+
+def _list_items(front: str, kinds: str) -> list[tuple[str, str]]:
+    """The (kind, value) pairs of `- kind: value` list lines (anchors and evidence), the
+    sibling of `_raw_field` and under the same rule: only horizontal whitespace
+    around the colon (`\\s*` there also matched the newline, so an empty
+    `- path:` captured the NEXT line), and a value on the following line counts
+    only when indented deeper than the dash. An empty value with no such
+    continuation yields nothing."""
+    rx = _LIST_ITEM_RE.setdefault(kinds, re.compile(
+        rf"^([ \t]*)-[ \t]*({kinds}):[ \t]*(.*?)[ \t\r]*$", re.MULTILINE))
+    out = []
+    for m in rx.finditer(front):
+        value = m.group(3) or _continuation(front, m.end(), len(m.group(1)))
+        if value:
+            out.append((m.group(2), value))
+    return out
 
 
 def _list_values(front: str, kind: str) -> list[str]:
-    return [m.group(2) for m in _list_item_re(kind).finditer(front)]
+    return [value for _, value in _list_items(front, kind)]
 
 
 def _raw_field(front: str, name: str, strip_comment: bool = True) -> str | None:
     """The ONE frontmatter key lookup. None when the key is absent, "" when it
-    is present with nothing after the colon (missing key is not a value). Only
-    horizontal whitespace may sit around the colon: `\\s*` there also matched
-    the newline, so an empty `title:` captured the next line as its value."""
-    m = re.search(rf"^[ \t]*{name}:[ \t]*(.*?)[ \t\r]*$", front, re.MULTILINE)
+    is present with nothing after the colon and no deeper-indented continuation
+    line (missing key is not a value). Only horizontal whitespace may sit around
+    the colon: `\\s*` there also matched the newline, so an empty `title:`
+    captured whatever line followed, even a sibling key."""
+    m = re.search(rf"^([ \t]*){name}:[ \t]*(.*?)[ \t\r]*$", front, re.MULTILINE)
     if not m:
         return None
-    value = m.group(1)
+    value = m.group(2) or _continuation(front, m.end(), len(m.group(1)))
     # A free-text scalar (title) can legitimately contain a '#' (e.g. an issue
     # ref) and is written unquoted by to_text(); stripping it as a comment
     # truncates the value on round-trip (#91). Skip the strip for those fields.
@@ -438,8 +466,8 @@ def parse_scar_text(text: str) -> Scar:
     # an unstripped comment silently voids the receipt downstream (a commit SHA
     # with a comment fails _commit_shas' regex, hiding it from the
     # unreachable-evidence check). Quoted values keep their '#'.
-    evidence = [f"{m1.group(1)}: {_unquote(_strip_inline_comment(m1.group(2)).strip())}"
-                for m1 in _list_item_re("commit|pr|issue|incident|note|url").finditer(front)]
+    evidence = [f"{kind}: {_unquote(_strip_inline_comment(value).strip())}"
+                for kind, value in _list_items(front, "commit|pr|issue|incident|note|url")]
 
     return Scar(
         type=_scalar(front, "type", "deadend"),

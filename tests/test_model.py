@@ -763,6 +763,43 @@ def test_empty_evidence_value_does_not_swallow_next_line():
     assert s.evidence == ["url: https://e.example"]
 
 
+# A value on the line AFTER its key belongs to the key only when that line is
+# indented deeper than the key's own line (YAML continuation). Released parsers
+# read these forms, so a consumer's file must keep parsing the same way.
+
+def _fm(*lines: str) -> str:
+    return "\n".join(["---", "id: 1", "type: deadend", *lines, "---", "", "body", ""])
+
+
+def test_continuation_line_scalars_are_read():
+    s = parse_scar_text(_fm("title:", "  Multi line", "violation:", "  'foo\\('",
+                            "severity:", "    high"))
+    assert s.title == "Multi line"
+    assert s.violation == "foo\\("
+    assert s.severity == "high"
+
+
+def test_continuation_line_list_values_are_read():
+    s = parse_scar_text(_fm("title: T", "anchors:", "  - pattern:", "      'bar\\('",
+                            "  - path:", "      src/", "evidence:", "  - commit:",
+                            "      abc1234"))
+    assert s.pattern_anchors == ["bar\\("]
+    assert s.path_anchors == ["src/"]
+    assert s.evidence == ["commit: abc1234"]
+
+
+def test_continuation_skips_blank_lines_like_released_parsers():
+    s = parse_scar_text(_fm("title:", "", "  Spaced"))
+    assert s.title == "Spaced"
+
+
+def test_a_following_line_at_the_same_or_lower_indent_is_never_swallowed():
+    s = parse_scar_text(_fm("title:", "violation: v"))
+    assert (s.title, s.violation) == ("", "v")
+    s = parse_scar_text(_fm("title: T", "expires:", "  condition:", "  review_after: 2030-01-01"))
+    assert (s.expires_condition, s.review_after) == ("", "2030-01-01")
+
+
 # --- amendment keys (#528) ----------------------------------------------------
 
 BASE = "u" + "A" * 46
