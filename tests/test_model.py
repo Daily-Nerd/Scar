@@ -739,6 +739,30 @@ def test_field_does_not_cross_newlines(empty_key):
     assert defaults[empty_key]
 
 
+_SIBLING = {"path": ("symbol", "symbol_anchors"), "pattern": ("path", "path_anchors"),
+            "symbol": ("path", "path_anchors"), "command": ("path", "path_anchors")}
+
+
+@pytest.mark.parametrize("kind", ["path", "pattern", "symbol", "command"])
+def test_empty_anchor_value_does_not_swallow_next_line(kind):
+    """The list regexes had the same flaw as `_field`: `\\s*` after the colon
+    matched the newline, so an empty `- path:` captured the NEXT line as its
+    value and the sibling anchor vanished."""
+    other, attr = _SIBLING[kind]
+    front = ["---", "id: 1", "type: deadend", "title: T", "anchors:", f"  - {kind}:",
+             f"  - {other}: keep", "---", "", "body"]
+    s = parse_scar_text("\n".join(front) + "\n")
+    assert getattr(s, attr) == ["keep"]
+    assert getattr(s, f"{kind}_anchors") == []
+
+
+def test_empty_evidence_value_does_not_swallow_next_line():
+    front = ["---", "id: 1", "type: deadend", "title: T", "evidence:", "  - note:",
+             "  - url: https://e.example", "---", "", "body"]
+    s = parse_scar_text("\n".join(front) + "\n")
+    assert s.evidence == ["url: https://e.example"]
+
+
 # --- amendment keys (#528) ----------------------------------------------------
 
 BASE = "u" + "A" * 46

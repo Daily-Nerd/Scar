@@ -283,6 +283,18 @@ def _evidence_line(entry: str) -> str:
     return entry
 
 
+def _list_item_re(kinds: str) -> re.Pattern[str]:
+    """The ONE `- kind: value` list-line pattern (anchors and evidence). Same
+    rule as `_raw_field`: only horizontal whitespace around the colon, because
+    `\\s*` there also matched the newline and an empty `- path:` captured the
+    NEXT line as its value. An empty value matches nothing."""
+    return re.compile(rf"^[ \t]*-[ \t]*({kinds}):[ \t]*(\S.*?)[ \t\r]*$", re.MULTILINE)
+
+
+def _list_values(front: str, kind: str) -> list[str]:
+    return [m.group(2) for m in _list_item_re(kind).finditer(front)]
+
+
 def _raw_field(front: str, name: str, strip_comment: bool = True) -> str | None:
     """The ONE frontmatter key lookup. None when the key is absent, "" when it
     is present with nothing after the colon (missing key is not a value). Only
@@ -427,8 +439,7 @@ def parse_scar_text(text: str) -> Scar:
     # with a comment fails _commit_shas' regex, hiding it from the
     # unreachable-evidence check). Quoted values keep their '#'.
     evidence = [f"{m1.group(1)}: {_unquote(_strip_inline_comment(m1.group(2)).strip())}"
-                for m1 in re.finditer(
-        r"^\s*-\s*(commit|pr|issue|incident|note|url):\s*(.+)\s*$", front, re.MULTILINE)]
+                for m1 in _list_item_re("commit|pr|issue|incident|note|url").finditer(front)]
 
     return Scar(
         type=_scalar(front, "type", "deadend"),
@@ -445,16 +456,16 @@ def parse_scar_text(text: str) -> Scar:
         promotion_receipt=_act_scalar(front, "promotion_receipt"),
         promoted_from=_scalar(front, "promoted_from"),
         path_anchors=[_unquote(_strip_inline_comment(p))
-                      for p in re.findall(r"^\s*-\s*path:\s*(.+?)\s*$", front, re.MULTILINE)],
+                      for p in _list_values(front, "path")],
         pattern_anchors=[_unquote(p.strip())
-                         for p in re.findall(r"^\s*-\s*pattern:\s*(.+?)\s*$", front, re.MULTILINE)],
+                         for p in _list_values(front, "pattern")],
         symbol_anchors=[_unquote(_strip_inline_comment(s))
-                        for s in re.findall(r"^\s*-\s*symbol:\s*(.+?)\s*$", front, re.MULTILINE)],
+                        for s in _list_values(front, "symbol")],
         # Raw-regex contract, same as pattern/violation: wrapper quotes
         # removed, nothing un-escaped. Single-quote wrappers removed too so
         # the silently-dead single-quoted trap (daimon 0021) cannot recur.
         command_anchors=[_unquote(c.strip())
-                         for c in re.findall(r"^\s*-\s*command:\s*(.+?)\s*$", front, re.MULTILINE)],
+                         for c in _list_values(front, "command")],
         evidence=evidence,
         expires_condition=_scalar(front, "condition"),
         review_after=_scalar(front, "review_after"),
