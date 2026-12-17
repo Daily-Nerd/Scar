@@ -15,6 +15,7 @@ frontmatter.
 - New scars always start in `.scars/candidates/`; never write directly to
   active `.scars/*.md` files.
 - A human promotes candidates with `scar promote`.
+- To change an active scar, run `scar amend <id>` and edit the candidate it writes; never edit the active file. `scar promote` shows the diff and asks before applying it. `scar_draft` refuses `amends`.
 - Do not silently ignore broken scar files. Run `scar lint` when changing scar
   format, parsing, promotion, lifecycle, or candidate-writing behavior.
 

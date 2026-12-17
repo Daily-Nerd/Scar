@@ -186,6 +186,8 @@ Outside contributors can draft candidates in `.scars/candidates/`. They cannot p
 
 A repository with several maintainers should add `.scars/ @your-org/your-team` to `CODEOWNERS` and require code-owner review on the protected branch. On a single-maintainer repository that setting blocks the owner's own pull requests, because GitHub does not let you approve your own PR. There the maintainer's merge is the approval, and this repository does the same: it lists the owner for `.scars/` in `CODEOWNERS` without requiring review.
 
+Amending an active scar follows the same gate. `scar amend <id>` writes a candidate with `amends` and `amends_base`, nothing else, and `scar promote` applies it only after printing the diff and asking y/N (`--yes` skips the question, never the diff). Only the content fields change; id, type, status, authors, the act and the existing evidence are kept, and one `amended` note names who promoted it. `amends_base` is a fingerprint of the scar as it was when the draft began, so a draft made against an old version is refused rather than overwriting a newer one. It guards against accident, not forgery: it is not authentication, since whoever writes the candidate can copy the current value. The review is the diff and the person who reads it. An agent cannot draft an amendment through `scar_draft`, which refuses `amends`. A CLI older than the release that added amendments promotes an amendment candidate as a new duplicate scar, so pin `scar-version` in `scar.yml` to a release that includes `scar amend` before using it.
+
 Provenance fields (`promoted_by`, `promoted_by_source`, `promoted_from`) are a record and prove nothing on their own. They are plain frontmatter, anyone who can put a file in `.scars/` can type any name into them, and no lint check can tell a true value from a forged one. Signed promotion is the proof where it is configured (see [Signing promotions](#signing-promotions)). Without it, trust rests on who can merge, whatever the file claims about itself.
 
 ## CI
@@ -300,6 +302,8 @@ Orphans, partial rot, symbol drift, unreachable evidence, revivals and passed `r
 scar lint --review-queue
 # - [ ] scar 7 `One anchor alive, one rotted` (`src/live/`): partial rot (dead anchor among live ones). Suggested: `scar reanchor`
 ```
+
+A scar with a pending amendment candidate gets `amendment pending` on its own row (suggested command: `scar promote <candidate file>`), or `amendment stale (scar changed since the draft)` when the scar changed after the draft (suggested command: `scar amend <id>`, after deleting the candidate). Only the candidate's file name appears, inside a code span.
 
 The output is plain text with no scar bodies, evidence or violation patterns: only id, title, path, state and a suggested command. Every value taken from a scar file (title, path, file name) is wrapped in a code span, so a crafted title cannot ping a user, link an issue or inject HTML when the queue is posted to GitHub; the row prefix is `scar 7`, not `#7`, so it never autolinks. When nothing needs review it prints nothing and exits 0. Scar files with lint errors are listed too, by path, with no lint message text. Exit codes are unchanged: lint still exits 1 when any file has an error, and `--fail-orphans` and friends still apply. The output is capped below GitHub's issue body limit, with a final line saying how many rows were omitted. The firing-log signals (firing review, never fired) are left out on purpose: that log lives on each developer's machine and is empty on a CI checkout.
 

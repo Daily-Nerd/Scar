@@ -935,3 +935,39 @@ def test_check_diff_never_runs_on_a_non_pr_event_and_reads_only_the_base_store()
     # Under pull_request_target the default checkout is the base branch, which
     # is what must supply the scars: a PR must not be able to disarm them.
     assert "ref:" not in job.split("actions/checkout", 1)[1].split("- uses: astral", 1)[0]
+
+
+# --- #528: amendments are documented where a reader looks ---------------------
+
+AMENDMENT_DOCS = {
+    "SPEC.md": ["scar amend", "amends_base", "not authentication", "--yes", "older"],
+    "README.md": ["scar amend", "--yes"],
+    "website/docs/agents.md": ["scar amend", "amends_base", "amendment pending", "older"],
+    "AGENTS.md": ["scar amend"],
+    "src/scar/skills/scar-authoring/SKILL.md": ["scar amend"],
+}
+
+
+@pytest.mark.parametrize("name", sorted(AMENDMENT_DOCS))
+def test_amendment_documented(name):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    missing = [needle for needle in AMENDMENT_DOCS[name] if needle not in text]
+    assert not missing, f"{name} does not mention: {missing}"
+
+
+def test_spec_names_the_amendment_sections():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    assert "### 5.1 Amending an active scar" in spec
+    assert "### 10.17 The amendment base" in spec
+    # the base fingerprint guards against accident, and says so
+    assert "accident, not forgery" in spec
+
+
+def test_amendment_docs_carry_no_attribution_or_session_link():
+    pattern = re.compile(r"generated with|claude\.ai/code/session", re.IGNORECASE)
+    hits = [
+        f"{name}: {m.group(0)}"
+        for name in AMENDMENT_DOCS
+        for m in pattern.finditer((ROOT / name).read_text(encoding="utf-8"))
+    ]
+    assert not hits, hits
