@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from . import clock, presence, symbols
 from .config import Config, signing_problem
-from .model import (AMENDMENT_STATUS, AMENDS_UNREADABLE, BLANK_REFUSED, SEVERITIES, STATUSES, TYPES,
+from .model import (AMENDMENT_STATUS, AMENDS_UNREADABLE, SEVERITIES, STATUSES, TYPES,
                     ParseError, Scar, is_valid_url, parse_scar_text, policy,
                     signable_after_move, unsignable_reason)
 from .record import (MAX_RECORD_BYTES, MAX_RECORD_LINES, RenderFit, amendable_hash,
@@ -430,9 +430,6 @@ _FLOW_LIST_MESSAGE = ("{name} is not a well-formed flow list (expected "
 _UNREADABLE_MESSAGES = {
     "amends": ("amends is not a positive whole number (e.g. amends: 3): the file is "
                "still an amendment, so it is refused and never promoted as a new scar"),
-    **{name: (f"{name} is present but empty: an empty value is not the default, so the "
-              f"scar is refused and never fires; write the {name} or remove the line")
-       for name in BLANK_REFUSED},
     "amends_duplicate": ("amends is written more than once: which one counts is a guess, so "
                          "none does; keep a single amends line (the file is still an "
                          "amendment, so it is never promoted as a new scar)"),
@@ -501,10 +498,7 @@ def amendment_verdict(candidate: Scar, targets: list[Scar],
         errors.append(f"id {n} is carried by several scars; fix the duplicate id first")
         return AmendmentVerdict(n, tuple(errors), False)
     target = targets[0]
-    if policy(target.status).fires and not target.fires:
-        errors.append(f"scar {n} has an empty field ({', '.join(n for n in BLANK_REFUSED if n in target.unreadable_fields)}), "
-                      "fix it first: an unreadable scar is not amended")
-    elif not target.fires:
+    if not policy(target.status).fires:
         hint = _TARGET_STATUS_HINTS.get(
             target.status, "only an active or challenged scar can be amended")
         errors.append(f"scar {n} is {target.status}, {hint}")

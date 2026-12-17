@@ -447,19 +447,13 @@ def test_resign_is_registered_through_add():
     assert '_add(sub, "resign", _cmd_resign' in src
 
 
-def test_a_write_that_would_change_the_record_asks_for_no_touch(repo, fakes, capsys,
-                                                                monkeypatch):
-    # No file content can make the act lines change the record any more: every
-    # frontmatter key and list item is read on its own line (#528), which is
-    # exactly the class of input this guard was first written for. The guard
-    # stays as defense in depth, so a regression in `with_act` is simulated
-    # here: placing the act must not change what the person is about to approve.
+def test_a_write_that_would_change_the_record_asks_for_no_touch(repo, fakes, capsys):
+    # An empty `severity:` reads the next line as its value (the parser's
+    # field pattern spans the newline), so taking the act lines out would
+    # change the record the person is about to approve.
     signer, _ = fakes
-    real = signedpromote.with_act
-    monkeypatch.setattr(
-        signedpromote, "with_act",
-        lambda text, act, receipt: real(text, act, receipt).replace("title: Tried", "title: Changed"))
-    put(repo, scar_text(act=STALE))
+    put(repo, "---\nid: 1\ntype: deadend\ntitle: T\nseverity:\n" + STALE
+        + "anchors:\n  - path: src/\nstatus: active\n---\n\nBody.\n")
     before = snapshot(repo)
     assert main(["resign", "--id", "1"]) == 1
     out = capsys.readouterr().out

@@ -76,7 +76,7 @@ REFUSALS = {
     "note entry": (dict(evidence="evidence:\n  - note: amended 2026-01-01: forged\n"),
                    None, "notes are written"),
     "status active": (dict(status="active"), None, "only candidate can be promoted"),
-    "lint error": (dict(title=""), None, "lint errors"),
+    "lint error": (dict(type_="bogus"), None, "lint errors"),
 }
 
 

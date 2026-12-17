@@ -124,22 +124,15 @@ class LineBreakInField(ValueError):
 
 
 # The ONE definition of where a line ends for a scar file. The parser's own line
-# end is LF (`^`/`$` in MULTILINE mode, `.`, the gap class below and
-# `_continuation`'s split all work on it); the file layer also reads a lone CR as
-# a line end (`read_scar_text` translates newlines like open()). `to_text`
+# end is LF (`^`/`$` in MULTILINE mode and `.` work on it); the file layer also
+# reads a lone CR as a line end (`read_scar_text` translates newlines like open()). `to_text`
 # refuses exactly those two, so by construction no value parsed from a file can
 # be refused when it is written back, and a refused one is exactly what would
 # start a new key on the next read. VT, FF, NEL, U+2028 and U+2029 are ordinary
 # characters inside a value: released parsers read them so, and main's own
 # `scar challenge --reason` can write one into a note.
-LINE_END = "\n"
-_FILE_LINE_ENDS = LINE_END + "\r"
+_FILE_LINE_ENDS = "\n\r"
 _LINE_BREAK_RE = re.compile("[" + _FILE_LINE_ENDS + "]")
-# Horizontal whitespace: every character `\s` matches except the line end. The
-# gap around a colon and a key's indent use it, never bare `\s` (which also
-# crosses the line end and swallowed a sibling key) and never `[ \t]` (which
-# missed NBSP, FF and the rest that released parsers skipped).
-_HSPACE = r"[^\S" + LINE_END + r"]"
 # The fields to_text writes on one line. The body is the only free-form field.
 _SINGLE_LINE_TEXT = ("type", "title", "severity", "created", "promoted_by",
                      "promoted_by_source", "promoted_from", "promotion_act",
@@ -201,6 +194,7 @@ class Scar:
     revives_if: str = ""
     status: str = "active"
     body: str = ""
+
     # #528: an amendment candidate names the active scar it would change
     # (`amends`) and the fingerprint of that scar's amendable content when the
     # draft was made (`amends_base`). Neither is ever written onto an active
@@ -222,14 +216,6 @@ class Scar:
         has them without the amendment status is an error, never a new scar."""
         return (self.amends is not None or bool(self.amends_base) or any(
             name in self.unreadable_fields for name in AMENDS_UNREADABLE))
-
-    @property
-    def fires(self) -> bool:
-        """The ONE test of whether a scar injects: its status fires AND none of
-        the scalars with a meaningful default is present but empty. Every
-        matcher, hook and liveness pass asks this, never `policy(status)`."""
-        return policy(self.status).fires and not any(
-            name in self.unreadable_fields for name in BLANK_REFUSED)
 
     def _refuse_line_breaks(self) -> None:
         """The ONE place a field is checked before it is written: a line break
@@ -315,12 +301,6 @@ AMENDMENT_META = ("unreadable_fields", "amends", "amends_base")
 # whole number, or present on more than one line (which one would win is a
 # guess, so neither does).
 AMENDS_UNREADABLE = ("amends", "amends_duplicate")
-# The scalars whose default means something. Present but empty, the value is ""
-# (or the default for confidence, which is a float) and the name lands in
-# unreadable_fields, so lint refuses the file and `Scar.fires` is False.
-BLANK_REFUSED = ("type", "severity", "confidence", "status")
-
-
 _TRAILING_COMMENT_RE = re.compile(r"\s+#.*$")
 
 
@@ -374,84 +354,17 @@ def _evidence_line(entry: str) -> str:
     return entry
 
 
-def _columns(prefix: str) -> int:
-    """The width of leading whitespace in columns (a tab stops at 8), the one
-    measure of indent. Counting characters made a tab-indented continuation
-    (one character) shallower than its key (two spaces), so it was dropped
-    where the released parser read it."""
-    return len(prefix.expandtabs())
-
-
-def _indent(line: str) -> int:
-    return _columns(line[:len(line) - len(line.lstrip())])
-
-
-def _continuation(front: str, end: int, key_indent: int) -> str:
-    """The value a key kept on the line AFTER it: the next non-blank line,
-    but only when it is indented deeper than the key's own line (YAML
-    continuation). A line at the same or a lower indent is another key or list
-    item and is never swallowed. "" when there is none."""
-    for line in front[end + 1:].split(LINE_END):
-        if line.strip():
-            return line.strip() if _indent(line) > key_indent else ""
-    return ""
-
-
-_LIST_ITEM_RE: dict[str, re.Pattern[str]] = {}
-
-
-def _list_items(front: str, kinds: str) -> list[tuple[str, str]]:
-    """The (kind, value) pairs of `- kind: value` list lines (anchors and evidence), the
-    sibling of `_raw_field` and under the same rule: only horizontal whitespace
-    around the colon (`\\s*` there also matched the newline, so an empty
-    `- path:` captured the NEXT line), and a value on the following line counts
-    only when indented deeper than the dash. An empty value with no such
-    continuation yields nothing."""
-    rx = _LIST_ITEM_RE.setdefault(kinds, re.compile(
-        rf"^({_HSPACE}*)-{_HSPACE}*({kinds}):{_HSPACE}*(.*?){_HSPACE}*$", re.MULTILINE))
-    out = []
-    for m in rx.finditer(front):
-        value = m.group(3) or _continuation(front, m.end(), _columns(m.group(1)))
-        if value:
-            out.append((m.group(2), value))
-    return out
-
-
-def _list_values(front: str, kind: str) -> list[str]:
-    return [value for _, value in _list_items(front, kind)]
-
-
-def _key_re(name: str) -> re.Pattern[str]:
-    """The ONE pattern for a `name:` key line: lookup and duplicate counting
-    both use it, so what counts as "the key" cannot differ between them."""
-    return re.compile(rf"^({_HSPACE}*){name}:{_HSPACE}*(.*?){_HSPACE}*$", re.MULTILINE)
-
-
-def _raw_field(front: str, name: str, strip_comment: bool = True) -> str | None:
-    """The ONE frontmatter key lookup. None when the key is absent, "" when it
-    is present with nothing after the colon and no deeper-indented continuation
-    line (missing key is not a value). Only horizontal whitespace may sit around
-    the colon: `\\s*` there also matched the newline, so an empty `title:`
-    captured whatever line followed, even a sibling key."""
-    m = _key_re(name).search(front)
+def _field(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
+    m = re.search(rf"^\s*{name}:\s*(.+?)\s*$", front, re.MULTILINE)
     if not m:
-        return None
-    value = m.group(2) or _continuation(front, m.end(), _columns(m.group(1)))
+        return default
+    value = m.group(1)
     # A free-text scalar (title) can legitimately contain a '#' (e.g. an issue
     # ref) and is written unquoted by to_text(); stripping it as a comment
     # truncates the value on round-trip (#91). Skip the strip for those fields.
     if strip_comment:
         value = _strip_inline_comment(value)
     return value
-
-
-def _field(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
-    """The value of `name:`, or *default* when the key is ABSENT. A key that is
-    present but empty is "", never the default: where the default means
-    something (active, deadend, medium, 0.5) reading the empty value as it made
-    a record nobody had vetted look vetted (missing key is not a value)."""
-    raw = _raw_field(front, name, strip_comment)
-    return default if raw is None else raw
 
 
 def _scalar(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
@@ -516,13 +429,16 @@ def _amends(front: str, unreadable: list[str]) -> int | None:
     """The positive int in `amends:`. Absent is None. Present but anything else
     (empty, 0, negative, 3.5, abc, [3]) is None AND "amends" in `unreadable`,
     so the file stays an amendment that lint refuses instead of becoming a new
-    scar (missing key is not a value)."""
-    raw = _raw_field(front, "amends")
-    if raw is None:
+    scar (missing key is not a value). Present on more than one line is also
+    unreadable: which one would win is a guess. The value is read by the same
+    `_field` every other key uses; this function only decides presence."""
+    keys = len(re.findall(r"^\s*amends:", front, re.MULTILINE))
+    if not keys:
         return None
-    if len(_key_re("amends").findall(front)) > 1:
+    if keys > 1:
         unreadable.append("amends_duplicate")
         return None
+    raw = _field(front, "amends")
     if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
         return int(raw)
     unreadable.append("amends")
@@ -569,8 +485,7 @@ def parse_scar_text(text: str) -> Scar:
     except ValueError:
         scar_id = None
 
-    unreadable: list[str] = [name for name in BLANK_REFUSED
-                             if _raw_field(front, name) == ""]
+    unreadable: list[str] = []
     authors = _flow_list(front, "authors", unreadable)
     amends = _amends(front, unreadable)
 
@@ -579,8 +494,9 @@ def parse_scar_text(text: str) -> Scar:
     # an unstripped comment silently voids the receipt downstream (a commit SHA
     # with a comment fails _commit_shas' regex, hiding it from the
     # unreachable-evidence check). Quoted values keep their '#'.
-    evidence = [f"{kind}: {_unquote(_strip_inline_comment(value).strip())}"
-                for kind, value in _list_items(front, "commit|pr|issue|incident|note|url")]
+    evidence = [f"{m1.group(1)}: {_unquote(_strip_inline_comment(m1.group(2)).strip())}"
+                for m1 in re.finditer(
+        r"^\s*-\s*(commit|pr|issue|incident|note|url):\s*(.+)\s*$", front, re.MULTILINE)]
 
     return Scar(
         type=_scalar(front, "type", "deadend"),
@@ -597,16 +513,16 @@ def parse_scar_text(text: str) -> Scar:
         promotion_receipt=_act_scalar(front, "promotion_receipt"),
         promoted_from=_scalar(front, "promoted_from"),
         path_anchors=[_unquote(_strip_inline_comment(p))
-                      for p in _list_values(front, "path")],
+                      for p in re.findall(r"^\s*-\s*path:\s*(.+?)\s*$", front, re.MULTILINE)],
         pattern_anchors=[_unquote(p.strip())
-                         for p in _list_values(front, "pattern")],
+                         for p in re.findall(r"^\s*-\s*pattern:\s*(.+?)\s*$", front, re.MULTILINE)],
         symbol_anchors=[_unquote(_strip_inline_comment(s))
-                        for s in _list_values(front, "symbol")],
+                        for s in re.findall(r"^\s*-\s*symbol:\s*(.+?)\s*$", front, re.MULTILINE)],
         # Raw-regex contract, same as pattern/violation: wrapper quotes
         # removed, nothing un-escaped. Single-quote wrappers removed too so
         # the silently-dead single-quoted trap (daimon 0021) cannot recur.
         command_anchors=[_unquote(c.strip())
-                         for c in _list_values(front, "command")],
+                         for c in re.findall(r"^\s*-\s*command:\s*(.+?)\s*$", front, re.MULTILINE)],
         evidence=evidence,
         expires_condition=_scalar(front, "condition"),
         review_after=_scalar(front, "review_after"),
