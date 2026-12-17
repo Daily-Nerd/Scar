@@ -1,6 +1,9 @@
 import json
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).parent.parent
 
@@ -525,14 +528,53 @@ def _public_copy() -> list[Path]:
 ROOT_DOCS = ["SPEC.md", "SCAR-FORMAT.md", "AGENTS.md", "CONTRIBUTING.md"]
 
 
+def _published_files(root: Path) -> set[Path]:
+    """Files git publishes: tracked, plus new ones that are not ignored.
+
+    Public copy is what a reader gets from the repository, so a git-ignored
+    local file (experiment run output) is not part of it. Fails loudly when git
+    cannot answer; guessing from the file system is how ignored files got in.
+    """
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        check=True, capture_output=True,
+    ).stdout.decode("utf-8")
+    return {root / name for name in out.split("\0") if name}
+
+
 def _house_style_copy() -> list[Path]:
     """Public copy plus the root docs and every text file under experiments/."""
+    published = _published_files(ROOT)
     files = _public_copy() + [ROOT / name for name in ROOT_DOCS]
     files += sorted(
         p for p in (ROOT / "experiments").rglob("*")
-        if p.is_file() and p.suffix in {".md", ".py", ".txt"} and "__pycache__" not in p.parts
+        if p in published and p.suffix in {".md", ".py", ".txt"} and "__pycache__" not in p.parts
     )
     return files
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_ignored_files_are_not_public_copy(tmp_path):
+    """Public copy is what git publishes: tracked files, and new files not ignored."""
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("runs/\n", encoding="utf-8")
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "out.md").write_text("a " + EM_DASH + " b\n", encoding="utf-8")
+    (tmp_path / "doc.md").write_text("a " + EM_DASH + " b\n", encoding="utf-8")
+    (tmp_path / "new.md").write_text("fresh\n", encoding="utf-8")
+    _git(tmp_path, "add", ".gitignore", "doc.md")
+    published = _published_files(tmp_path)
+    assert tmp_path / "doc.md" in published
+    assert tmp_path / "new.md" in published
+    assert tmp_path / "runs" / "out.md" not in published
+
+
+def test_published_files_fails_loudly_without_git(tmp_path):
+    with pytest.raises(subprocess.CalledProcessError):
+        _published_files(tmp_path)  # not a git repository
 
 
 def test_public_copy_has_no_em_dash():
