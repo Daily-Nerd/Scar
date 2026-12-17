@@ -318,16 +318,37 @@ def test_escape_display_bytes():
     assert escape_display("a\rb") == "a\\x0db"
     assert escape_display("a\x7fb") == "a\\x7fb"
     assert escape_display("\u202e") == "\\xe2\\x80\\xae"
-    assert escape_display("é") == "\\xc3\\xa9"
     printable = "".join(chr(c) for c in range(0x20, 0x7F))
     assert escape_display(printable) == printable
 
 
-def test_escape_display_matches_block_lines_rule():
-    """The diff and the signer's block agree on what is one character and what
-    is four: a single line that fits is one block line, and its escaped text is
-    exactly the width the signer counts."""
-    text = "ok \x1b[2K \r \x7f \u202e é"
+@pytest.mark.parametrize("text", ["café", "señor", "日本語のスカー", "Ünïcödé", "привет", "🙂"])
+def test_escape_display_keeps_readable_text_readable(text):
+    assert escape_display(text) == text
+
+
+@pytest.mark.parametrize("ch, shown", [
+    ("\u200b", "\\xe2\\x80\\x8b"),   # zero width space (Cf)
+    ("\u200e", "\\xe2\\x80\\x8e"),   # left-to-right mark (Cf)
+    ("\u202e", "\\xe2\\x80\\xae"),   # right-to-left override (Cf)
+    ("\u2066", "\\xe2\\x81\\xa6"),   # isolate (Cf)
+    ("\ufeff", "\\xef\\xbb\\xbf"),   # byte order mark (Cf)
+    ("\u2028", "\\xe2\\x80\\xa8"),   # line separator (Zl)
+    ("\u2029", "\\xe2\\x80\\xa9"),   # paragraph separator (Zp)
+    ("\x85", "\\xc2\\x85"),           # NEL, a C1 control
+    ("\x9b", "\\xc2\\x9b"),           # CSI, a C1 control
+    ("\xa0", "\\xc2\\xa0"),           # no-break space: looks like a space
+    ("\ue000", "\\xee\\x80\\x80"),   # private use: not printable
+])
+def test_escape_display_hides_nothing_that_can_hide_content(ch, shown):
+    assert escape_display(f"a{ch}b") == f"a{shown}b"
+
+
+def test_escape_display_ascii_rule_matches_block_lines():
+    """For the characters both rules cover (ASCII and the escaped ones) the diff
+    and the signer's block agree on what is one character and what is four. The
+    signer still escapes every non-ASCII byte; the diff shows readable text."""
+    text = "ok \x1b[2K \r \x7f \u202e"
     raw = text.encode("utf-8")
     assert len(escape_display(text)) == sum(1 if 0x20 <= b <= 0x7E else 4 for b in raw)
     assert _block_lines(raw) == 1

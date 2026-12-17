@@ -13,13 +13,14 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, presence
+from . import config
 from .actor import Actor, has_stamp, note_safe, stamp_note
 from .atomic import atomic_write_text
 from .lint import AmendmentVerdict, amendment_verdict, lint_text
 from .model import (AMENDABLE, LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError,
                     Scar, parse_scar_text, policy, unsignable_reason)
-from .record import amendable_hash, amendment_diff, apply_amendment, record_hash
+from .record import (amendable_hash, amendment_diff, apply_amendment, record_hash,
+                     signed_record_message, signed_record_would_change)
 
 SLUG_MAX = 60
 _TYPE_EXT_CHAIN = re.compile(r"(?:\.(?:%s))+$" % "|".join(TYPES))
@@ -134,9 +135,7 @@ class SignedRecordWouldChange(ValueError):
 
     def __init__(self, scar_id: int | None):
         self.scar_id = scar_id
-        super().__init__(
-            f"scar {scar_id} is signed: this rewrite would change its record "
-            "(or its promotion_act) under a signed act, so nothing was written")
+        super().__init__(signed_record_message(scar_id))
 
 
 class UnrecordedRewrite(Exception):
@@ -165,18 +164,6 @@ def _appends_evidence(old: Scar, new: Scar) -> bool:
     kept = len(old.evidence)
     return (len(new.evidence) > kept and new.evidence[:kept] == old.evidence
             and any(has_stamp(e) for e in new.evidence[kept:]))
-
-
-def act_matches_record(scar: Scar) -> bool | None:
-    """True when the scar's act matches its record, False when it does not,
-    None when there is no act to judge (none, no id, or unreadable)."""
-    if not scar.promotion_act or scar.id is None:
-        return None
-    try:
-        signed = presence.act_inputs_hash(scar.promotion_act)
-    except presence.MalformedAct:
-        return None
-    return signed == record_hash(scar)
 
 
 def with_evidence_note(text: str, note: str, actor: Actor) -> str:
@@ -260,15 +247,8 @@ def _check_rewrite(path: Path, new_text: str) -> tuple[Path, str | None]:
         new = parse_scar_text(new_text)
     except ParseError:
         new = None
-    if old is not None and act_matches_record(old):
-        # A matching act that is unchanged proves the record is unchanged
-        # too. A different matching act is only legitimate over a record
-        # that changed: over the same record it is an altered act line.
-        keeps = new is not None and act_matches_record(new) is True and (
-            new.promotion_act == old.promotion_act
-            or record_hash(new) != record_hash(old))
-        if not keeps:
-            raise SignedRecordWouldChange(old.id)
+    if signed_record_would_change(old, new):
+        raise SignedRecordWouldChange(old.id)
     if (old is not None and new is not None
             and _noted_state(new) != _noted_state(old) and not _appends_evidence(old, new)):
         raise UnrecordedRewrite(old.id)

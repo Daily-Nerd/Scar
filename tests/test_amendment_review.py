@@ -257,3 +257,84 @@ def test_duplicate_amends_key_is_a_lint_error(world, monkeypatch, capsys):
     assert cand.is_amendment and cand.amends is None
     with pytest.raises(ValueError):
         store.check_promotable(store.candidates_dir / "amend-3-tried-x.md")
+
+
+# -- R4: with no org, a signed target is judged by the one gate rule -------------
+
+def _sign_target(target):
+    import base64
+    import json as _json
+    from scar.record import record_hash
+    scar = parse_scar_text(target.read_text())
+    payload = base64.urlsafe_b64encode(
+        _json.dumps({"inputs_hash": record_hash(scar)}).encode()).rstrip(b"=").decode()
+    scar.promotion_act = f"h.{payload}.s"
+    target.write_text(scar.to_text())
+
+
+def test_verdict_refuses_a_record_change_under_a_matching_act_without_an_org():
+    from scar.record import amendable_hash
+    target = parse_scar_text(ACTIVE.format(status="active"))
+    target.promotion_act = "x"
+    import base64
+    import json as _json
+    from scar.record import record_hash
+    payload = base64.urlsafe_b64encode(
+        _json.dumps({"inputs_hash": record_hash(target)}).encode()).rstrip(b"=").decode()
+    target.promotion_act = f"h.{payload}.s"
+    cand = parse_scar_text(amendment_text(amendable_hash(target)))
+    errors = amendment_verdict(cand, [target]).errors
+    assert errors and "is signed: this rewrite would change its record" in errors[0]
+
+
+def test_promote_amend_lint_agree_on_a_signed_target_without_an_org(world, monkeypatch, capsys):
+    store, target, base, put = world
+    _sign_target(target)
+    cand = put()
+    with pytest.raises(ValueError, match="is signed: this rewrite would change its record"):
+        store.check_promotable(cand)
+    _, data = lint_json(store, monkeypatch, capsys)
+    assert any("is signed: this rewrite would change its record" in f["message"]
+               and f["file"].endswith(cand.name) for f in data["findings"])
+    capsys.readouterr()
+    assert run(store, monkeypatch, "promote", cand.name, "--reviewer", "k") == 1
+    assert "is signed: this rewrite would change its record" in capsys.readouterr().out
+    assert cands(store) == [cand.name]
+
+
+def test_a_signed_target_is_amendable_when_the_record_does_not_change(world, monkeypatch):
+    store, target, base, put = world
+    _sign_target(target)
+    text = amendment_text(amendable_hash(parse_scar_text(target.read_text())),
+                          title="Tried X, failed", body="Why X failed.",
+                          evidence="evidence:\n  - url: https://example.com/a\n")
+    store.check_promotable(put(text=text))  # no raise
+
+
+# -- R5: amendment keys belong on candidates only ---------------------------------
+
+@pytest.mark.parametrize("status", ["active", "challenged", "orphaned"])
+@pytest.mark.parametrize("keys", ["amends: 3\n", "amends: 3\namends_base: " + "u" * 4 + "\n",
+                                  "amends: abc\n"])
+def test_a_numbered_scar_with_amendment_keys_is_a_lint_error(status, keys):
+    from scar.lint import lint_text
+    text = ACTIVE.format(status=status).replace("---\n", "---\n" + keys, 1)
+    errors = [f.message for f in lint_text(text) if f.level == "error"]
+    assert any("amendment keys" in m and status in m for m in errors), errors
+
+
+def test_the_evidence_warning_is_kept_on_a_scar_that_is_not_a_judged_candidate():
+    from scar.lint import lint_text
+    text = ACTIVE.format(status="active").replace("---\n", "---\namends: 3\n", 1)
+    text = "\n".join(line for line in text.split("\n")
+                     if not line.strip().startswith(("- commit", "- note", "- url",
+                                                     "- pr", "- issue", "evidence:")))
+    assert any("no evidence links" in f.message for f in lint_text(text))
+
+
+def test_a_pending_amendment_candidate_keeps_its_free_pass_on_evidence():
+    from scar.lint import lint_text
+    base = amendable_hash(parse_scar_text(ACTIVE.format(status="active")))
+    msgs = [f.message for f in lint_text(amendment_text(base))]
+    assert not any("no evidence links" in m for m in msgs)
+    assert not any("amendment keys" in m for m in msgs)

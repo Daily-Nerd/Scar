@@ -22,9 +22,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import config, presence
-from .record import promoted_record, promotion_subject, record_hash
+from .record import act_matches_record, promoted_record, promotion_subject, record_hash
 from .model import (_FRONTMATTER_RE, ACT_LINE_RE, ParseError, Scar, parse_scar_text, unsignable_reason)
-from .store import (PreparedAmendment, PreparedPromotion, ScarStore, UnreadableScars, act_matches_record,
+from .store import (PreparedAmendment, PreparedPromotion, ScarStore, UnreadableScars,
                     read_scar_text, write_active_scar)
 
 

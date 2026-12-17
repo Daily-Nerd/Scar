@@ -13,7 +13,8 @@ from .config import Config, signing_problem
 from .model import (SEVERITIES, STATUSES, TYPES, ParseError, Scar, is_valid_url, parse_scar_text,
                     policy, signable_after_move, unsignable_reason)
 from .record import (MAX_RECORD_BYTES, MAX_RECORD_LINES, RenderFit, amendable_hash,
-                     record_hash)
+                     apply_amendment, record_hash, signed_record_message,
+                     signed_record_would_change)
 
 
 # A valid regex can still be a ReDoS weapon. re.compile accepts it (the syntax
@@ -458,6 +459,13 @@ _TARGET_STATUS_HINTS = {
 }
 
 
+# Where amendment keys are meaningful: a pending candidate, and the archived
+# draft kept as history. Anywhere else they are an error, and the evidence
+# warning (an amendment keeps its target's evidence) is not suppressed.
+_AMENDMENT_STATUSES = ("candidate", "archived")
+_AMENDMENT_KEYS_REFUSED = tuple(s for s in STATUSES if s not in _AMENDMENT_STATUSES)
+
+
 def judged_amendment(candidate: Scar) -> bool:
     """True when `candidate` is an amendment still waiting for review: a readable
     `amends` and status `candidate`. The ONE test lint, promote, the `--json`
@@ -495,6 +503,10 @@ def amendment_verdict(candidate: Scar, targets: list[Scar],
         errors.append(f"scar {n} is {target.status}, {hint}")
     elif org is not None and (why := unsignable_reason(n, target.status)):
         errors.append(why)
+    elif org is None and signed_record_would_change(target, apply_amendment(target, candidate)):
+        # No org: promote rewrites the file in place and the write gate refuses
+        # a record change under a matching act. It is the same rule, asked here.
+        errors.append(signed_record_message(n))
     if candidate.type != target.type:
         errors.append(f"type {candidate.type} differs from scar {n} ({target.type}); "
                       "an amendment cannot change the type")
@@ -625,7 +637,15 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
     for name in scar.unreadable_fields:
         findings.append(Finding("error", _UNREADABLE_MESSAGES.get(name, _FLOW_LIST_MESSAGE)
                                 .format(name=name)))
-    if scar.amends_base and not scar.is_amendment:
+    if (scar.is_amendment or scar.amends_base) and scar.status in _AMENDMENT_KEYS_REFUSED:
+        # Amendment keys are a candidate's: promote clears them when it merges,
+        # and an archived draft is kept history. On a scar that fires they are
+        # the shape of an amendment that was never merged (or a hand edit).
+        findings.append(Finding(
+            "error", f"amendment keys (amends, amends_base) on a {scar.status} scar: "
+            "they belong to a candidate only; remove them, or promote the "
+            "amendment candidate instead"))
+    elif scar.amends_base and not scar.is_amendment:
         findings.append(Finding(
             "error", "amends_base without amends: the file names a base but no scar "
             "to amend; add amends: <id> or remove amends_base"))
@@ -645,7 +665,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
                 + ", one human, two spellings; keep one"))
     # An amendment keeps the target's evidence (the merge never drops it), so a
     # candidate with none of its own is not unevidenced.
-    if not scar.evidence and not scar.is_amendment:
+    if not scar.evidence and not (scar.is_amendment and scar.status in _AMENDMENT_STATUSES):
         findings.append(Finding("warning", "no evidence links, challengeable on sight"))
     for e in scar.evidence:
         if e.startswith("url:") and not is_valid_url(e[len("url:"):]):

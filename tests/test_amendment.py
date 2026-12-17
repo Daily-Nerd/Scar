@@ -7,8 +7,7 @@ from scar.actor import Actor, has_stamp
 from scar.cli import main
 from scar.model import parse_scar_text
 from scar.record import amendable_hash
-from scar.store import (ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
-                        check_active_rewrite, init_scars, write_active_scar)
+from scar.store import ScarStore, UnrecordedRewrite, init_scars, write_active_scar
 
 ACTIVE = """\
 ---
@@ -368,10 +367,12 @@ def test_no_org_matching_act_refused_prewrite(world):
         _json.dumps({"inputs_hash": record_hash(scar)}).encode()).rstrip(b"=").decode()
     scar.promotion_act = f"h.{payload}.s"
     target.write_text(scar.to_text())
-    p = prepared(store, put)
+    cand = put()
     before = snapshot(store)
-    with pytest.raises(SignedRecordWouldChange):
-        check_active_rewrite(p.target, p.new_text)
+    # The verdict now owns this refusal (it asks the write gate's own rule), so
+    # the merge is refused before any text exists; the gate stays behind it.
+    with pytest.raises(ValueError, match="is signed: this rewrite would change its record"):
+        store.prepare_amendment(cand, ACTOR, "2026-12-17")
     assert snapshot(store) == before
 
 

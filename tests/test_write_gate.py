@@ -241,7 +241,7 @@ def test_changed_record_with_a_new_act_made_for_it_is_written(repo):
     new_text = _with_act_line(moved, _act_for(moved))
     write_active_scar(p, new_text)
     assert p.read_text() == new_text
-    from scar.store import act_matches_record
+    from scar.record import act_matches_record
     assert act_matches_record(parse_scar_text(p.read_text())) is True
 
 
