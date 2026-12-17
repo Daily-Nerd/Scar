@@ -366,8 +366,9 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "scar"
 #   atomic.py    THE atomic replace (fdopen + os.replace), owned once (#430); the
 #                gate, gc, cascade and the hook failure size cap all call it
 #   store.py     init README/keep, candidate write, the exclusive create in
-#                commit_promotion (the signing path); the gate's own write is
-#                now a call to atomic.py, so 6 -> 4
+#                commit_promotion (the signing path), the amendment candidate's
+#                exclusive create (#528, under candidates/ only); the gate's own
+#                write is now a call to atomic.py, so 6 -> 4, then 5
 #   cli.py       init example seed, a log append, candidate write
 #   mcp.py       candidate write (scar_draft)
 #   gc / cascade absent: their atomic replace moved to atomic.py (2 -> 0 each)
@@ -384,7 +385,7 @@ ALLOWED_WRITE_SITES = {
     "hooks.py": 4,
     "installer.py": 8,
     "mcp.py": 1,
-    "store.py": 4,
+    "store.py": 5,
 }
 
 _WRITE_ATTRS = {"write_text", "write_bytes"}

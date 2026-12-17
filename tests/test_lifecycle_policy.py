@@ -342,3 +342,15 @@ def test_lint_hint_and_reactivate_agree_on_a_self_matching_pattern(repo, capsys)
     assert "still dead" in capsys.readouterr().out
 
 
+
+
+def test_lifecycle_unchanged_by_amendment():
+    """#528: amending is not a transition. No status and no move was added."""
+    assert {s: p.moves for s, p in LIFECYCLE.items()} == {
+        "candidate": ("active", "archived"),
+        "active": ("challenged", "archived", "orphaned"),
+        "challenged": ("active", "archived", "orphaned"),
+        "archived": (),
+        "orphaned": ("active", "challenged", "archived"),
+        "template": (),
+    }
