@@ -986,6 +986,7 @@ Only an active scar is ever signed (`check_signable_status`, `resign_target`).
 | Status | Signed | Why |
 |---|---|---|
 | `candidate` | no | Promotion signs it as it becomes active |
+| `amendment` | no | Promotion signs the target it amends, never the file |
 | `active` | yes | |
 | `challenged` | no | Refused: only an active scar is signed |
 | `orphaned` | no | Refused: only an active scar is signed |

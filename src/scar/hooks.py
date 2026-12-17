@@ -903,7 +903,10 @@ def _session_notice_payload(payload: dict, verify_claude_hook: bool = True) -> i
     active, broken, cands = store.active(), store.broken(), store.pending_candidates()
     state = (f"{len(active)} active scar(s)" if active
              else "0 scars yet, the convention is live, be the first to record one")
-    pending = f", {len(cands)} candidate(s) pending review" if cands else ""
+    amending = len(store.pending_amendments())
+    pending = (f", {len(cands)} candidate(s) pending review"
+               + (f" ({amending} amending an active scar)" if amending else "")
+               if cands else "")
     warn = (f" WARNING: {len(broken)} unparseable or unreadable scar file(s) that can never "
             f"fire: {', '.join(b.name for b in broken)}, fix their frontmatter or permissions."
             if broken else "")

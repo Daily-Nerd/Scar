@@ -297,7 +297,8 @@ def test_mixed_batch_ids_n_n_plus_1(repo):
     cdir = repo / ".scars" / "candidates"
     (cdir / "a.md").write_text(CANDIDATE.format(n=2))
     (cdir / "am.md").write_text(CANDIDATE.format(n=1).replace(
-        "---\n", f"---\namends: 1\namends_base: {base}\n", 1))
+        "---\n", f"---\namends: 1\namends_base: {base}\n", 1).replace(
+        "status: candidate", "status: amendment"))
     (cdir / "b.md").write_text(CANDIDATE.format(n=3))
     store = ScarStore.discover(repo)
     n = store.next_id()

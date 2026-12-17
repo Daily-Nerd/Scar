@@ -87,12 +87,14 @@ def candidate_ages(store: ScarStore) -> list[dict]:
     oldest-first. STRICTLY read-only, never writes to ``.scars/``."""
     now = time.time()
     entries = []
+    amending = {p.name for p in store.pending_amendments()}
     for p in store.pending_candidates():
         try:
             age_days = (now - p.stat().st_mtime) / SECONDS_PER_DAY
         except OSError:
             continue
-        entries.append({"name": p.name, "age_days": round(age_days, 1)})
+        entries.append({"name": p.name, "age_days": round(age_days, 1),
+                        "amendment": p.name in amending})
     entries.sort(key=lambda e: -e["age_days"])
     return entries
 

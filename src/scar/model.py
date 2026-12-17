@@ -24,11 +24,14 @@ class StatusPolicy:
     signable: a tool may sign its record (`scar resign`, signing in place).
     act_judged: lint judges its act (unreadable, stale, or missing and not
       pinned in pre_signing). Only a status a command can sign, or reach a signable
-      status from, is judged, so every act error lint raises has a remedy."""
+      status from, is judged, so every act error lint raises has a remedy.
+    pending: a file in candidates/ waiting for a person's `scar promote`
+      (candidate and amendment): it never fires and is held to the draft rules."""
     moves: tuple[str, ...] = ()
     fires: bool = False
     signable: bool = False
     act_judged: bool = False
+    pending: bool = False
 
 
 # #377, #442: the ONE table of lifecycle policy, defined here beside the parser
@@ -40,7 +43,14 @@ class StatusPolicy:
 # reports it). Because nothing can sign an archived scar, lint does not judge
 # its act: an error there could never be cleared.
 LIFECYCLE: dict[str, StatusPolicy] = {
-    "candidate": StatusPolicy(moves=("active", "archived")),
+    "candidate": StatusPolicy(moves=("active", "archived"), pending=True),
+    # #528: an amendment file. Promote CONSUMES it (the file is removed and its
+    # target is rewritten, the target's own status unchanged), so promote is not
+    # an edge here: amendment -> active does not exist, which is the point. A
+    # CLI that predates amendments reads this status as "not candidate" and
+    # refuses it, instead of promoting it as a new duplicate scar. The only
+    # status move is retiring the draft in place (scar archive), history kept.
+    "amendment": StatusPolicy(moves=("archived",), pending=True),
     "active": StatusPolicy(moves=("challenged", "archived", "orphaned"),
                            fires=True, signable=True, act_judged=True),
     "challenged": StatusPolicy(moves=("active", "archived", "orphaned"),
@@ -84,6 +94,7 @@ def unsignable_reason(scar_id: int | None, status: str) -> str | None:
 
 
 STATUSES = tuple(LIFECYCLE)
+AMENDMENT_STATUS = "amendment"
 
 _FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?(.*)$", re.DOTALL)
 
@@ -194,15 +205,23 @@ class Scar:
     # (`amends`) and the fingerprint of that scar's amendable content when the
     # draft was made (`amends_base`). Neither is ever written onto an active
     # scar. A present-but-malformed `amends` leaves None here and its name in
-    # unreadable_fields: is_amendment stays True, so it can never be mistaken
-    # for a new scar and promoted as one.
+    # unreadable_fields; the file is an amendment by its status alone, so it can
+    # never be mistaken for a new scar and promoted as one.
     amends: int | None = None
     amends_base: str = ""
 
     @property
     def is_amendment(self) -> bool:
-        return self.amends is not None or any(
-            name in self.unreadable_fields for name in AMENDS_UNREADABLE)
+        """The ONE discriminator (#528): the status, nothing else. Whether the
+        amendment keys are well formed is lint's question, never this one's."""
+        return self.status == AMENDMENT_STATUS
+
+    @property
+    def has_amendment_keys(self) -> bool:
+        """Any trace of `amends` / `amends_base`, readable or not. A file that
+        has them without the amendment status is an error, never a new scar."""
+        return (self.amends is not None or bool(self.amends_base) or any(
+            name in self.unreadable_fields for name in AMENDS_UNREADABLE))
 
     def _refuse_line_breaks(self) -> None:
         """The ONE place a field is checked before it is written: a line break

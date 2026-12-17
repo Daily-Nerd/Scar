@@ -10,8 +10,9 @@ from dataclasses import dataclass
 
 from . import clock, presence, symbols
 from .config import Config, signing_problem
-from .model import (SEVERITIES, STATUSES, TYPES, ParseError, Scar, is_valid_url, parse_scar_text,
-                    policy, signable_after_move, unsignable_reason)
+from .model import (AMENDMENT_STATUS, AMENDS_UNREADABLE, SEVERITIES, STATUSES, TYPES,
+                    ParseError, Scar, is_valid_url, parse_scar_text, policy,
+                    signable_after_move, unsignable_reason)
 from .record import (MAX_RECORD_BYTES, MAX_RECORD_LINES, RenderFit, amendable_hash,
                      apply_amendment, record_hash, signed_record_message,
                      signed_record_would_change)
@@ -459,20 +460,20 @@ _TARGET_STATUS_HINTS = {
 }
 
 
-# Where amendment keys are meaningful: a pending candidate, and the archived
-# draft kept as history. Anywhere else they are an error, and the evidence
-# warning (an amendment keeps its target's evidence) is not suppressed.
-_AMENDMENT_STATUSES = ("candidate", "archived")
+# Where amendment keys are meaningful: an amendment, and the archived draft
+# kept as history. Anywhere else they are an error, and the evidence warning
+# (an amendment keeps its target's evidence) is not suppressed.
+_AMENDMENT_STATUSES = (AMENDMENT_STATUS, "archived")
 _AMENDMENT_KEYS_REFUSED = tuple(s for s in STATUSES if s not in _AMENDMENT_STATUSES)
 
 
 def judged_amendment(candidate: Scar) -> bool:
-    """True when `candidate` is an amendment still waiting for review: a readable
-    `amends` and status `candidate`. The ONE test lint, promote, the `--json`
+    """True when `candidate` is an amendment still waiting for review: status
+    `amendment` and a readable `amends`. The ONE test lint, promote, the `--json`
     amendments list and the review queue share. An archived amendment is
     history and is never judged, or it would turn lint red with no way to clear
     it (archived is terminal)."""
-    return candidate.amends is not None and candidate.status == "candidate"
+    return candidate.is_amendment and candidate.amends is not None
 
 
 def amendment_verdict(candidate: Scar, targets: list[Scar],
@@ -571,17 +572,17 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
             "error", "missing status field, an omitted status silently "
             "defaults to active, bypassing human promotion; write "
             "status: candidate (or the intended status) explicitly"))
-    if scar.status == "candidate" and scar.promoted_by:
+    if policy(scar.status).pending and scar.promoted_by:
         # #287: only promote writes this, and a candidate has not been
         # promoted, so the field here is a claim nobody made (an agent can
         # write any name). Promote overwrites it regardless; this just makes
         # the pre-seeding visible instead of silent.
         findings.append(Finding(
-            "warning", f"candidate carries promoted_by: {scar.promoted_by}, "
+            "warning", f"{scar.status} carries promoted_by: {scar.promoted_by}, "
             "only promote writes this field; nobody has vouched for a candidate"))
-    if scar.status == "candidate" and scar.promoted_from:
+    if policy(scar.status).pending and scar.promoted_from:
         findings.append(Finding(
-            "warning", f"candidate carries promoted_from: {scar.promoted_from}, "
+            "warning", f"{scar.status} carries promoted_from: {scar.promoted_from}, "
             "only promote writes this field; a candidate has not been promoted"))
     if scar.promoted_by_source == "git-config":
         # #295: git-config is a computed identity, not a typed vouch: an
@@ -637,19 +638,32 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
     for name in scar.unreadable_fields:
         findings.append(Finding("error", _UNREADABLE_MESSAGES.get(name, _FLOW_LIST_MESSAGE)
                                 .format(name=name)))
-    if (scar.is_amendment or scar.amends_base) and scar.status in _AMENDMENT_KEYS_REFUSED:
-        # Amendment keys are a candidate's: promote clears them when it merges,
-        # and an archived draft is kept history. On a scar that fires they are
-        # the shape of an amendment that was never merged (or a hand edit).
+    if scar.has_amendment_keys and scar.status in _AMENDMENT_KEYS_REFUSED:
+        if scar.status == "candidate":
+            # The version-skew control (#528): the status is the discriminator,
+            # so keys on a candidate are never promoted as a new scar.
+            findings.append(Finding(
+                "error", "amendment keys (amends, amends_base) on a candidate: an "
+                "amendment is written with status: amendment (scar amend N does "
+                "this); change the status, or remove the keys to make a new scar"))
+        else:
+            # Amendment keys belong to an amendment (promote consumes them when
+            # it merges) and to the archived draft kept as history. On a scar
+            # that fires they are an amendment never merged, or a hand edit.
+            findings.append(Finding(
+                "error", f"amendment keys (amends, amends_base) on a {scar.status} scar: "
+                "they belong to an amendment only; remove them, or promote the "
+                "amendment instead"))
+    elif scar.is_amendment and scar.amends is None and not any(
+            n in scar.unreadable_fields for n in AMENDS_UNREADABLE):
         findings.append(Finding(
-            "error", f"amendment keys (amends, amends_base) on a {scar.status} scar: "
-            "they belong to a candidate only; remove them, or promote the "
-            "amendment candidate instead"))
-    elif scar.amends_base and not scar.is_amendment:
+            "error", "status: amendment without amends: add amends: <id> of the "
+            "scar it changes (scar amend N writes one), or archive the file"))
+    elif scar.amends_base and scar.amends is None and not scar.is_amendment:
         findings.append(Finding(
             "error", "amends_base without amends: the file names a base but no scar "
             "to amend; add amends: <id> or remove amends_base"))
-    if scar.status == "candidate":
+    if policy(scar.status).pending:
         findings.extend(_candidate_author_findings(scar.authors))
     # Author identity drift (#182): one handle, two casings = one human
     # credited twice. Warning, never error, two genuinely distinct people
@@ -665,7 +679,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
                 + ", one human, two spellings; keep one"))
     # An amendment keeps the target's evidence (the merge never drops it), so a
     # candidate with none of its own is not unevidenced.
-    if not scar.evidence and not (scar.is_amendment and scar.status in _AMENDMENT_STATUSES):
+    if not scar.evidence and not (scar.has_amendment_keys and scar.status in _AMENDMENT_STATUSES):
         findings.append(Finding("warning", "no evidence links, challengeable on sight"))
     for e in scar.evidence:
         if e.startswith("url:") and not is_valid_url(e[len("url:"):]):

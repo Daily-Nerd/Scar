@@ -200,7 +200,7 @@ def test_amendment_measured_with_target_id(repo, capsys, monkeypatch):
     (repo / ".scars" / "candidates" / "amend-3-t.md").write_text(
         f"---\namends: 3\namends_base: {base}\ntype: fence\ntitle: T\nseverity: low\n"
         "confidence: 0.5\ncreated: 2026-11-02\nauthors: [\"claude-code\"]\n"
-        f"anchors:\n  - path: src/x.py\nstatus: candidate\n---\n\n{LONG}\n")
+        f"anchors:\n  - path: src/x.py\nstatus: amendment\n---\n\n{LONG}\n")
     measured = []
     real = cli.render_fit
     monkeypatch.setattr(cli, "render_fit", lambda scar: measured.append(scar.id) or real(scar))

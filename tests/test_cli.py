@@ -2955,7 +2955,7 @@ def test_gc_json_reports_candidate_ages_and_fp_log(repo, capsys, monkeypatch):
 
     assert main(["gc", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["candidates"] == [{"name": "a.md", "age_days": 0.0}]
+    assert data["candidates"] == [{"name": "a.md", "age_days": 0.0, "amendment": False}]
     assert data["fp_log"] == {"present": True, "size": fp_log.stat().st_size, "lines": 1,
                               "path": str(fp_log), "legacy": None}
     assert fp_log.exists()  # gc reports on the fp-log, never prunes it

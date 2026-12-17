@@ -744,7 +744,7 @@ def _amendment(target=None, **over):
             "severity: high\nconfidence: 0.9\ncreated: 2026-06-10\nauthors: [mara]\n"
             "anchors:\n  - path: payments/retry.py\n"
             f"{over.pop('evidence', '')}"
-            "status: candidate\n---\n\nWhy it must stay, in more detail.\n")
+            "status: amendment\n---\n\nWhy it must stay, in more detail.\n")
     assert not over
     return parse_scar_text(text)
 
@@ -772,7 +772,7 @@ def test_verdict_skipped_for_malformed_amends_lint_text_reports_it_once():
 def _amendment_text_with(line):
     return ("---\n" + line + "\namends_base: " + "u" + "A" * 46 + "\ntype: fence\n"
             "title: T\nseverity: high\nconfidence: 0.9\ncreated: 2026-06-10\n"
-            "authors: [mara]\nanchors:\n  - path: a.py\nstatus: candidate\n---\n\nb\n")
+            "authors: [mara]\nanchors:\n  - path: a.py\nstatus: amendment\n---\n\nb\n")
 
 
 @pytest.mark.parametrize("base", ["", "uShort", "x" + "A" * 46, "u" + "A" * 47, "u" + "A" * 45 + "!"])
@@ -865,10 +865,15 @@ def test_verdict_challenge_note_is_not_stale():
 
 
 def test_lint_text_amends_base_without_amends_is_an_error():
-    text = _amendment_text_with("type: fence").replace("amends_base", "amends_base", 1)
+    # archived keeps its keys as history, so the only finding is the missing id
+    text = _amendment_text_with("type: fence").replace("status: amendment", "status: archived")
     findings = lint_text(text)
     assert any(f.level == "error" and "amends_base without amends" in f.message
                for f in findings)
+    # on an amendment the missing key is its own error
+    amendment = lint_text(_amendment_text_with("type: fence"))
+    assert any(f.level == "error" and "status: amendment without amends" in f.message
+               for f in amendment)
 
 
 @pytest.mark.parametrize("value", ["abc", "3.5", "", "[3]", "0", "-2"])
@@ -883,12 +888,13 @@ def test_lint_text_malformed_amends_error_text_is_not_flow_list(value):
 def test_no_evidence_links_warning_skipped_for_amendment():
     findings = lint_text(_amendment_text_with("amends: 3"))
     assert not any("no evidence links" in f.message for f in findings)
-    plain = lint_text(_amendment_text_with("amends_base_unused: x"))
+    plain = lint_text(_amendment_text_with("amends_base_unused: x")
+                      .replace("status: amendment", "status: active"))
     assert any("no evidence links" in f.message for f in plain)
 
 
 def test_preseed_warnings_promoted_by_and_from_still_fire():
     text = _amendment_text_with("amends: 3").replace(
-        "status: candidate", "status: candidate\npromoted_by: mara\npromoted_from: x")
+        "status: amendment", "status: amendment\npromoted_by: mara\npromoted_from: x")
     msgs = " ".join(f.message for f in lint_text(text))
     assert "carries promoted_by" in msgs and "carries promoted_from" in msgs

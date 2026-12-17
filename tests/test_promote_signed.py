@@ -291,7 +291,8 @@ def test_preflight_ids_mixed_batch(repo, fakes, monkeypatch):
                       .replace("---\n", "---\nid: 1\n", 1))
     base = amendable_hash(parse_scar_text(target.read_text()))
     amend = candidate(repo, "amend-1-x.md", CANDIDATE.replace(
-        "---\n", f"---\namends: 1\namends_base: {base}\n", 1))
+        "---\n", f"---\namends: 1\namends_base: {base}\n", 1).replace(
+        "status: candidate", "status: amendment"))
     new_a, new_b = candidate(repo, "a.md"), candidate(repo, "b.md")
     store = ScarStore.discover(repo)
     n = store.next_id()

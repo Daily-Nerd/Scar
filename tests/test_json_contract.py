@@ -418,7 +418,7 @@ def _amendment_candidate(repo, name, base, *, amends="1", title="Scar one, amend
     (repo / ".scars" / "candidates" / name).write_text(
         f"---\namends: {amends}\namends_base: {base}\ntype: deadend\ntitle: {title}\n"
         "severity: medium\nconfidence: 0.7\ncreated: 2026-06-11\nauthors: [k]\n"
-        "anchors:\n  - path: src/\nstatus: candidate\n---\n\nA better body.\n",
+        "anchors:\n  - path: src/\nstatus: amendment\n---\n\nA better body.\n",
         encoding="utf-8")
 
 

@@ -484,7 +484,7 @@ def _amend(root, name, base, *, amends="1", title="A sound new title"):
     (root / ".scars" / "candidates" / name).write_text(
         f"---\namends: {amends}\namends_base: {base}\ntype: landmine\ntitle: {title}\n"
         "severity: medium\nconfidence: 0.8\ncreated: 2026-06-11\nauthors: [k]\n"
-        "anchors:\n  - path: src/live/\nstatus: candidate\n---\n\nHOSTILE-BODY-TEXT\n")
+        "anchors:\n  - path: src/live/\nstatus: amendment\n---\n\nHOSTILE-BODY-TEXT\n")
 
 
 def _aqueue(capsys):

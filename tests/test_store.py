@@ -446,7 +446,8 @@ def test_ensure_candidates_dir_recreates_missing_folder_idempotently(repo):
 from scar.model import STATUSES  # noqa: E402
 from scar.store import LIFECYCLE_TRANSITIONS  # noqa: E402
 
-NON_CANDIDATE = [s for s in STATUSES if s != "candidate"]
+# An amendment is refused by its own rules (test_amendment_status.py).
+NON_CANDIDATE = [s for s in STATUSES if s not in ("candidate", "amendment")]
 
 
 def _snapshot(repo):
@@ -730,7 +731,7 @@ Why X failed.
 """
 
 
-def _amendment_text(base, amends=3, title="Tried X, failed harder", status="candidate"):
+def _amendment_text(base, amends=3, title="Tried X, failed harder", status="amendment"):
     return (f"---\namends: {amends}\namends_base: {base}\ntype: deadend\ntitle: {title}\n"
             "severity: medium\nconfidence: 0.7\ncreated: 2026-06-11\n"
             'authors: ["claude-code"]\nanchors:\n  - path: src/\n'

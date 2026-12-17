@@ -31,7 +31,7 @@ Why X failed.
 
 
 def amendment_text(base, *, amends="3", type_="deadend", title="Tried X, failed harder",
-                   status="candidate", evidence="", body="Why X failed, in more detail."):
+                   status="amendment", evidence="", body="Why X failed, in more detail."):
     return (f"---\namends: {amends}\namends_base: {base}\ntype: {type_}\ntitle: {title}\n"
             "severity: medium\nconfidence: 0.7\ncreated: 2026-06-11\n"
             'authors: ["claude-code"]\nanchors:\n  - path: src/\n'
@@ -176,7 +176,7 @@ def test_amend_scaffold_roundtrip(world, monkeypatch, capsys):
             cand.command_anchors) == (tgt.path_anchors, tgt.pattern_anchors,
                                       tgt.symbol_anchors, tgt.command_anchors)
     assert cand.amends == 3 and cand.amends_base == amendable_hash(tgt)
-    assert cand.status == "candidate" and cand.authors == ["<your-runtime>"]
+    assert cand.status == "amendment" and cand.authors == ["<your-runtime>"]
     assert cand.promoted_by == "" and cand.id is None
     # unreplaced placeholder is a lint error
     assert any("placeholder" in f.message or "author" in f.message

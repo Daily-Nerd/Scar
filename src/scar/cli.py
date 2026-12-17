@@ -406,14 +406,16 @@ def _status_report(data: dict) -> _Report:
     """The lines `scar status` reports, from its data (#429)."""
     c = data["counts"]
     head = (f"{data['scars_dir']}: {c['active']} active, "
-            f"{c['candidates']} candidate(s) pending review")
+            f"{c['candidates']} candidate(s) pending review"
+            + (f" ({c['amendments']} amending an active scar)" if c["amendments"] else ""))
     lines = [head]
     rows = tuple(_ActiveRow(s["type"], s["id"], s["severity"], s["title"], s["file"])
                  for s in data["active"])
     for s in data["challenged"]:
         lines.append(f"  [challenged {s['type']} {output.label(s['id'], s['file'])}] {s['title']}")
+    amending = set(data["amendments"])
     for name in data["candidates"]:
-        lines.append(f"  candidate: {name}")
+        lines.append(f"  {'amendment' if name in amending else 'candidate'}: {name}")
     for s in data["review_due"]:
         lines.append(f"  REVIEW DUE [{s['type']} {output.label(s['id'], s['file'])}] review_after "
                      f"{s['review_after']} \u2014 re-verify, then update the date or archive")
@@ -434,7 +436,7 @@ def _status_report(data: dict) -> _Report:
     return _Report(before=(head,), rows=rows, after=tuple(lines[1:]))
 
 
-_STATUS_STYLES = (("[challenged", "dim"), ("candidate:", "cyan"), ("REVIEW DUE", "yellow"),
+_STATUS_STYLES = (("[challenged", "dim"), ("candidate:", "cyan"), ("amendment:", "cyan"), ("REVIEW DUE", "yellow"),
                   ("orphan-detected", "red"), ("orphaned", "dim"),
                   ("partial-rot", "yellow"), ("WARNING:", "bold red"))
 
@@ -1263,6 +1265,7 @@ def _cmd_status(args) -> int:
     if store is None:
         return 1
     active, broken, cands = store.active(), store.broken(), store.pending_candidates()
+    amends = store.pending_amendments()
     challenged = [(f, s) for f, s in store.parsed() if s.status == "challenged"]
     due = _review_due(store)
 
@@ -1284,6 +1287,9 @@ def _cmd_status(args) -> int:
         "challenged": [{"type": s.type, "id": s.id, "title": s.title, "file": store.rel(f)}
                        for f, s in challenged],
         "candidates": [c.name for c in cands],
+        # Additive (#528): the pending candidates that are amendments, so a
+        # consumer can tell "promote into a new scar" from "change scar N".
+        "amendments": [a.name for a in amends],
         "review_due": _review_due_json(store, due),
         # Count-based review trigger (#274), kept SEPARATE from review_due:
         # one is a date passing, the other is accumulated firings, and a
@@ -1303,6 +1309,7 @@ def _cmd_status(args) -> int:
         "counts": {
             "active": len(active),
             "candidates": len(cands),
+            "amendments": len(amends),
             "orphan_detected": len(detected),
             "orphaned": len(persisted),
             "partial_rot": len(partial),
@@ -3489,7 +3496,8 @@ def _cmd_gc(args) -> int:
             fverb, dropped_firings, args.max_firings))
         output.say(output.fmt("  {} candidate(s) pending review", len(candidates)))
         for c in candidates:
-            output.say(output.fmt("    {}, {}d old", c['name'], c['age_days']))
+            output.say(output.fmt("    {}, {}d old{}", c['name'], c['age_days'],
+                                  " (amendment)" if c["amendment"] else ""))
         if candidates:
             output.say("    review with `scar promote <path>` or delete rejected files")
         for line in _fp_log_lines(fp_log):

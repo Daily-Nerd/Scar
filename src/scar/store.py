@@ -17,7 +17,7 @@ from . import config
 from .actor import Actor, has_stamp, note_safe, stamp_note
 from .atomic import atomic_write_text
 from .lint import AmendmentVerdict, amendment_verdict, lint_text
-from .model import (AMENDABLE, LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError,
+from .model import (AMENDABLE, AMENDMENT_STATUS, LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError,
                     Scar, parse_scar_text, policy, unsignable_reason)
 from .record import (amendable_hash, amendment_diff, apply_amendment, record_hash,
                      signed_record_message, signed_record_would_change)
@@ -587,6 +587,19 @@ class ScarStore:
                 out.append(p)
         return out
 
+    def pending_amendments(self) -> list[Path]:
+        """The pending candidates that are amendments (status amendment): the
+        subset of pending_candidates() a person promotes into an existing scar.
+        An unparseable file is never one (it is listed as a candidate)."""
+        out = []
+        for p in self.pending_candidates():
+            try:
+                if read_scar(p).is_amendment:
+                    out.append(p)
+            except (ParseError, OSError):
+                continue
+        return out
+
     def archive_candidate(self, candidate: Path, reason: str, date: str,
                           actor: Actor) -> Path:
         """Retire a candidate in place: same file, same name, status archived,
@@ -690,7 +703,7 @@ class ScarStore:
             raise ValueError(f"cannot tell whether signing is on: {exc}") from None
         if org is not None and (why := unsignable_reason(scar_id, target.status)):
             raise ValueError(why)
-        for pending in self.pending_candidates():
+        for pending in self.pending_amendments():
             try:
                 other = read_scar(pending)
             except (ParseError, OSError):
@@ -698,7 +711,7 @@ class ScarStore:
             if other.amends == scar_id:
                 raise ValueError(f"candidates/{pending.name} already amends scar "
                                  f"{scar_id}; promote or delete it first")
-        draft = Scar(type=target.type, status="candidate", created=date,
+        draft = Scar(type=target.type, status=AMENDMENT_STATUS, created=date,
                      authors=["<your-runtime>"], amends=scar_id,
                      amends_base=amendable_hash(target))
         for name in AMENDABLE:
@@ -839,7 +852,10 @@ class ScarStore:
             current = self._parse_candidate_file(candidate)
         except UnparseableCandidate:
             current = None  # unparseable: lint below reports it as an error
-        if current is not None:
+        if current is not None and not current.is_amendment:
+            # An amendment is not a move to active: promote consumes it into its
+            # target, judged by the verdict below. Everything else must be a
+            # candidate, which is also what a CLI without amendments enforces.
             try:
                 _check_transition(current.status, "active", via_promote=True)
             except ValueError:
@@ -856,7 +872,7 @@ class ScarStore:
         errors = [f for f in findings if f.level == "error"]
         if errors:
             raise ValueError(f"refusing to promote, lint errors: {'; '.join(f.message for f in errors)}")
-        if current is not None and current.amends is not None:
+        if current is not None and current.is_amendment and current.amends is not None:
             try:
                 verdict = self.verdict_for(current)
             except config.ConfigError as exc:
