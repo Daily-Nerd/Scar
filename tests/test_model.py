@@ -733,10 +733,12 @@ def test_field_does_not_cross_newlines(empty_key):
     assert s.confidence == 0.7
     for value in (s.title, s.created, s.type, s.severity, s.status):
         assert "confidence" not in value
-    # An empty value reads as the field's default, as it always did on the last line.
-    defaults = {"title": s.title == "", "created": s.created == "", "type": s.type == "deadend",
-                "severity": s.severity == "medium", "status": s.status == "active"}
-    assert defaults[empty_key]
+    # An empty value is empty, never the field's default (missing key is not a
+    # value): where the default means something the name is recorded unreadable.
+    empty = {"title": s.title == "", "created": s.created == "", "type": s.type == "",
+             "severity": s.severity == "", "status": s.status == ""}
+    assert empty[empty_key]
+    assert (empty_key in s.unreadable_fields) == (empty_key in ("type", "severity", "status"))
 
 
 _SIBLING = {"path": ("symbol", "symbol_anchors"), "pattern": ("path", "path_anchors"),

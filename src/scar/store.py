@@ -523,7 +523,7 @@ class ScarStore:
         Today that is active, plus challenged (disputed but not yet resolved
         by a human: suppressing them would let a mere objection silently
         delete knowledge)."""
-        return [(f, s) for f, s in self.parsed() if policy(s.status).fires]
+        return [(f, s) for f, s in self.parsed() if s.fires]
 
     def scan(self) -> tuple[list[tuple[Path, Scar]], list[Path]]:
         """One directory pass returning (firing, broken) together (#186).
@@ -541,7 +541,7 @@ class ScarStore:
                 # parse (#501): name it, never drop it without a word.
                 broken.append(f)
                 continue
-            if policy(scar.status).fires:
+            if scar.fires:
                 firing.append((f, scar))
         return firing, broken
 

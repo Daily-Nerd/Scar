@@ -223,6 +223,14 @@ class Scar:
         return (self.amends is not None or bool(self.amends_base) or any(
             name in self.unreadable_fields for name in AMENDS_UNREADABLE))
 
+    @property
+    def fires(self) -> bool:
+        """The ONE test of whether a scar injects: its status fires AND none of
+        the scalars with a meaningful default is present but empty. Every
+        matcher, hook and liveness pass asks this, never `policy(status)`."""
+        return policy(self.status).fires and not any(
+            name in self.unreadable_fields for name in BLANK_REFUSED)
+
     def _refuse_line_breaks(self) -> None:
         """The ONE place a field is checked before it is written: a line break
         in a bare single-line value starts a new key, so it is refused here for
@@ -307,6 +315,10 @@ AMENDMENT_META = ("unreadable_fields", "amends", "amends_base")
 # whole number, or present on more than one line (which one would win is a
 # guess, so neither does).
 AMENDS_UNREADABLE = ("amends", "amends_duplicate")
+# The scalars whose default means something. Present but empty, the value is ""
+# (or the default for confidence, which is a float) and the name lands in
+# unreadable_fields, so lint refuses the file and `Scar.fires` is False.
+BLANK_REFUSED = ("type", "severity", "confidence", "status")
 
 
 _TRAILING_COMMENT_RE = re.compile(r"\s+#.*$")
@@ -420,8 +432,12 @@ def _raw_field(front: str, name: str, strip_comment: bool = True) -> str | None:
 
 
 def _field(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
-    """The value of `name:`, or *default* when the key is absent or empty."""
-    return _raw_field(front, name, strip_comment) or default
+    """The value of `name:`, or *default* when the key is ABSENT. A key that is
+    present but empty is "", never the default: where the default means
+    something (active, deadend, medium, 0.5) reading the empty value as it made
+    a record nobody had vetted look vetted (missing key is not a value)."""
+    raw = _raw_field(front, name, strip_comment)
+    return default if raw is None else raw
 
 
 def _scalar(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
@@ -539,7 +555,8 @@ def parse_scar_text(text: str) -> Scar:
     except ValueError:
         scar_id = None
 
-    unreadable: list[str] = []
+    unreadable: list[str] = [name for name in BLANK_REFUSED
+                             if _raw_field(front, name) == ""]
     authors = _flow_list(front, "authors", unreadable)
     amends = _amends(front, unreadable)
 
