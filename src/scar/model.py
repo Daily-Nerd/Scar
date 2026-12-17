@@ -374,8 +374,16 @@ def _evidence_line(entry: str) -> str:
     return entry
 
 
+def _columns(prefix: str) -> int:
+    """The width of leading whitespace in columns (a tab stops at 8), the one
+    measure of indent. Counting characters made a tab-indented continuation
+    (one character) shallower than its key (two spaces), so it was dropped
+    where the released parser read it."""
+    return len(prefix.expandtabs())
+
+
 def _indent(line: str) -> int:
-    return len(line) - len(line.lstrip())
+    return _columns(line[:len(line) - len(line.lstrip())])
 
 
 def _continuation(front: str, end: int, key_indent: int) -> str:
@@ -403,7 +411,7 @@ def _list_items(front: str, kinds: str) -> list[tuple[str, str]]:
         rf"^({_HSPACE}*)-{_HSPACE}*({kinds}):{_HSPACE}*(.*?){_HSPACE}*$", re.MULTILINE))
     out = []
     for m in rx.finditer(front):
-        value = m.group(3) or _continuation(front, m.end(), len(m.group(1)))
+        value = m.group(3) or _continuation(front, m.end(), _columns(m.group(1)))
         if value:
             out.append((m.group(2), value))
     return out
@@ -422,7 +430,7 @@ def _raw_field(front: str, name: str, strip_comment: bool = True) -> str | None:
     m = re.search(rf"^({_HSPACE}*){name}:{_HSPACE}*(.*?){_HSPACE}*$", front, re.MULTILINE)
     if not m:
         return None
-    value = m.group(2) or _continuation(front, m.end(), len(m.group(1)))
+    value = m.group(2) or _continuation(front, m.end(), _columns(m.group(1)))
     # A free-text scalar (title) can legitimately contain a '#' (e.g. an issue
     # ref) and is written unquoted by to_text(); stripping it as a comment
     # truncates the value on round-trip (#91). Skip the strip for those fields.

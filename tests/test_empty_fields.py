@@ -119,3 +119,22 @@ def test_an_amendment_of_a_target_with_an_empty_field_is_refused(repo):
     verdict = amendment_verdict(parse_scar_text(cand.read_text()),
                                 [parse_scar_text(target.read_text())])
     assert any("empty field (severity)" in e for e in verdict.errors), verdict
+
+
+# -- indent is measured in columns (main read these through `\s*`) ------------
+
+TAB = ("---\nid: 1\ntype: fence\ntitle: T\nseverity: medium\nstatus: active\n"
+       "anchors:\n  - path:\n\tsrc/a.py\nevidence:\n  - commit: abc1234\n---\n\nb\n")
+
+
+def test_a_tab_indented_continuation_is_read_as_main_reads_it():
+    assert parse_scar_text(TAB).path_anchors == ["src/a.py"]
+    flat = TAB.replace("\tsrc/a.py", "    src/a.py")
+    assert parse_scar_text(flat).path_anchors == ["src/a.py"]
+
+
+def test_a_tab_continuation_survives_a_rewrite(repo):
+    path = put(repo, TAB)
+    assert main(["challenge", "1", "--reason", "x", "--reviewer", "R"]) == 0
+    assert parse_scar_text(path.read_text()).path_anchors == ["src/a.py"]
+    assert [s.id for _, s in repo.scars_for_path("src/a.py")] == [1]
