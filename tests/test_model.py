@@ -848,7 +848,9 @@ def test_amends_inline_comment_tolerated():
 
 # --- a line break in a single-line field cannot start a key (#528) -----------
 
-LINE_BREAKS = ["\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"]
+# The line ends of the format are LF and the CR the file layer translates; the other separators are
+# ordinary characters and tests/test_line_end_parity.py pins that they round-trip.
+LINE_BREAKS = ["\n", "\r"]
 SINGLE_LINE_FIELDS = {
     "title": "x", "type": "x", "severity": "x", "created": "x", "promoted_by": "x",
     "promoted_by_source": "x", "promoted_from": "x", "promotion_act": "x",

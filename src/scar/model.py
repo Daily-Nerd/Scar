@@ -112,9 +112,23 @@ class LineBreakInField(ValueError):
     key (a title of "x\\namends: 1" is an amendment). Nothing is written."""
 
 
-# Every character a reader may take for the end of a line: LF, CR, VT, FF, NEL,
-# and the Unicode line and paragraph separators.
-_LINE_BREAK_RE = re.compile("[\n\r\x0b\x0c\x85\u2028\u2029]")
+# The ONE definition of where a line ends for a scar file. The parser's own line
+# end is LF (`^`/`$` in MULTILINE mode, `.`, the gap class below and
+# `_continuation`'s split all work on it); the file layer also reads a lone CR as
+# a line end (`read_scar_text` translates newlines like open()). `to_text`
+# refuses exactly those two, so by construction no value parsed from a file can
+# be refused when it is written back, and a refused one is exactly what would
+# start a new key on the next read. VT, FF, NEL, U+2028 and U+2029 are ordinary
+# characters inside a value: released parsers read them so, and main's own
+# `scar challenge --reason` can write one into a note.
+LINE_END = "\n"
+_FILE_LINE_ENDS = LINE_END + "\r"
+_LINE_BREAK_RE = re.compile("[" + _FILE_LINE_ENDS + "]")
+# Horizontal whitespace: every character `\s` matches except the line end. The
+# gap around a colon and a key's indent use it, never bare `\s` (which also
+# crosses the line end and swallowed a sibling key) and never `[ \t]` (which
+# missed NBSP, FF and the rest that released parsers skipped).
+_HSPACE = r"[^\S" + LINE_END + r"]"
 # The fields to_text writes on one line. The body is the only free-form field.
 _SINGLE_LINE_TEXT = ("type", "title", "severity", "created", "promoted_by",
                      "promoted_by_source", "promoted_from", "promotion_act",
@@ -330,7 +344,7 @@ def _evidence_line(entry: str) -> str:
 
 
 def _indent(line: str) -> int:
-    return len(line) - len(line.lstrip(" \t"))
+    return len(line) - len(line.lstrip())
 
 
 def _continuation(front: str, end: int, key_indent: int) -> str:
@@ -338,7 +352,7 @@ def _continuation(front: str, end: int, key_indent: int) -> str:
     but only when it is indented deeper than the key's own line (YAML
     continuation). A line at the same or a lower indent is another key or list
     item and is never swallowed. "" when there is none."""
-    for line in front[end + 1:].split("\n"):
+    for line in front[end + 1:].split(LINE_END):
         if line.strip():
             return line.strip() if _indent(line) > key_indent else ""
     return ""
@@ -355,7 +369,7 @@ def _list_items(front: str, kinds: str) -> list[tuple[str, str]]:
     only when indented deeper than the dash. An empty value with no such
     continuation yields nothing."""
     rx = _LIST_ITEM_RE.setdefault(kinds, re.compile(
-        rf"^([ \t]*)-[ \t]*({kinds}):[ \t]*(.*?)[ \t\r]*$", re.MULTILINE))
+        rf"^({_HSPACE}*)-{_HSPACE}*({kinds}):{_HSPACE}*(.*?){_HSPACE}*$", re.MULTILINE))
     out = []
     for m in rx.finditer(front):
         value = m.group(3) or _continuation(front, m.end(), len(m.group(1)))
@@ -374,7 +388,7 @@ def _raw_field(front: str, name: str, strip_comment: bool = True) -> str | None:
     line (missing key is not a value). Only horizontal whitespace may sit around
     the colon: `\\s*` there also matched the newline, so an empty `title:`
     captured whatever line followed, even a sibling key."""
-    m = re.search(rf"^([ \t]*){name}:[ \t]*(.*?)[ \t\r]*$", front, re.MULTILINE)
+    m = re.search(rf"^({_HSPACE}*){name}:{_HSPACE}*(.*?){_HSPACE}*$", front, re.MULTILINE)
     if not m:
         return None
     value = m.group(2) or _continuation(front, m.end(), len(m.group(1)))
