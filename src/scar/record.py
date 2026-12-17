@@ -235,7 +235,7 @@ def _lines(text: str) -> list[str]:
 def amendment_diff(old_text: str, new_text: str, rel: str) -> list[str]:
     """Unified diff of the file's own text against the text that will be
     written, every line passed through escape_display. Callers pass the raw
-    bytes read and the bytes about to be written, never two reserialized
+    bytes read and the bytes about to be written, never the text of two parsed
     records, so a key or comment the rewrite drops and a line it moves show up."""
     # Split on "\\n" only: str.splitlines also breaks on CR, VT, FF, FS, NEL and
     # U+2028, which would drop exactly the bytes escape_display must show.

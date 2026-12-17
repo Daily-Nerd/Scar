@@ -58,7 +58,7 @@ cp .scars/template.md .scars/candidates/redis-sessions.md
 $EDITOR .scars/candidates/redis-sessions.md
 scar lint                        # validate format
 scar promote redis-sessions.md   # human review gate: candidate -> active
-scar amend 7                     # draft a change to an active scar as a candidate; promote applies it in place
+scar amend 7                     # draft a change to an active scar (status: amendment); promote applies it in place
 scar hook install                # detects installed hosts, asks which to wire (--all, --runtime X)
 scar skill install               # same detection, for the scar-authoring skill
 scar hook status                 # every host with the channel that serves it (settings, plugin, none)
@@ -121,7 +121,7 @@ To add the lint gate to a job you already own, use the composite action (`action
 ## Quality discipline
 
 - **Candidates vs active:** agents and `scar harvest` only ever write to `.scars/candidates/`. A human promotes with `scar promote`, and nothing enters active enforcement without that review.
-- **Amending an active scar:** `scar amend <id>` writes a candidate that carries the scar's current fields. Edit it, then `scar promote` shows the diff of the live scar and asks y/N before changing it in place (`--yes` skips the question and still prints the diff; without a terminal it refuses without `--yes`). Id, file name, status and history stay. A CLI older than the release that added this promotes such a candidate as a duplicate scar, so pin `scar-version` to a release that has it first.
+- **Amending an active scar:** `scar amend <id>` writes a file with `status: amendment` that carries the scar's current fields. Edit it, then `scar promote` shows the diff of the live scar and asks y/N before changing it in place (`--yes` skips the question and still prints the diff; without a terminal it refuses without `--yes`). Id, file name, status and history stay. A CLI older than the release that added this refuses an amendment file instead of promoting it, so update that CLI to use amendments.
 - **Expiry conditions:** every scar can declare when it stops being true ("valid until sessions are re-derivable"). Stale knowledge is a bug.
 - **Validated in use, honestly:** a 14-day agent auto-authorship trial ([protocol and findings](experiments/auto-authorship/)) kept 3 of the drafter's candidates after human review, including one that caught a real parser bug in this repo and fired on the exact edit that fixed it. The trigger heuristic also fired falsely on 2 of its 4 firings, which is why it was retuned to revert-language only. Candidates that reached review were kept at a high rate; the trigger needed work. Both numbers are in the findings file.
 

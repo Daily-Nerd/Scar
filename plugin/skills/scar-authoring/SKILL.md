@@ -70,7 +70,8 @@ protection is dead while the gauge reads green.
    path and runs lint before writing.
 5. To change a scar that is already active, never edit the active file. Run
    `scar amend <id>`: it writes `.scars/candidates/amend-<id>-<slug>.md` with
-   the current fields. Edit that candidate, replace the placeholder in
+   `status: amendment` and the current fields. Edit that file, keep its
+   status, replace the placeholder in
    `authors` with your own name, and leave `amends` and `amends_base` as
    written (`amends_base` stops a stale draft, it is not authentication).
    Do not add `note:` evidence, `id` or `promoted_by`: they are ignored or

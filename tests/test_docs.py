@@ -1020,3 +1020,18 @@ def test_amendment_docs_say_what_the_code_does():
     # agents.md names the no-org signed refusal of 10.8
     assert "Without an org the existing act is left as it is" not in agents
     assert "would change its record" in agents
+
+
+def test_docs_say_amendments_have_their_own_status_and_old_clis_refuse_them():
+    """Version skew (#528): the control is the status, not a pinned version, so
+    no document may tell people an older CLI promotes an amendment."""
+    texts = {n: (ROOT / n).read_text(encoding="utf-8")
+             for n in ("SPEC.md", "README.md", "AGENTS.md", "website/docs/agents.md",
+                       "src/scar/skills/scar-authoring/SKILL.md")}
+    for name, text in texts.items():
+        assert "status: amendment" in text, name
+        assert "as a new, duplicate scar" not in text, name
+        assert "promotes such a candidate as a duplicate" not in text, name
+        assert "so pin `scar-version` to a release" not in text, name
+    for name in ("SPEC.md", "README.md", "website/docs/agents.md"):
+        assert "refuses" in texts[name] and "older" in texts[name], name
