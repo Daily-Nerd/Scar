@@ -68,7 +68,7 @@ amends: 7                 # id of the active or challenged scar to change
 amends_base: u...         # fingerprint of that scar's amendable fields when the draft was made (10.17)
 ```
 
-`amends` is a positive integer on one line. A value that is empty, zero, negative or not an integer is not read as "absent": the file is an amendment with an unreadable `amends`, lint reports an error, and it is never promoted as a new scar. `amends_base` is `u` followed by 46 characters of unpadded base64url, and without `amends` it is an error. An amendment never carries `id`, an act, a receipt or a `note:` evidence entry of its own: promotion ignores the first three and refuses the last. Active scars never carry either key, so their bytes are unchanged. See 5.1 for what promotion does with them.
+`amends` is a positive integer on one line, unquoted. A value that is empty, zero, negative, not an integer or quoted (`amends: "3"`) is not read as "absent": the file is an amendment with an unreadable `amends`, lint reports an error, and it is never promoted as a new scar. The key written more than once is the same: which line counts is a guess, so none does, and lint reports that `amends` is written more than once. `amends_base` is `u` followed by 46 characters of unpadded base64url, and without `amends` it is an error. An amendment never carries `id`, an act, a receipt or a `note:` evidence entry of its own: promotion ignores the first three and refuses the last. Active scars never carry either key, so their bytes are unchanged. See 5.1 for what promotion does with them.
 
 ### Type semantics
 
@@ -129,7 +129,7 @@ Also `PostToolUse`/stop-hook prompt: *"You appear to have abandoned approach X a
 
 ### 4.2 MCP server
 
-`scar mcp` exposes: `scar_query(paths|content|diff)`, `scar_why(path)` (its records also carry `amends` and `amends_base`, empty on active scars), `scar_draft(type, title, body, anchors, evidence)` (writes to `candidates/`, never directly to active; it refuses an `amends` argument, because amendments are drafted with `scar amend <id>`, which carries the anchors the tool would drop). Intended for any MCP-capable agent (Codex, Cursor, Windsurf, opencode, custom). Stdio transport is newline-delimited JSON per the MCP spec ([#162](https://github.com/Daily-Nerd/Scar/issues/162), fixed).
+`scar mcp` exposes: `scar_query(paths|content|diff)` (each match also carries `amends` and `amends_base`, empty on active scars), `scar_why(path)` (its records also carry `amends` and `amends_base`, empty on active scars), `scar_draft(type, title, body, anchors, evidence)` (writes to `candidates/`, never directly to active; it refuses an `amends` argument, because amendments are drafted with `scar amend <id>`, which carries the anchors the tool would drop). Intended for any MCP-capable agent (Codex, Cursor, Windsurf, opencode, custom). Stdio transport is newline-delimited JSON per the MCP spec ([#162](https://github.com/Daily-Nerd/Scar/issues/162), fixed).
 
 ### 4.3 Ranking and the fatigue budget
 
@@ -197,13 +197,13 @@ these commands by not passing them, not by a gate.
 
 Changing what an active scar says is not a transition: the status, the id, the file name and the history stay. The change goes through a candidate, so the human gate of `promote` still applies.
 
-1. `scar amend 7` writes `.scars/candidates/amend-7-<slug>.md`: the scar's amendable fields, `amends: 7` and `amends_base` (10.17), a placeholder in `authors` that lint rejects until it is replaced, and nothing else. It refuses a missing, candidate, orphaned or archived target, and a second amendment for the same id.
+1. `scar amend 7` writes `.scars/candidates/amend-7-<slug>.md`: the scar's amendable fields, `amends: 7` and `amends_base` (10.17), a placeholder in `authors` that lint rejects until it is replaced, and nothing else. It refuses a missing, candidate, orphaned or archived target, a second pending amendment for the same id, and, under an org, a challenged target. An archived amendment candidate stays in `candidates/` as history, so a new draft takes the next free name (`amend-7-<slug>-2.md`).
 2. The author edits the candidate. `scar lint` judges it (missing target, status, type change, a `note:` entry, a base that no longer matches, nothing changed).
-3. `scar promote amend-7-<slug>.md` prints the diff of the target as it will be written, then asks `y/N`. `--yes` skips the question and still prints the diff. Without a terminal and without `--yes` it refuses. New scars in the same batch never ask. A "no" stops the batch before any write.
+3. `scar promote amend-7-<slug>.md` prints the diff of the target's own bytes against the bytes that will be written (so a key, comment or line the rewrite drops or moves shows), then asks `y/N`. Every target is read again after the last answer and before the first write; one that changed writes nothing. `--yes` skips the question and still prints the diff. Without a terminal and without `--yes` it refuses. New scars in the same batch never ask. A "no" stops the batch before any write.
 
 The classification is one list of fields in `record.py`. **Amendable** (taken from the candidate): `title`, `severity`, `confidence`, the four anchor lists, `expires_condition`, `review_after`, `review_after_firings`, `violation`, `revives_if`, `body`. **Preserved** (kept from the target): `id`, `type`, `status`, `created`, `authors`, `promoted_by`, `promoted_by_source`, `promotion_act`, `promotion_receipt`, `promoted_from`, and `evidence`, to which the non-note entries of the candidate that the target does not already hold are appended. Everything a candidate says in a preserved field is ignored, never merged. `type` must be equal, since it is part of the file name.
 
-One dated note is appended in the same write, stamped with the actor like every other note: `amended <date>: from candidates/<name>, drafted by <authors> (by <name>, <source>)`. The write goes through the gate of 10.8. Under an org the target must be active, the act is renewed in the same write after one touch, and a cancelled touch writes nothing (10.12). A challenged target is amended only when no org is configured. Only an active or challenged scar can be amended; an orphaned one is reactivated or reanchored first.
+One dated note is appended in the same write, stamped with the actor like every other note: `amended <date>: from candidates/<name>, drafted by <authors> (by <name>, <source>)`. The write goes through the gate of 10.8. Under an org the target must be active, the act is renewed in the same write after one touch, and a cancelled touch writes nothing (10.12). A challenged target is amended only when no org is configured; lint, `scar amend`, the review queue and `scar promote` read the same verdict, org included. Only an active or challenged scar can be amended; an orphaned one is reactivated or reanchored first.
 
 An amendment is not a lifecycle move and adds no status. `archived` stays terminal.
 
@@ -1039,7 +1039,7 @@ or orphaned one `scar reactivate N`, then `scar resign --id N`. A scar with no
 id has no number to resign, so `act-no-id` says to make the file a candidate
 and run `scar promote`.
 
-Amendment candidates are judged separately and never by this table (they carry no act). `scar lint` reports as errors: an unreadable `amends`, `amends_base` without `amends` or a malformed one, no scar with that id, an id carried by several scars, a target that is not active or challenged, a changed `type`, a `note:` entry, and an amendment that changes nothing (its amendable fields equal the target's and it adds no evidence). It reports as a warning an `amends_base` that no longer matches the target (`scar changed since the draft`, remedy: delete the candidate and run `scar amend` again). `scar promote` refuses on any of them and writes nothing.
+Amendment candidates are judged separately and never by this table (they carry no act). Only a pending one (status `candidate`) is judged: an archived amendment is history, lint skips it, and it is absent from the `amendments` list and the review queue. `scar lint` reports as errors: an unreadable or repeated `amends`, `amends_base` without `amends` or a malformed one, no scar with that id, an id carried by several scars, a target that is not active or challenged (under an org, not active), a changed `type`, a `note:` entry, and an amendment that changes nothing (its amendable fields equal the target's and it adds no evidence). It reports as a warning an `amends_base` that no longer matches the target (`scar changed since the draft`, remedy: delete the candidate and run `scar amend` again). `scar promote` refuses on any of them and writes nothing.
 
 ### 10.14 Verify states
 

@@ -955,6 +955,34 @@ def test_amendment_documented(name):
     assert not missing, f"{name} does not mention: {missing}"
 
 
+def test_website_does_not_say_the_act_is_kept_under_an_org():
+    """Under an org the same write signs the amended record, so the act is
+    renewed. The website said it was kept, which is true only without an org."""
+    text = (ROOT / "website/docs/agents.md").read_text(encoding="utf-8")
+    sentence = next(line for line in text.splitlines() if "scar amend <id>" in line)
+    assert "the act and the existing evidence are kept" not in sentence
+    assert "renewed" in sentence
+
+
+def test_spec_documents_what_scar_query_returns_for_amendments():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    line = next(ln for ln in spec.splitlines() if ln.startswith("`scar mcp` exposes"))
+    assert "each match also carries `amends` and `amends_base`" in line
+
+
+def test_spec_documents_the_amends_values_it_refuses():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    assert '`amends: "3"`' in spec          # a quoted number is not a number
+    assert "more than once" in spec         # a duplicate key is ambiguous
+    assert "archived amendment" in spec     # history, never judged
+
+
+def test_review_queue_comment_names_the_candidate_file_name():
+    src = (ROOT / "src/scar/cli.py").read_text(encoding="utf-8")
+    block = src.split("# An amendment shows on the row of the scar it would change", 1)[1][:400]
+    assert "nothing the candidate says reaches the issue" not in block
+
+
 def test_spec_names_the_amendment_sections():
     spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
     assert "### 5.1 Amending an active scar" in spec

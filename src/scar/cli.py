@@ -807,8 +807,10 @@ def _review_queue_markdown(store, data: dict) -> str:
     failed = set(data["failed_files"])
     for a in data.get("amendments", []):
         # An amendment shows on the row of the scar it would change, in fixed
-        # wording only: nothing the candidate says reaches the issue. One that
-        # fails lint already has its own row, keyed by the candidate file.
+        # wording plus the candidate's file name, which is a path and goes
+        # through _md_code like every other one: nothing else the candidate
+        # says reaches the issue. One that fails lint already has its own row,
+        # keyed by the candidate file.
         if a["target_file"] is None or a["candidate"] in failed:
             continue
         if a["stale"]:
