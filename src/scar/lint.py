@@ -541,6 +541,19 @@ def amendment_findings(candidates: list[tuple[str, Scar]],
             out.append((rel, Finding(
                 "warning", f"scar {cand.amends} changed since this amendment was drafted; "
                 f"delete it and run scar amend {cand.amends}")))
+    # Promote and `scar amend` refuse a second pending amendment for one scar;
+    # lint says so for the ones already on disk (a hand-copied draft).
+    by_target: dict[int, list[str]] = {}
+    for rel, cand in candidates:
+        if judged_amendment(cand) and cand.amends is not None:
+            by_target.setdefault(cand.amends, []).append(rel)
+    for target_id, rels in by_target.items():
+        for rel in rels:
+            others = ", ".join(r.rsplit("/", 1)[-1] for r in rels if r != rel)
+            if others:
+                out.append((rel, Finding(
+                    "warning", f"{others} also targets scar {target_id}; promote refuses "
+                    "a second pending amendment, so archive or delete one")))
     return out
 
 

@@ -354,3 +354,25 @@ def test_archiving_an_amendment_keeps_its_keys_as_read(world, monkeypatch, capsy
     after = cand.read_text()
     assert [ln for ln in after.splitlines() if ln.startswith("amends")] == before
     assert "status: archived" in after
+
+
+# -- two pending amendments for one scar ----------------------------------------
+
+def test_lint_warns_when_two_pending_amendments_target_one_scar(world, monkeypatch, capsys):
+    store, target, base, put = world
+    put("amend-3-a.md")
+    put("amend-3-b.md", title="Tried X, failed even harder")
+    rc, data = lint_json(store, monkeypatch, capsys)
+    warned = {f["file"].rsplit("/", 1)[-1]: f["message"] for f in data["findings"]
+              if f["level"] == "warning" and "also targets scar 3" in f["message"]}
+    assert set(warned) == {"amend-3-a.md", "amend-3-b.md"}, data["findings"]
+    assert "amend-3-b.md" in warned["amend-3-a.md"] and "amend-3-a.md" in warned["amend-3-b.md"]
+    assert rc == 0
+
+
+def test_one_pending_amendment_per_scar_is_not_warned(world, monkeypatch, capsys):
+    store, target, base, put = world
+    put("amend-3-a.md")
+    put("amend-3-b.md", status="archived")
+    rc, data = lint_json(store, monkeypatch, capsys)
+    assert not [f for f in data["findings"] if "also targets" in f["message"]]
