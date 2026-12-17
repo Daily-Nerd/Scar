@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import config
-from .actor import Actor, has_stamp, note_safe, stamp_note
+from .actor import Actor, has_stamp, lifecycle_note, note_safe, stamp_note
 from .atomic import atomic_write_text
 from .lint import AmendmentVerdict, amendment_verdict, lint_text
 from .model import (AMENDABLE, AMENDMENT_STATUS, LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError,
@@ -619,7 +619,7 @@ class ScarStore:
         scar = self._parse_candidate_file(candidate)
         _check_transition(scar.status, "archived")
         scar.status = "archived"
-        scar.evidence.append(stamp_note(f"note: archived {date}: {reason}", actor))
+        scar.evidence.append(lifecycle_note("archived", date, reason, actor))
         candidate.write_text(scar.to_text(), encoding="utf-8")
         return candidate
 
@@ -845,7 +845,7 @@ class ScarStore:
                 except ValueError as exc:
                     raise ValueError(f"scar #{scar_id}: {exc}") from None
                 s.status = new_status
-                s.evidence.append(stamp_note(f"note: {new_status} {date}: {reason}", actor))
+                s.evidence.append(lifecycle_note(new_status, date, reason, actor))
                 write_active_scar(f, s.to_text())
                 return f
         raise ValueError(f"no scar with id {scar_id}")
