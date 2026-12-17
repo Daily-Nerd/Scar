@@ -55,6 +55,13 @@ class RepoContext:
     # name costs a parse of every supported file, so answer it once per run.
     symbol_live: dict[str, bool] = field(default_factory=dict, repr=False,
                                          compare=False)
+    # (pattern, excluded self path) -> matches anywhere (#529). The one owner
+    # of pattern liveness: orphan, partial-rot, dead-branch and revival passes
+    # all ask the same keys, and each answer costs a scan of every tracked
+    # body, so decide it once per run. Keyed on the self path because the
+    # self-reference exclusion (#35) makes the answer differ per scar.
+    pattern_live: dict[tuple[str, str | None], bool] = field(
+        default_factory=dict, repr=False, compare=False)
 
 
 @dataclass
@@ -168,7 +175,19 @@ def _pattern_anchor_live(pattern: str, ctx: RepoContext,
     *exclude_path* (repo-relative) drops one file, the scar's own .scars/ body,
     from BOTH the path and the content check, so a scar cannot keep itself alive
     by quoting, in its own prose, the very pattern it warns about (#35 self-ref).
+
+    The answer is recorded on *ctx* per (pattern, exclude_path) (#529): this is
+    the only place pattern liveness is decided.
     """
+    key = (pattern, exclude_path)
+    if key not in ctx.pattern_live:
+        ctx.pattern_live[key] = _scan_pattern_live(pattern, ctx, exclude_path)
+    return ctx.pattern_live[key]
+
+
+def _scan_pattern_live(pattern: str, ctx: RepoContext,
+                       exclude_path: str | None) -> bool:
+    """The uncached scan behind _pattern_anchor_live. Call only from there."""
     for p in ctx.tracked_paths:
         if p == exclude_path:
             continue

@@ -99,6 +99,17 @@ def _path_anchor_matches(anchor: str, rel_path: str) -> bool:
     return rel_path.startswith(anchor.rstrip("/"))
 
 
+@functools.lru_cache(maxsize=1024)
+def _compile_anchor(pattern: str) -> re.Pattern[str] | None:
+    """The compiled, case-insensitive form of one pattern anchor, or None when
+    the regex is invalid. One compile per pattern, not one per file scanned
+    (#529). The cache is in-process memory only; nothing is written anywhere."""
+    try:
+        return re.compile(pattern, re.IGNORECASE)
+    except re.error:
+        return None
+
+
 def _pattern_anchor_matches(pattern: str, text: str,
                             limit: int | None = MAX_ANCHOR_SCAN) -> bool:
     """One pattern anchor vs one text (path OR content): case-insensitive
@@ -111,9 +122,8 @@ def _pattern_anchor_matches(pattern: str, text: str,
     known-size file already capped at MAX_CONTENT_BYTES, they are not on the
     latency budget, and a bound there does not protect anything, it just
     reports live anchors as dead once a file grows past it (#259)."""
-    try:
-        rx = re.compile(pattern, re.IGNORECASE)
-    except re.error:
+    rx = _compile_anchor(pattern)
+    if rx is None:
         return False
     # Cap scan length before search(), see MAX_ANCHOR_SCAN. This bounds the
     # HUGE-input case only; it does NOT stop catastrophic backtracking, which a
