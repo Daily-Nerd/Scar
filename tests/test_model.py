@@ -844,3 +844,39 @@ def test_amends_absent_is_not_amendment():
 def test_amends_inline_comment_tolerated():
     s = parse_scar_text(_with_amends("amends: 3  # the scar to change"))
     assert s.amends == 3 and "amends" not in s.unreadable_fields
+
+
+# --- a line break in a single-line field cannot start a key (#528) -----------
+
+LINE_BREAKS = ["\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"]
+SINGLE_LINE_FIELDS = {
+    "title": "x", "type": "x", "severity": "x", "created": "x", "promoted_by": "x",
+    "promoted_by_source": "x", "promoted_from": "x", "promotion_act": "x",
+    "promotion_receipt": "x", "expires_condition": "x", "review_after": "x",
+    "violation": "x", "revives_if": "x", "status": "x", "amends_base": "x",
+    "authors": ["x"], "path_anchors": ["x"], "pattern_anchors": ["x"],
+    "symbol_anchors": ["x"], "command_anchors": ["x"], "evidence": ["note: x"],
+}
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS, ids=lambda b: f"U+{ord(b):04X}")
+@pytest.mark.parametrize("name", sorted(SINGLE_LINE_FIELDS))
+def test_to_text_refuses_a_line_break_in_a_single_line_field(name, brk):
+    from scar.model import LineBreakInField
+    value = SINGLE_LINE_FIELDS[name]
+    value = [value[0] + brk + "amends: 1"] if isinstance(value, list) else value + brk + "amends: 1"
+    scar = Scar(title="T", status="candidate", authors=["a"])
+    setattr(scar, name, value)
+    with pytest.raises(LineBreakInField, match=name):
+        scar.to_text()
+
+
+def test_the_body_keeps_its_line_breaks():
+    s = Scar(title="T", authors=["a"], body="one\ntwo\u2028three")
+    assert parse_scar_text(s.to_text()).body == "one\ntwo\u2028three"
+
+
+def test_the_injected_title_never_reaches_a_file():
+    s = Scar(title="Tried X\namends: 1", status="candidate", authors=["a"])
+    with pytest.raises(ValueError):
+        s.to_text()

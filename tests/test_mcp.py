@@ -294,3 +294,19 @@ def test_why_exposes_amends_keys(tmp_path):
     assert record["title"] == "Sleep is 7s for vendor window" and record["id"] == 1
     assert {"source", "id", "type", "title", "severity", "confidence", "status",
             "path_anchors", "evidence", "body"} <= set(record)
+
+
+def test_draft_title_with_a_line_break_cannot_inject_a_key(tmp_path):
+    """A newline in a single-line field wrote `amends: 1` as a key of its own
+    and turned a new scar into an amendment of scar 1."""
+    init_scars(tmp_path)
+    before = sorted(p.name for p in (tmp_path / ".scars").rglob("*"))
+    with pytest.raises(ValueError, match="line break"):
+        _handle("tools/call", {
+            "name": "scar_draft",
+            "arguments": {"repo": str(tmp_path), "type": "deadend",
+                          "title": "Tried X\namends: 1\namends_base: u" + "A" * 46,
+                          "anchors": [{"path": "src/"}], "body": "b",
+                          "evidence": [{"commit": "abc1234"}]},
+        })
+    assert sorted(p.name for p in (tmp_path / ".scars").rglob("*")) == before

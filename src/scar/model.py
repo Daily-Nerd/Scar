@@ -95,6 +95,23 @@ class ParseError(ValueError):
     """Text is not a scar (no/malformed frontmatter)."""
 
 
+class LineBreakInField(ValueError):
+    """A single-line field holds a line break, so writing it would start a new
+    key (a title of "x\\namends: 1" is an amendment). Nothing is written."""
+
+
+# Every character a reader may take for the end of a line: LF, CR, VT, FF, NEL,
+# and the Unicode line and paragraph separators.
+_LINE_BREAK_RE = re.compile("[\n\r\x0b\x0c\x85\u2028\u2029]")
+# The fields to_text writes on one line. The body is the only free-form field.
+_SINGLE_LINE_TEXT = ("type", "title", "severity", "created", "promoted_by",
+                     "promoted_by_source", "promoted_from", "promotion_act",
+                     "promotion_receipt", "expires_condition", "review_after",
+                     "violation", "revives_if", "status", "amends_base")
+_SINGLE_LINE_LISTS = ("authors", "path_anchors", "pattern_anchors", "symbol_anchors",
+                      "command_anchors", "evidence")
+
+
 @dataclass
 class Scar:
     type: str = "deadend"
@@ -160,7 +177,19 @@ class Scar:
     def is_amendment(self) -> bool:
         return self.amends is not None or "amends" in self.unreadable_fields
 
+    def _refuse_line_breaks(self) -> None:
+        """The ONE place a field is checked before it is written: a line break
+        in a bare single-line value starts a new key, so it is refused here for
+        every field and every caller, never escaped."""
+        for name in _SINGLE_LINE_TEXT:
+            if _LINE_BREAK_RE.search(getattr(self, name) or ""):
+                raise LineBreakInField(f"{name} holds a line break; refusing to write it")
+        for name in _SINGLE_LINE_LISTS:
+            if any(_LINE_BREAK_RE.search(v) for v in getattr(self, name)):
+                raise LineBreakInField(f"{name} holds a line break; refusing to write it")
+
     def to_text(self) -> str:
+        self._refuse_line_breaks()
         lines = ["---"]
         if self.amends is not None:
             lines.append(f"amends: {self.amends}")
