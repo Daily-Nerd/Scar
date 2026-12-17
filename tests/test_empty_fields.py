@@ -138,3 +138,24 @@ def test_a_tab_continuation_survives_a_rewrite(repo):
     assert main(["challenge", "1", "--reason", "x", "--reviewer", "R"]) == 0
     assert parse_scar_text(path.read_text()).path_anchors == ["src/a.py"]
     assert [s.id for _, s in repo.scars_for_path("src/a.py")] == [1]
+
+
+# -- an amendment outside candidates/ is an error (M1) -----------------------
+
+def test_an_amendment_outside_candidates_is_a_lint_error(repo, capsys):
+    body = text().replace("status: active", "status: amendment").replace(
+        "---\n", "---\namends: 3\n", 1)
+    put(repo, body)
+    assert main(["lint"]) == 1
+    out = capsys.readouterr().out
+    assert "amendment" in out and "candidates/" in out
+
+
+# -- one key pattern for lookup and duplicate count (M2) ---------------------
+
+@pytest.mark.parametrize("indent", ["", " ", "\t", "\xa0", "\x0c"])
+def test_a_repeated_amends_is_a_duplicate_whatever_the_indent(indent):
+    body = ("---\namends: 3\n" + indent + "amends: 4\ntype: deadend\ntitle: T\n"
+            "status: amendment\n---\n\nb\n")
+    scar = parse_scar_text(body)
+    assert scar.amends is None and "amends_duplicate" in scar.unreadable_fields

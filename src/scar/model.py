@@ -421,13 +421,19 @@ def _list_values(front: str, kind: str) -> list[str]:
     return [value for _, value in _list_items(front, kind)]
 
 
+def _key_re(name: str) -> re.Pattern[str]:
+    """The ONE pattern for a `name:` key line: lookup and duplicate counting
+    both use it, so what counts as "the key" cannot differ between them."""
+    return re.compile(rf"^({_HSPACE}*){name}:{_HSPACE}*(.*?){_HSPACE}*$", re.MULTILINE)
+
+
 def _raw_field(front: str, name: str, strip_comment: bool = True) -> str | None:
     """The ONE frontmatter key lookup. None when the key is absent, "" when it
     is present with nothing after the colon and no deeper-indented continuation
     line (missing key is not a value). Only horizontal whitespace may sit around
     the colon: `\\s*` there also matched the newline, so an empty `title:`
     captured whatever line followed, even a sibling key."""
-    m = re.search(rf"^({_HSPACE}*){name}:{_HSPACE}*(.*?){_HSPACE}*$", front, re.MULTILINE)
+    m = _key_re(name).search(front)
     if not m:
         return None
     value = m.group(2) or _continuation(front, m.end(), _columns(m.group(1)))
@@ -514,7 +520,7 @@ def _amends(front: str, unreadable: list[str]) -> int | None:
     raw = _raw_field(front, "amends")
     if raw is None:
         return None
-    if len(re.findall(r"^[ \t]*amends:", front, re.MULTILINE)) > 1:
+    if len(_key_re("amends").findall(front)) > 1:
         unreadable.append("amends_duplicate")
         return None
     if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:

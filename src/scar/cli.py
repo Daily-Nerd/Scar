@@ -960,6 +960,17 @@ def _cmd_lint(args) -> int:
     for rel, parsed in parsed_files:
         if rel in numbered and parsed.id is not None:
             id_files.setdefault(parsed.id, []).append(rel)
+    # An amendment file is only ever read from candidates/ (promote and the
+    # review queue look nowhere else), so one placed among the numbered scars
+    # is invisible to them and, with a status the table now accepts, would lint
+    # clean: say where it belongs.
+    for rel, parsed in parsed_files:
+        if rel in numbered and parsed.is_amendment:
+            findings_by_file.append((rel, [Finding(
+                "error", "status: amendment outside .scars/candidates/: amendment "
+                "files live only in candidates/, anywhere else nothing reads them; "
+                "move it there (scar amend N writes it there)")]))
+            failed_files.add(rel)
     shared = {i: rels for i, rels in id_files.items() if len(rels) > 1}
     if shared:
         next_free = store.next_id()
