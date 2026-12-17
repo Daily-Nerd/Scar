@@ -999,3 +999,24 @@ def test_amendment_docs_carry_no_attribution_or_session_link():
         for m in pattern.finditer((ROOT / name).read_text(encoding="utf-8"))
     ]
     assert not hits, hits
+
+
+def test_amendment_docs_say_what_the_code_does():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    agents = (ROOT / "website" / "docs" / "agents.md").read_text(encoding="utf-8")
+    record = (ROOT / "src" / "scar" / "record.py").read_text(encoding="utf-8")
+    # 10.17: the diff is the file's own bytes against the bytes to be written
+    sec = spec[spec.index("### 10.17 The amendment base"):]
+    sec = sec[:sec.index("\n### ", 10)] if "\n### " in sec[10:] else sec
+    assert "re-serialized" not in sec and "reserialized" not in sec
+    assert "bytes" in sec and "printable" in sec.lower()
+    doc = record[record.index("def amendment_diff"):]
+    assert "reserialized" not in doc.split('"""')[1]
+    # 4.2: the empty values are null and "", not "empty"
+    assert "empty on active scars" not in spec
+    assert "`amends` is `null` and `amends_base` is `\"\"` on active scars" in spec
+    # apply_amendment appends every non-note entry
+    assert "url/commit/issue/" not in record
+    # agents.md names the no-org signed refusal of 10.8
+    assert "Without an org the existing act is left as it is" not in agents
+    assert "would change its record" in agents
