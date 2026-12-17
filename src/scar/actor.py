@@ -19,6 +19,7 @@ Stdlib only: the parser and the hooks import the store, which imports this.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 SOURCES = ("explicit", "git-config-interactive", "git-config", "unresolved")
@@ -33,11 +34,17 @@ _CONTROL = {c: None for c in (*range(0x20), 0x7F)}
 
 def note_safe(text: str) -> str:
     """*text* flattened to one line with nothing in it that a note's own syntax
-    would read: quotes, a comment marker, parentheses, control characters. The
+    would read: quotes, a comment marker, parentheses, control characters, and
+    invisible format characters (bidi overrides, zero-width marks, BOM, soft
+    hyphen: Unicode category Cf) that a screen would not show. The
     one rule for any string that is not ours going into a note (a name from
     --reviewer, an author or file name written by an agent). A neutralized
     string cannot end in a STAMP_RE match, so the real stamp is always added."""
     spaced = text.translate({c: " " for c in (9, 10, 11, 12, 13)})
+    # Invisible characters the terminal or a reader acts on without showing them:
+    # format characters (bidi overrides, zero-width joiners, BOM, soft hyphen)
+    # and C1 controls. Dropped, not replaced, so they cannot split a word either.
+    spaced = "".join(c for c in spaced if unicodedata.category(c) not in ("Cf", "Cc"))
     clean = " ".join(spaced.replace('"', "'").replace("#", "").translate(_CONTROL).split())
     return clean.translate({ord("("): "[", ord(")"): "]"}).strip(", ")
 

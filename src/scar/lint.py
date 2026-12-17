@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from . import clock, presence, symbols
 from .config import Config, signing_problem
 from .model import (SEVERITIES, STATUSES, TYPES, ParseError, Scar, is_valid_url, parse_scar_text,
-                    policy, signable_after_move)
+                    policy, signable_after_move, unsignable_reason)
 from .record import (MAX_RECORD_BYTES, MAX_RECORD_LINES, RenderFit, amendable_hash,
                      record_hash)
 
@@ -428,6 +428,9 @@ _FLOW_LIST_MESSAGE = ("{name} is not a well-formed flow list (expected "
 _UNREADABLE_MESSAGES = {
     "amends": ("amends is not a positive whole number (e.g. amends: 3): the file is "
                "still an amendment, so it is refused and never promoted as a new scar"),
+    "amends_duplicate": ("amends is written more than once: which one counts is a guess, so "
+                         "none does; keep a single amends line (the file is still an "
+                         "amendment, so it is never promoted as a new scar)"),
 }
 
 _AMENDS_BASE_RE = re.compile(r"u[A-Za-z0-9_-]{46}")
@@ -455,11 +458,24 @@ _TARGET_STATUS_HINTS = {
 }
 
 
-def amendment_verdict(candidate: Scar, targets: list[Scar]) -> AmendmentVerdict:
+def judged_amendment(candidate: Scar) -> bool:
+    """True when `candidate` is an amendment still waiting for review: a readable
+    `amends` and status `candidate`. The ONE test lint, promote, the `--json`
+    amendments list and the review queue share. An archived amendment is
+    history and is never judged, or it would turn lint red with no way to clear
+    it (archived is terminal)."""
+    return candidate.amends is not None and candidate.status == "candidate"
+
+
+def amendment_verdict(candidate: Scar, targets: list[Scar],
+                      org: str | None = None) -> AmendmentVerdict:
     """The verdict on `candidate` against `targets`, the numbered scars that
-    carry its `amends` id. Pure. A candidate with no readable `amends` gets no
-    verdict (the malformed case is reported once by lint_text)."""
-    if candidate.amends is None:
+    carry its `amends` id. Pure. A candidate with no readable `amends`, or one
+    that is not pending, gets no verdict (the malformed case is reported once
+    by lint_text). `org` is the organization signing is on for, from the same
+    config promote reads: under one, a target that cannot be signed where it
+    stands is refused here exactly as promote refuses it."""
+    if not judged_amendment(candidate):
         return AmendmentVerdict(None, (), False)
     n = candidate.amends
     errors: list[str] = []
@@ -477,6 +493,8 @@ def amendment_verdict(candidate: Scar, targets: list[Scar]) -> AmendmentVerdict:
         hint = _TARGET_STATUS_HINTS.get(
             target.status, "only an active or challenged scar can be amended")
         errors.append(f"scar {n} is {target.status}, {hint}")
+    elif org is not None and (why := unsignable_reason(n, target.status)):
+        errors.append(why)
     if candidate.type != target.type:
         errors.append(f"type {candidate.type} differs from scar {n} ({target.type}); "
                       "an amendment cannot change the type")
@@ -494,15 +512,17 @@ def amendment_verdict(candidate: Scar, targets: list[Scar]) -> AmendmentVerdict:
 
 
 def amendment_findings(candidates: list[tuple[str, Scar]],
-                       numbered: list[tuple[str, Scar]]) -> list[tuple[str, Finding]]:
+                       numbered: list[tuple[str, Scar]],
+                       org: str | None = None) -> list[tuple[str, Finding]]:
     """(candidate rel path, finding) for every amendment in `candidates`,
     judged against the scars in `numbered` (rel path, scar). Errors exit 1, a
     stale base is a warning. Pure; lint must not import the store."""
     out: list[tuple[str, Finding]] = []
     for rel, cand in candidates:
-        if cand.amends is None:
+        if not judged_amendment(cand):
             continue
-        verdict = amendment_verdict(cand, [s for _, s in numbered if s.id == cand.amends])
+        verdict = amendment_verdict(
+            cand, [s for _, s in numbered if s.id == cand.amends], org)
         out.extend((rel, Finding("error", e)) for e in verdict.errors)
         if verdict.stale:
             out.append((rel, Finding(

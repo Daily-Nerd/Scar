@@ -71,6 +71,18 @@ def signable_after_move(status: str) -> str | None:
                  if policy(new).signable and (status, new) not in PROMOTE_ONLY), None)
 
 
+def unsignable_reason(scar_id: int | None, status: str) -> str | None:
+    """Why a scar in `status` cannot be signed where it stands, or None when it
+    can. The ONE wording, read by the signing step (`check_signable_status`) and
+    by the amendment verdict, so lint, amend, the review queue and promote say
+    the same thing about the same target."""
+    if policy(status).signable:
+        return None
+    first = (f"; run scar reactivate {scar_id} --reason ... first"
+             if signable_after_move(status) else "")
+    return f"scar #{scar_id} is {status}: only an active scar is signed{first}"
+
+
 STATUSES = tuple(LIFECYCLE)
 
 _FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?(.*)$", re.DOTALL)
@@ -175,7 +187,8 @@ class Scar:
 
     @property
     def is_amendment(self) -> bool:
-        return self.amends is not None or "amends" in self.unreadable_fields
+        return self.amends is not None or any(
+            name in self.unreadable_fields for name in AMENDS_UNREADABLE)
 
     def _refuse_line_breaks(self) -> None:
         """The ONE place a field is checked before it is written: a line break
@@ -257,6 +270,10 @@ PRESERVED = ("id", "type", "status", "created", "authors", "promoted_by",
              "promoted_by_source", "promotion_act", "promotion_receipt",
              "promoted_from", "evidence")
 AMENDMENT_META = ("unreadable_fields", "amends", "amends_base")
+# The names `amends` can leave in unreadable_fields: present but not a positive
+# whole number, or present on more than one line (which one would win is a
+# guess, so neither does).
+AMENDS_UNREADABLE = ("amends", "amends_duplicate")
 
 
 _TRAILING_COMMENT_RE = re.compile(r"\s+#.*$")
@@ -439,6 +456,9 @@ def _amends(front: str, unreadable: list[str]) -> int | None:
     scar (missing key is not a value)."""
     raw = _raw_field(front, "amends")
     if raw is None:
+        return None
+    if len(re.findall(r"^[ \t]*amends:", front, re.MULTILINE)) > 1:
+        unreadable.append("amends_duplicate")
         return None
     if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
         return int(raw)

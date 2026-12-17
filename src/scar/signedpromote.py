@@ -23,8 +23,7 @@ from pathlib import Path
 
 from . import config, presence
 from .record import promoted_record, promotion_subject, record_hash
-from .model import (_FRONTMATTER_RE, ACT_LINE_RE, ParseError, Scar, parse_scar_text, policy,
-                    signable_after_move)
+from .model import (_FRONTMATTER_RE, ACT_LINE_RE, ParseError, Scar, parse_scar_text, unsignable_reason)
 from .store import (PreparedAmendment, PreparedPromotion, ScarStore, UnreadableScars, act_matches_record,
                     read_scar_text, write_active_scar)
 
@@ -262,11 +261,9 @@ def check_signable_status(scar: Scar) -> None:
     (#442), the rule `scar resign` and every rewrite that signs in place
     apply. Only active can: a signed scar that is challenged (or orphaned) is
     not signed again by a rewrite; `scar reactivate` brings it back first."""
-    if not policy(scar.status).signable:
-        first = (f"; run scar reactivate {scar.id} --reason ... first"
-                 if signable_after_move(scar.status) else "")
-        raise SignedPromoteError(
-            f"scar #{scar.id} is {scar.status}: only an active scar is signed{first}")
+    why = unsignable_reason(scar.id, scar.status)
+    if why:
+        raise SignedPromoteError(why)
 
 
 def new_record_checks(store: ScarStore, org: str, path: Path, new_text: str,

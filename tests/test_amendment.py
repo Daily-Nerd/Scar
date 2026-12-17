@@ -214,12 +214,14 @@ def test_amend_refuses_a_second_pending_amendment(world, monkeypatch, capsys):
 
 
 def test_amend_exclusive_create(world, monkeypatch, capsys):
+    """The create is exclusive: a file already holding the name is never
+    overwritten, the draft takes the next free name."""
     store, _, _, put = world
     existing = put(name="amend-3-tried-x-failed.md", amends="4")  # another scar's amendment
     kept = existing.read_bytes()
-    assert run(store, monkeypatch, "amend", "3") == 1
+    assert run(store, monkeypatch, "amend", "3") == 0
     assert existing.read_bytes() == kept
-    assert "already exists" in capsys.readouterr().out
+    assert (store.candidates_dir / "amend-3-tried-x-failed-2.md").exists()
 
 
 def test_amend_has_a_channel():

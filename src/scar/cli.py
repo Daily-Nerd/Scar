@@ -58,7 +58,7 @@ from .render import injection_context, label_line, rule_line
 from .renames import (anchor_rewrites_text, apply_anchor_rewrites, apply_rename_fix,
                       rename_rewrites)
 from .actor import Actor, resolve_actor
-from .store import (PreparedAmendment, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
+from .store import (OutsideCandidates, PreparedAmendment, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
                     check_active_rewrite, init_scars, read_scar, read_scar_text, sanitize_signal_text,
                     slugify)
 from .violation_evidence import is_violation_summary
@@ -911,11 +911,17 @@ def _cmd_lint(args) -> int:
     # cross-store duplicate-id errors below add to the same set.
     failed_files: set[str] = set()
     texts: dict[Path, str] = {}  # each file is read once; the loops below reuse it
+    candidate_files = set(store.candidates())
     for f in files:
         try:
+            if f in candidate_files:
+                # The store's own test of "is this a candidate" (#394), the one
+                # promote applies: a symlink pointing out is that file's error,
+                # worded as promote words it, and the file is read no further.
+                store.candidate_path(f)
             texts[f] = read_scar_text(f)
             findings = lint_text(texts[f])
-        except ParseError as exc:  # not valid UTF-8: reported like any unparseable file
+        except (ParseError, OutsideCandidates) as exc:  # not valid UTF-8, or not a candidate
             findings = [Finding("error", str(exc))]
         except OSError as exc:  # cannot be opened (#501): the same per-file error
             findings = [Finding("error", f"cannot read the file: "
@@ -964,12 +970,14 @@ def _cmd_lint(args) -> int:
     # the org, drop an act), so lint refuses that structurally. An unreadable
     # config is an error here, never "no org".
     from .lint import CONFIG_REL, downgrade_findings
+    org = None  # an unreadable config is reported here, once; the amendment verdict reads it as no org
     try:
         cfg = config.load(store.scars_dir)
     except config.ConfigError as exc:
         findings_by_file.append((CONFIG_REL, [Finding("error", str(exc))]))
         failed_files.add(CONFIG_REL)
     else:
+        org = cfg.org
         numbered_scars = [(rel, parsed) for rel, parsed in parsed_files if rel in numbered]
         for rel, finding in downgrade_findings(numbered_scars, cfg, store.next_id()):
             findings_by_file.append((rel, [finding]))
@@ -977,20 +985,20 @@ def _cmd_lint(args) -> int:
     # #528: an amendment is judged against the scar it amends. Errors fail the
     # run like any other; a stale base is a warning, because the fix is a human
     # one (delete it, draft again). One verdict function, read by promote too.
-    from .lint import amendment_findings, amendment_verdict
+    from .lint import amendment_findings, amendment_verdict, judged_amendment
     numbered_parsed = [(rel, parsed) for rel, parsed in parsed_files if rel in numbered]
     candidate_parsed = [(rel, parsed) for rel, parsed in parsed_files if rel not in numbered]
     unreadable_amendments = set(failed_files)  # lint_text already said why
-    for rel, finding in amendment_findings(candidate_parsed, numbered_parsed):
+    for rel, finding in amendment_findings(candidate_parsed, numbered_parsed, org):
         findings_by_file.append((rel, [finding]))
         if finding.level == "error":
             failed_files.add(rel)
     amendments = []
     for rel, cand in candidate_parsed:
-        if cand.amends is None or rel in unreadable_amendments:
+        if not judged_amendment(cand) or rel in unreadable_amendments:
             continue
         carriers = [(r, sc) for r, sc in numbered_parsed if sc.id == cand.amends]
-        verdict = amendment_verdict(cand, [sc for _, sc in carriers])
+        verdict = amendment_verdict(cand, [sc for _, sc in carriers], org)
         amendments.append({"candidate": rel, "target_id": cand.amends,
                            "target_file": carriers[0][0] if len(carriers) == 1 else None,
                            "stale": verdict.stale})
@@ -1411,6 +1419,16 @@ def _cmd_promote(args) -> int:
             return 1
     if amendments and not _accept_amendments(store, amendments, args):
         return 1
+    # A person may have sat at a prompt for minutes. Every target is read again
+    # before the FIRST write, so the guard cannot stop a batch half-way for
+    # anything that changed before now (#377).
+    for prepared in amendments.values():
+        try:
+            store.ensure_unchanged(prepared)
+        except (ValueError, OSError) as exc:
+            output.say(output.fmt("{}", exc))
+            output.say("nothing promoted: a scar changed while you were reading the diffs")
+            return 1
     total = len(targets)
     for done, target in enumerate(targets):
         if org is not None:
@@ -1420,9 +1438,11 @@ def _cmd_promote(args) -> int:
         else:
             rc = _promote_one(store, target, args, reviewer, from_git, reviewer_source, org)
         if rc:
-            if org is not None:
+            if org is not None or total > 1:
                 # A batch is a guided queue: what was accepted stays promoted,
-                # the rest stay candidates.
+                # the rest stay candidates. A change landing in the instant
+                # between the re-read above and a later write is the one refusal
+                # that can still stop an unsigned batch part-way.
                 output.say(output.fmt("promoted {} of {}", done, total))
             return rc
     if org is not None:

@@ -303,7 +303,7 @@ RAW_OSERROR_READERS = {
     ("store", "append_evidence_note"),            # file came from parsed(), readable a moment ago
     ("store", "prepare_promotion"),       # runs check_promotable first, which refuses
     ("store", "prepare_amendment"),       # target came from parsed(); the CLI turns an OSError into a refusal before any write
-    ("store", "commit_amendment"),        # the re-read guard: an unreadable target must stop the write; _amend_one reports it
+    ("store", "ensure_unchanged"),         # the re-read guard: an unreadable target must stop the write; the batch and _amend_one report it
     ("renames", "apply_anchor_rewrites"),  # callers pass paths taken from parsed()
     ("signedpromote", "resign_preflight"),  # signing path: unreadable stops the touch
     ("signedpromote", "resign_one"),
