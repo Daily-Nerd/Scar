@@ -178,6 +178,10 @@ scar brief --compact --paths src/payments/ --max-chars 1500
 
 One tight line per scar, severity-ordered, byte-capped, plain text with omissions reported (never silent). Command-anchored scars are always included: they are precisely the ones the edit hook cannot deliver. Orchestrator pattern: run it with the files the sub-agent will touch, prepend the block to the launch prompt.
 
+## Unreadable values
+
+A frontmatter key that is in the file but has no readable value is present but unreadable: an empty value, `""`, `''`, a comment-only value, a malformed number, or a list item with nothing after its key. `scar lint` reports each one as an error, so a consumer CI that gates on lint turns red on upgrade until the value is fixed by hand. A scar with an unreadable `id`, `type`, `title`, `severity`, `promoted_from`, anchor or `status` does not fire; it is listed as broken in `scar status`, in the session warning and in `scar_query`. An unreadable `confidence` or evidence item is an error and the scar still fires. Commands that rewrite a scar (`challenge`, `archive`, `reactivate`, `append-note`, `promote`, amendment merge, signing) refuse and change nothing until the field is fixed.
+
 ## Trust model
 
 An active file in `.scars/` is code that becomes agent instructions: it is injected into every matching edit as if a person had vetted it. So the question to ask of a repository is who can make a scar active, and the answer is whoever can merge to the branch agents read.

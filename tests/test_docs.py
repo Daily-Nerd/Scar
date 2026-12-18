@@ -1035,3 +1035,57 @@ def test_docs_say_amendments_have_their_own_status_and_old_clis_refuse_them():
         assert "so pin `scar-version` to a release" not in text, name
     for name in ("SPEC.md", "README.md", "website/docs/agents.md"):
         assert "refuses" in texts[name] and "older" in texts[name], name
+
+
+# --- #532: the frontmatter read contract is documented where a reader looks ---
+
+READ_CONTRACT_DOCS = {
+    "SPEC.md": [
+        "### Reading the frontmatter",
+        "absent key",
+        "present but unreadable",
+        "indented deeper than the key",
+        "first continuation line",
+        "quoted-empty",
+        "comment-only",
+        "malformed number",
+        "READ_RULES",
+        "`id`, `type`, `title`, `severity`, `promoted_from`",
+        "fails closed",
+        "`confidence`",
+        "Nothing was written",
+        "listed as broken",
+    ],
+    "SCAR-FORMAT.md": [
+        "present but unreadable",
+        "indented deeper than the key",
+        "never read as the line below it",
+        "listed as broken",
+        "refuse to write",
+    ],
+    "website/docs/agents.md": [
+        "present but unreadable",
+        "scar lint",
+        "listed as broken",
+    ],
+}
+
+
+@pytest.mark.parametrize("name", sorted(READ_CONTRACT_DOCS))
+def test_read_contract_documented(name):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    missing = [needle for needle in READ_CONTRACT_DOCS[name] if needle not in text]
+    assert not missing, f"{name} does not mention: {missing}"
+
+
+def test_spec_names_every_blocking_field():
+    """The blocking set in the docs is the one READ_RULES enforces, not a copy
+    that can drift."""
+    from scar.model import READ_RULES
+
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    section = spec.split("### Reading the frontmatter", 1)[1].split("### Type semantics", 1)[0]
+    blocking = [n for n, r in READ_RULES.items() if r.blocks_firing]
+    missing = [n for n in blocking if f"`{n}`" not in section
+               and n.replace("_anchors", "") not in section]
+    assert not missing, f"SPEC read contract does not name blocking fields: {missing}"

@@ -72,6 +72,27 @@ amends_base: u...         # fingerprint of that scar's amendable fields when the
 
 Every field except the body is written on one line. The writer refuses a value that holds `\n` or `\r` (`title`, `authors`, an anchor, an evidence entry, `status`, and the rest) with an error that names the field, rather than escape it: a line break in a bare value would start a new key on the next read. An archived amendment whose `amends` could not be read keeps the raw text it was read with, so archiving does not turn an unreadable key into a missing one.
 
+### Reading the frontmatter
+
+A key the file does not contain is an absent key: the field takes its default. A key that is in the file but has no readable value is **present but unreadable**, and the reader never turns that into a default or into another line. The two are different facts, and only the first may be defaulted.
+
+A value is unreadable when it is:
+
+- empty (`title:` with nothing after the colon);
+- quoted-empty (`""` or `''`), as a scalar or as a list item;
+- comment-only (`key: # note`), the YAML reading, for fields that strip inline comments;
+- a malformed number: `id`, `review_after_firings` (a non-negative integer) or `confidence` (a float) that does not parse;
+- an empty column-0 `promotion_act:` or `promotion_receipt:`;
+- a list item with nothing after its key (`- path:`, `- pattern:`, `- symbol:`, `- command:`, `- note:`, `- commit:`, `- pr:`, `- issue:`, `- incident:`, `- url:`). The item is dropped, valid siblings stay readable, and the list is named unreadable.
+
+**Continuation.** A value may sit on the line after its key only when that line is indented deeper than the key (a list item is measured at its dash, tabs count as 8 columns), and only the first continuation line is the value. A next line at the same or a lower indent is its own key, never the value of the empty one above it. Blank lines between key and value are skipped, as before.
+
+**What an unreadable field does.** Every field has one entry in `READ_RULES` (`model.py`) that says whether it blocks firing, how the writer treats it and what lint says. `scar lint` reports each unreadable field as one error, and suppresses the derived message for it (no "invalid status ''" beside "status is present but empty").
+
+Firing fails closed on the fields a person vouched for. A scar with an unreadable `id`, `type`, `title`, `severity`, `promoted_from`, any anchor list (`path`, `pattern`, `symbol`, `command`) or `status` does not fire, whatever its status says, and is listed as broken wherever broken scars are listed (`scar status`, `scar lint`, the session warning, `scar_query`). An unreadable `confidence` holds the 0.5 rank fallback and every other field is only an error: the scar still fires. One function decides firing for every surface (`Scar.fires`, the status policy plus this rule); no command decides it from the status alone.
+
+**The writer is the boundary.** `to_text` and signing refuse a scar that has an unreadable field, or no `type`, `title`, `severity` or `status`, with an error that names each field and ends "Nothing was written". So `challenge`, `archive`, `reactivate`, `append-note`, `promote`, an amendment merge and signing exit 1 with no traceback and no change to the file, `orphan --fix-renames` and `reanchor --write` report the refusal per scar and continue, and no unreadable value is ever written back as a default, dropped, or signed. The one exception is `amends`, which an archived amendment carries back as the raw text it was read with (#528). Duplicate scalar keys are unchanged: the first one counts.
+
 ### Type semantics
 
 - **`deadend`**: protects against *re-attempting an approach*. Primary anchor is often a `pattern` (the approach reappearing anywhere), not a location.

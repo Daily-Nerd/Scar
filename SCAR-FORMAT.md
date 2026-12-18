@@ -69,6 +69,24 @@ bound to an authorship (`scar_draft`) or promotion event. No tool emits, require
 or validates it today, and the line-wise parser ignores it like any unknown key,
 so existing scars are unaffected. It will not become required in v0.x.
 
+### Reading values
+
+A key that is not in the file is absent and takes its default. A key that is in
+the file but has no readable value is **present but unreadable**: an empty
+value, `""` or `''`, a comment-only value, a malformed number, or a list item
+with nothing after its key. It is never read as a default and
+never read as the line below it. A value on a later line counts only when that line is
+indented deeper than the key (list items are measured at the dash, tabs count
+as 8) and only its first line is read. A next line at the same or a lower
+indent is its own key.
+
+`scar lint` reports each unreadable field as an error. A scar whose `id`,
+`type`, `title`, `severity`, `promoted_from`, anchors or `status` is unreadable
+does not fire and is listed as broken; an unreadable `confidence` or evidence
+item is an error but the scar still fires. Conforming tools MUST refuse to write
+or sign a scar with an unreadable field rather than write it back as a default.
+SPEC §1 has the full rule.
+
 Body: prose after the frontmatter, 5–15 lines. What happened, why, what a
 future editor must do instead, written for a reader with zero context.
 Qualification test before writing at all: *"Would this mistake plausibly
