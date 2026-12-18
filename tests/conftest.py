@@ -50,3 +50,7 @@ def _isolate_scar_state(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.setenv("SCAR_STATE_DIR",
                        str(tmp_path_factory.mktemp("scar-state")))
+    # Scar's own folder hangs off the home directory (#538). Point HOME at a
+    # per-test temp dir so nothing, however it resolves a path, can reach the
+    # developer's real ~/.scar or ~/.claude/scar-state.
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))

@@ -3564,7 +3564,8 @@ def _cmd_gc(args) -> int:
     leftover pre-#341 fp-log.txt; never writes there (same ethos as
     promote/reanchor). The fp-log itself is state-dir data since #341 and is
     reported, never pruned."""
-    from .hooks import _state_dir, firing_log_path, fp_log_path
+    from .hooks import firing_log_path, fp_log_path
+    from . import state as state_mod
     from . import gc as gc_mod
 
     store = _require_store(args)
@@ -3572,7 +3573,7 @@ def _cmd_gc(args) -> int:
         return 1
 
     dry_run = args.dry_run
-    state_dir = _state_dir()
+    state_dir = state_mod.state_dir()
     removed_markers = gc_mod.prune_markers(state_dir, args.days, dry_run=dry_run)
     dropped_firings = gc_mod.truncate_firing_log(
         firing_log_path(), args.max_firings, dry_run=dry_run)
@@ -3618,7 +3619,8 @@ def _cmd_draft_check(args) -> int:
     hook can't gate a commit that already landed, and a direct human
     invocation should never fail a shell script that chains it."""
     from . import draftcheck
-    from .hooks import _state_dir, record_hook_failure
+    from .hooks import record_hook_failure
+    from . import state as state_mod
 
     # One outcome, one render (#489). `data` is whatever was computed: with no
     # verdict `triggered` is null (SPEC 9.2: never a confident false) and
@@ -3632,7 +3634,7 @@ def _cmd_draft_check(args) -> int:
     touch = False
 
     try:
-        state_dir = _state_dir()
+        state_dir = state_mod.state_dir()
         repo = Path.cwd()
 
         if args.from_hook and draftcheck.is_throttled(state_dir, repo):
