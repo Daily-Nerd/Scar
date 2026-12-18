@@ -81,13 +81,16 @@ as 8) and only its first line is read. A next line at the same or a lower
 indent is its own key. A list dash on its own line with its key on a deeper line
 below is one entry, the same as `- path: src/a.py`. A list or evidence value that
 starts with `#` is data (`- issue: #42`); `key: # note` is empty only for a
-scalar field.
+scalar field, and a deeper line below it does not rescue it. Shapes with two readings
+(a dash alone before a key that is not deeper, or before a deeper scalar key, or a
+`- key:` whose value would be the next item) are unreadable, never guessed.
 
 `scar lint` reports each unreadable field as an error. A scar whose `id`,
 `type`, `title`, `severity`, `promoted_from`, anchors or `status` is unreadable
 does not fire and is listed as broken; an unreadable `confidence` or evidence
 item is an error but the scar still fires. Conforming tools MUST refuse to write
-or sign a scar with an unreadable field rather than write it back as a default.
+or sign a scar with an unreadable field rather than write it back as a default,
+and MUST write a value so that the reader reads it back as the same value.
 SPEC §1 has the full rule.
 
 Body: prose after the frontmatter, 5–15 lines. What happened, why, what a

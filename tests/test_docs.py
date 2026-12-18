@@ -1055,6 +1055,10 @@ READ_CONTRACT_DOCS = {
         "`confidence`",
         "Nothing was written",
         "listed as broken",
+        "Two readings",
+        "dash alone",
+        "exact inverse",
+        "reads back as the same value",
     ],
     "SCAR-FORMAT.md": [
         "present but unreadable",
@@ -1062,11 +1066,13 @@ READ_CONTRACT_DOCS = {
         "never read as the line below it",
         "listed as broken",
         "refuse to write",
+        "two readings",
     ],
     "website/docs/agents.md": [
         "present but unreadable",
         "scar lint",
         "listed as broken",
+        "two readings",
     ],
 }
 
