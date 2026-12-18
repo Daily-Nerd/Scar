@@ -41,8 +41,20 @@ def test_nobody_resolves_to_the_empty_actor():
 def test_stamp_plain_and_quoted_notes():
     assert stamp_note("note: active 2026-12-01: why", ANA) == \
         "note: active 2026-12-01: why (by Ana, explicit)"
-    assert stamp_note('note: "reanchored 2026-12-01: path a -> b (tier: high)"', ANA) == \
-        'note: "reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)"'
+    # evidence is held in value form: the stamp is appended, nothing is quoted
+    assert stamp_note("note: reanchored 2026-12-01: path a -> b (tier: high)", ANA) == \
+        "note: reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)"
+
+
+def test_a_value_that_only_looks_stamped_inside_quotes_has_no_stamp():
+    """A hand-written value `"x (by A, explicit)"` (its quotes are part of the
+    value) is not a stamp: only text that ends in the stamp is, and a quote
+    after it is not the closing quote of a note we built."""
+    assert not has_stamp('note: "x (by A, explicit)"')
+    out = stamp_note('note: "x (by A, explicit)"', ANA)
+    assert out == 'note: "x (by A, explicit)" (by Ana, explicit)' and has_stamp(out)
+    back = parse_scar_text(Scar(id=1, title="T", evidence=[out]).to_text()).evidence
+    assert back == [out]
 
 
 def test_stamp_is_detectable_and_the_real_actor_is_always_last():

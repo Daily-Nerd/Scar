@@ -348,7 +348,7 @@ def test_read_rules_partition_scar_fields():
     from scar.model import NOT_READ_FROM_A_KEY, READ_RULES
 
     names = {f.name for f in dataclasses.fields(Scar)}
-    classified = set(READ_RULES) - {"amends_duplicate"}
+    classified = set(READ_RULES) - {"amends_duplicate", "authors_empty"}
     assert not classified & set(NOT_READ_FROM_A_KEY)
     assert classified | set(NOT_READ_FROM_A_KEY) == names  # a new field fails here
     assert set(NOT_READ_FROM_A_KEY) == {"body", "unreadable_fields", "amends_raw"}
@@ -504,3 +504,35 @@ def test_status_fires_is_read_only_by_the_one_rule():
 def test_status_fires_detector_sees_a_planted_site():
     tree = ast.parse("def f(s):\n    return s.status_fires\n")
     assert _uses_of(tree, "status_fires") == [("f", 2)]
+
+
+@pytest.mark.parametrize("tail", ["authors:\n", "authors:\n\n\n"])
+def test_empty_authors_is_the_standard_unreadable_error(tail):
+    """An `authors:` with nothing after it (last line, or only blank lines below)
+    is a key with no readable value, worded as every other such key: not as a
+    list that is badly formed."""
+    from scar.lint import lint_text
+
+    text = ("---\nid: 7\ntype: deadend\ntitle: T\nseverity: high\ncreated: 2026-01-01\n"
+            "anchors:\n  - path: src/a.py\nstatus: active\n" + tail + "---\n\nB\n")
+    errors = [f.message for f in lint_text(text, today="2026-12-17") if f.level == "error"]
+    assert len(errors) == 1, errors
+    assert "authors is present but has no readable value" in errors[0]
+    assert "not a well-formed flow list" not in errors[0]
+
+
+def test_an_empty_authors_is_refused_by_the_writer_and_named_as_authors():
+    """The reason has its own name inside the reader; what a person reads is the
+    field."""
+    import pytest as _pytest
+
+    from scar.model import UnreadableValue, parse_scar_text
+
+    text = ("---\nid: 7\ntype: deadend\ntitle: T\nseverity: high\ncreated: 2026-01-01\n"
+            "anchors:\n  - path: src/a.py\nstatus: active\nauthors:\n---\n\nB\n")
+    scar = parse_scar_text(text)
+    assert scar.unreadable_fields == ["authors_empty"] and scar.authors == []
+    with _pytest.raises(UnreadableValue) as exc:
+        scar.to_text()
+    assert "authors present but unreadable" in str(exc.value)
+    assert "authors_empty" not in str(exc.value)

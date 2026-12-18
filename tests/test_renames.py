@@ -257,7 +257,7 @@ def _unchanged_but_anchors_and_evidence(before, after):
 def test_format_rename_note_names_old_new_date_and_git_as_the_source():
     from scar.renames import format_rename_note
     assert (format_rename_note("2026-09-04", "src/scar/old.py", "src/scar/new.py")
-            == 'note: "fix-renames 2026-09-04: path src/scar/old.py -> src/scar/new.py (git -M)"')
+            == "note: fix-renames 2026-09-04: path src/scar/old.py -> src/scar/new.py (git -M)")
 
 
 def test_apply_rename_fix_rewrites_the_anchor_and_records_a_fix_renames_note(tmp_path):

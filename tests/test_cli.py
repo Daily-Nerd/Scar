@@ -2409,8 +2409,8 @@ def test_reanchor_apply_rewrites_exactly_one_line(tmp_path, monkeypatch, capsys)
     diffs = [(b, a) for b, a in zip(before_lines, after_lines) if b != a]
     assert diffs[0] == ("  - path: src/old_module.py", "  - path: src/new_module.py")
     assert "status: active" in after  # no status flip
-    note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high) (by t, git-config)"')
+    note = ('  - note: reanchored 2026-09-02: path src/old_module.py -> '
+            'src/new_module.py (tier: high) (by t, git-config)')
     assert note in after
     assert "  - commit: abc1234" in after  # existing evidence entry kept
 
@@ -2449,8 +2449,8 @@ def test_reanchor_apply_multi_anchor_partial(tmp_path, monkeypatch, capsys):
     diffs = [(b, a) for b, a in zip(before_lines, after_lines) if b != a]
     assert diffs[0] == ("  - path: src/old_module.py", "  - path: src/new_module.py")
     assert "  - path: src/gone.py" in after_lines  # untouched, no candidate found
-    note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high) (by t, git-config)"')
+    note = ('  - note: reanchored 2026-09-02: path src/old_module.py -> '
+            'src/new_module.py (tier: high) (by t, git-config)')
     assert note in after
 
 
@@ -2517,8 +2517,8 @@ def test_reanchor_apply_note_uses_symbol_anchor_kind_word(tmp_path, monkeypatch,
 
     after = f.read_text()
     assert "  - symbol: src/mod.py::new_helper" in after
-    note = ('  - note: "reanchored 2026-09-02: symbol old_helper -> '
-            'src/mod.py::new_helper (tier: high) (by t, git-config)"')
+    note = ('  - note: reanchored 2026-09-02: symbol old_helper -> '
+            'src/mod.py::new_helper (tier: high) (by t, git-config)')
     assert note in after
 
 
@@ -2556,8 +2556,8 @@ def test_reanchor_apply_note_created_when_scar_has_no_evidence_block(tmp_path, m
     assert main(["reanchor", "--apply", "--id", "35"]) == 0
     after = f.read_text()
     assert "evidence:" in after
-    note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high) (by t, git-config)"')
+    note = ('  - note: reanchored 2026-09-02: path src/old_module.py -> '
+            'src/new_module.py (tier: high) (by t, git-config)')
     assert note in after
 
 

@@ -89,8 +89,8 @@ def format_reanchor_note(date: str, anchor_kind: str, old: str, new: str,
     reanchor already reports), and when, so `reanchored` in the evidence
     reads as a guess, distinct from a `fix-renames` git fact.
     """
-    return (f'note: "reanchored {date}: {anchor_kind} {old} -> {new} '
-            f'(tier: {confidence})"')
+    return (f"note: reanchored {date}: {anchor_kind} {old} -> {new} "
+            f"(tier: {confidence})")
 
 
 def _tier(ratio: float) -> str | None:

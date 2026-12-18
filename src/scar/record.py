@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import presence
-from .model import AMENDABLE, PRESERVED, Scar
+from .model import AMENDABLE, PRESERVED_UNREADABLE, Scar
 
 
 def promotion_subject(repo: Path | str, scar_id: int) -> str | None:
@@ -229,7 +229,7 @@ def apply_amendment(target: Scar, candidate: Scar) -> Scar:
     # readable value can stand in for it. Evidence is merged from both, so an
     # unreadable item on either side is kept. Only the amendment's own `amends`
     # names are cleared (AMENDMENT_META).
-    keep = [n for n in target.unreadable_fields if n in PRESERVED]
+    keep = [n for n in target.unreadable_fields if n in PRESERVED_UNREADABLE]
     keep += [n for n in candidate.unreadable_fields
              if n in AMENDABLE or n == "evidence"]
     merged.unreadable_fields = list(dict.fromkeys(keep))

@@ -269,7 +269,7 @@ status: active
 Why Y failed.
 """
 
-_NOTE = 'note: "reanchored 2026-09-02: path a -> b (tier: high)"'
+_NOTE = "note: reanchored 2026-09-02: path a -> b (tier: high)"
 
 
 def test_append_evidence_note_keeps_existing_entries(repo):
@@ -278,7 +278,7 @@ def test_append_evidence_note_keeps_existing_entries(repo):
     path = store.append_evidence_note(1, _NOTE, Actor("t", "explicit"))
     text = path.read_text()
     assert "  - commit: abc1234" in text
-    assert f"  - {_NOTE[:-1]} (by t, explicit)\"" in text
+    assert f"  - {_NOTE} (by t, explicit)" in text
 
 
 def test_append_evidence_note_creates_evidence_block_when_absent(repo):
@@ -287,7 +287,7 @@ def test_append_evidence_note_creates_evidence_block_when_absent(repo):
     path = store.append_evidence_note(2, _NOTE, Actor("t", "explicit"))
     text = path.read_text()
     assert "evidence:" in text
-    assert f"  - {_NOTE[:-1]} (by t, explicit)\"" in text
+    assert f"  - {_NOTE} (by t, explicit)" in text
 
 
 def test_append_evidence_note_survives_parse_round_trip(repo):

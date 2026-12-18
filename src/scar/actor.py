@@ -24,9 +24,10 @@ from dataclasses import dataclass
 
 SOURCES = ("explicit", "git-config-interactive", "git-config", "unresolved")
 
-# A stamp as written: "(by <name>, <source>)" at the end of the note text, or
-# just before the closing quote of a quoted note.
-STAMP_RE = re.compile(r"\(by [^()]+, (?:" + "|".join(SOURCES) + r")\)\"?\s*$")
+# A stamp: "(by <name>, <source>)" at the very end of the note's value. A quote
+# after it is part of the value (a hand-written `"x (by A, explicit)"`), never
+# the closing quote of a note we built.
+STAMP_RE = re.compile(r"\(by [^()]+, (?:" + "|".join(SOURCES) + r")\)\s*$")
 
 
 _CONTROL = {c: None for c in (*range(0x20), 0x7F)}
@@ -85,14 +86,13 @@ def resolve_actor(explicit: str, git_name: str, *, interactive: bool) -> Actor:
 
 
 def stamp_note(note: str, actor: Actor) -> str:
-    """*note* with the actor stamp at its end, always. A quoted note keeps its
-    closing quote last, so `note: "x"` becomes `note: "x (by A, explicit)"`.
-    A note that already looks stamped is stamped again: text that looks like a
-    stamp is not ours (it came from a reason, a file name, an author), and the
-    real stamp must be the last thing in the note. Callers pass such text
+    """*note* with the actor stamp at its end, always. Evidence is held in one
+    form, the value (a note's quote pair, if the file had one, is already
+    removed), and this builds that form: the writer decides how to spell it on
+    disk. A note that already looks stamped is stamped again: text that looks
+    like a stamp is not ours (it came from a reason, a file name, an author), and
+    the real stamp must be the last thing in the note. Callers pass such text
     through note_safe first, so it cannot read as one at all."""
-    if note.endswith('"') and note.count('"') >= 2:
-        return f'{note[:-1]} ({actor.label})"'
     return f"{note} ({actor.label})"
 
 

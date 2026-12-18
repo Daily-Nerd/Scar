@@ -68,12 +68,8 @@ def _scar(rng: random.Random) -> Scar:
     for name in LISTS:
         setattr(scar, name, [_text(rng) for _ in range(rng.randint(0, 2))])
     scar.authors = [_text(rng) for _ in range(rng.randint(0, 2))]
-    # A note whose value is wrapped in a quote pair is already in written form
-    # (stamp_note builds `note: "x (by A, explicit)"`), so it is not drawn here.
     scar.evidence = [f"{rng.choice(['note', 'pr', 'issue', 'url'])}: {_text(rng)}"
                      for _ in range(rng.randint(0, 2))]
-    scar.evidence = [e for e in scar.evidence
-                     if e.partition(": ")[2][:1] not in ('"', "'")]
     scar.body = "Body."
     return scar
 
@@ -108,6 +104,20 @@ def test_a_value_a_bare_write_would_misread_is_written_quoted(name, value):
     setattr(scar, name, value)
     back = parse_scar_text(scar.to_text())
     assert getattr(back, name) == value
+    assert back.unreadable_fields == []
+
+
+@pytest.mark.parametrize("value", [
+    '"a" and "b"', "''", '""', "'x' y", '"looks fine (by Alice, explicit)"', "'x'", '"x"',
+    "plain", "a # b", '"a" # c',
+])
+def test_an_evidence_value_is_held_as_the_value_and_written_to_read_back_as_itself(value):
+    """Evidence is ONE form (the value, its quote pair removed): a hand-written
+    value that itself starts and ends in quotes is not 'already written'."""
+    scar = Scar(id=7, title="T", type="landmine", severity="high", status="active",
+                path_anchors=["src/a.py"], evidence=[f"note: {value}", f"issue: {value}"])
+    back = parse_scar_text(scar.to_text())
+    assert back.evidence == scar.evidence
     assert back.unreadable_fields == []
 
 

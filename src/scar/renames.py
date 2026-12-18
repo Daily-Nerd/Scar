@@ -206,7 +206,7 @@ def format_rename_note(date: str, old: str, new: str) -> str:
     anchor (#311). `(git -M)` names the source: git claimed the move on its
     similarity threshold. That is a different kind of claim from the tiered
     guess a `reanchored` note records, and a reader can tell the two apart."""
-    return f'note: "fix-renames {date}: path {old} -> {new} (git -M)"'
+    return f"note: fix-renames {date}: path {old} -> {new} (git -M)"
 
 
 def rename_rewrites(renamed: dict[str, str], date: str) -> list[RenameRewrite]:

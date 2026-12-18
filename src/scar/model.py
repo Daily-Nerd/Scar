@@ -203,6 +203,10 @@ READ_RULES: dict[str, ReadRule] = {
     # Provenance: dropping it on a rewrite would be laundering, so the writer
     # refuses (no exemption).
     "authors": _rule(False, _FLOW_LIST),
+    # `authors:` with nothing after it: a key with no readable value, worded as
+    # every other one. Its own name (as `amends_duplicate` is for `amends`) because
+    # the reason differs; the writer refuses it like `authors`.
+    "authors_empty": _rule(False, _NO_VALUE.replace("{name}", "authors")),
     "evidence": _rule(False),
     "expires_condition": _rule(False),
     "review_after": _rule(False),
@@ -377,7 +381,8 @@ class Scar:
             who = f"scar #{self.id}" if self.id is not None else "this scar"
             parts = []
             if names:
-                parts.append(f"{', '.join(names)} present but unreadable (empty or malformed)")
+                shown = list(dict.fromkeys(UNREADABLE_OF.get(n, n) for n in names))
+                parts.append(f"{', '.join(shown)} present but unreadable (empty or malformed)")
             if missing:
                 parts.append(f"{', '.join(missing)} missing")
             raise UnreadableValue(
@@ -461,6 +466,11 @@ AMENDABLE = ("title", "severity", "confidence", "path_anchors", "pattern_anchors
 PRESERVED = ("id", "type", "status", "created", "authors", "promoted_by",
              "promoted_by_source", "promotion_act", "promotion_receipt",
              "promoted_from", "evidence")
+# An unreadable name that is a second reason for a field, mapped to the field a
+# person reads about.
+UNREADABLE_OF = {"authors_empty": "authors"}
+# PRESERVED fields' unreadable names: what a merge keeps from the target.
+PRESERVED_UNREADABLE = PRESERVED + ("authors_empty",)
 AMENDMENT_META = ("unreadable_fields", "amends", "amends_base", "amends_raw")
 # The names `amends` can leave in unreadable_fields: present but not a positive
 # whole number, or present on more than one line (which one would win is a
@@ -528,16 +538,14 @@ def _spell_item(kind: str, value: str, name: str, candidates: tuple[str, ...] = 
 
 
 def _spell_evidence(entry: str) -> str:
-    """An evidence entry (`kind: value`) as written: as it stands when the reader
-    reads it back whole, else the value in the one quote pair. A note recording
-    "module deleted in #99" kept only "module deleted in" the next time the file
-    was read, and with it the actor stamp #442 puts at the note's end."""
+    """An evidence entry (`kind: value`), always held as the value, as written:
+    bare when the reader reads it back whole, else the value in the one quote
+    pair, else refused. The same rule as every other field, so a value that
+    itself starts and ends in quotes is written wrapped, not "as it stands".
+    A note recording "module deleted in #99" kept only "module deleted in" the
+    next time the file was read, and with it the actor stamp #442 puts at the
+    note's end."""
     kind, sep, value = entry.partition(": ")
-    if sep and _unquote(value) != value:
-        # Already in written form: stamp_note builds `note: "x (by A, explicit)"`
-        # with its own quote pair, which the reader removes. It is written as it
-        # stands (quoting it again would put the quotes into the note).
-        return entry
     for text in ((entry,) if not sep else (entry, f"{kind}: {_quote(value)}")):
         if _reads_back(f"evidence:\n  - {text}", "evidence", [entry]):
             return text
@@ -560,8 +568,31 @@ def _strip_inline_comment(value: str) -> str:
     # loudly for type. Quoted values are left intact so a '#' inside a quoted
     # scalar (title, condition) stays data. See issue #69.
     if '"' not in value and "'" not in value:
-        value = re.sub(r"\s+#.*$", "", value).rstrip()
+        value = value[:_comment_start(value)].rstrip()
     return value
+
+
+def _comment_start(value: str) -> int:
+    """Where the first `<whitespace>#` comment begins, else len(value): what
+    the old `re.sub` on blanks then `#` removed, found in one pass. The regex retried
+    from every blank of a long run (a 60,000 space value cost seconds); here each
+    run is walked once, from the `#` that ends it. `.` stops at a newline and
+    `$` allows one at the very end, so a `#` whose tail holds a newline of its
+    own is no comment (the next `#` may be)."""
+    if "#" not in value:
+        return len(value)
+    last = len(value) - 1
+    nl = value.rfind("\n")
+    before_nl = value.rfind("\n", 0, nl) if nl == last else -1
+    k = value.find("#")
+    while k != -1:
+        if k and value[k - 1].isspace() and (nl <= k or (nl == last and before_nl <= k)):
+            s = k - 1
+            while s and value[s - 1].isspace():
+                s -= 1
+            return s
+        k = value.find("#", k + 1)
+    return len(value)
 
 
 _FLOW_ITEM_RE = re.compile(r"""\s*(?:"(.*?)"|'(.*?)'|([^,\]"'\[][^,\]]*?))\s*(?=[,\]])""")
@@ -932,7 +963,9 @@ class _Reader:
         raw = "" if toks[0].ambiguous else toks[0].rest.strip() or toks[0].cont or ""
         items = _split_flow_list(raw) if raw else None
         if items is None:
-            self.bad("authors")
+            # nothing at all after the key is a missing value; anything else that
+            # is not a one-line flow list is a malformed one
+            self.bad("authors" if raw or toks[0].ambiguous else "authors_empty")
             return []
         return items
 
