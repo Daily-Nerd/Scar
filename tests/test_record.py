@@ -394,7 +394,7 @@ def test_apply_amendment_evidence_target_order_plus_new_non_notes():
 
 def test_apply_amendment_clears_meta_and_is_pure():
     target = _scar()
-    cand = _scar(amends=5, amends_base="u" + "A" * 46, title="new", unreadable_fields=["authors"])
+    cand = _scar(amends=5, amends_base="u" + "A" * 46, title="new", unreadable_fields=["amends_duplicate"])
     before_t, before_c = target.to_text(), cand.to_text()
     merged = apply_amendment(target, cand)
     assert (merged.amends, merged.amends_base, merged.unreadable_fields) == (None, "", [])

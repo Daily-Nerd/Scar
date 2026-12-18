@@ -10,8 +10,8 @@ from dataclasses import dataclass
 
 from . import clock, presence, symbols
 from .config import Config, signing_problem
-from .model import (AMENDMENT_STATUS, AMENDS_UNREADABLE, SEVERITIES, STATUSES, TYPES,
-                    ParseError, Scar, anchor_block_kinds, has_flow_anchors, has_key,
+from .model import (AMENDMENT_STATUS, AMENDS_UNREADABLE, READ_RULES, SEVERITIES, STATUSES,
+                    TYPES, ParseError, Scar, anchor_block_kinds, has_flow_anchors, has_key,
                     is_valid_url, parse_scar_text, policy, signable_after_move,
                     unsignable_reason)
 from .record import (MAX_RECORD_BYTES, MAX_RECORD_LINES, RenderFit, amendable_hash,
@@ -417,23 +417,6 @@ def render_fit_findings(name: str, fit: RenderFit) -> list[Finding]:
         "cannot be signed at promotion until it is shortened")]
 
 
-_FLOW_LIST_MESSAGE = ("{name} is not a well-formed flow list (expected "
-                      '["a", "b"] on one line): it was read as empty')
-# Any other field that is present but has no readable value (#532): empty,
-# quoted-empty, a comment, or a malformed number. It was read as empty, never as
-# a default and never as the next line.
-_UNREADABLE_MESSAGE = ("{name} is present but has no readable value (empty, quoted-empty, a "
-                       "comment, or malformed): it was read as empty, not as a default")
-# Per-field wording: only some unreadable fields are flow lists (#528).
-_UNREADABLE_MESSAGES = {
-    "authors": _FLOW_LIST_MESSAGE,
-    "amends": ("amends is not a positive whole number (e.g. amends: 3): the file is "
-               "still an amendment, so it is refused and never promoted as a new scar"),
-    "amends_duplicate": ("amends is written more than once: which one counts is a guess, so "
-                         "none does; keep a single amends line (the file is still an "
-                         "amendment, so it is never promoted as a new scar)"),
-}
-
 _AMENDS_BASE_RE = re.compile(r"u[A-Za-z0-9_-]{46}")
 
 
@@ -564,17 +547,23 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
     today = today or clock.today()
 
     findings = []
-    if scar.type not in TYPES:
+    # A field that is present but unreadable gets ONE error from READ_RULES
+    # (below); the checks derived from its value would only repeat it.
+    bad = set(scar.unreadable_fields)
+    if scar.type not in TYPES and "type" not in bad:
         findings.append(Finding("error", f"unknown type '{scar.type}' (expected one of {', '.join(TYPES)})"))
     if not scar.title:
-        findings.append(Finding("error", "missing title"))
+        if "title" not in bad:
+            findings.append(Finding("error", "missing title"))
     elif _MARKDOWN_IN_TITLE.search(scar.title):
         findings.append(Finding(
             "warning", "title carries a markdown link or bare URL, harvester "
             "leakage, not prose; sanitize the title (and slug) before writing"))
-    if scar.severity not in SEVERITIES:
+    if scar.severity not in SEVERITIES and "severity" not in bad:
         findings.append(Finding("error", f"invalid severity '{scar.severity}'"))
-    if scar.status not in STATUSES:
+    if "status" in bad:
+        pass
+    elif scar.status not in STATUSES:
         findings.append(Finding("error", f"invalid status '{scar.status}'"))
     elif not has_key(text, "status"):
         # #199: parse defaults an absent status to 'active', so a scar written
@@ -646,8 +635,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
     if scar.revives_if:
         findings.extend(_regex_field_findings("revives_if", scar.revives_if)[0])
     for name in scar.unreadable_fields:
-        findings.append(Finding("error", _UNREADABLE_MESSAGES.get(name, _UNREADABLE_MESSAGE)
-                                .format(name=name)))
+        findings.append(Finding("error", READ_RULES[name].message.format(name=name)))
     if scar.has_amendment_keys and scar.status in _AMENDMENT_KEYS_REFUSED:
         if scar.status == "candidate":
             # The version-skew control (#528): the status is the discriminator,
@@ -698,7 +686,7 @@ def lint_text(text: str, today: str | None = None) -> list[Finding]:
                 "warning", f"url evidence not a valid http(s) link: '{value}'"))
     # ISO dates compare correctly as strings; never an error, a human
     # decides whether to archive (ADR-4), lint only surfaces the due date
-    if (policy(scar.status).fires and scar.review_after
+    if (scar.fires and scar.review_after
             and scar.review_after < today):
         findings.append(Finding(
             "warning", f"review_after {scar.review_after} is past, re-verify "

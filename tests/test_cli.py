@@ -5162,3 +5162,45 @@ def test_harvest_write_existing_skip_line_keeps_its_indent(harvest_write_repo, c
     assert main(["harvest", str(harvest_write_repo), "--write", "2"]) == 0
     again = [ln for ln in capsys.readouterr().out.splitlines() if "already exist" in ln]
     assert again and all(ln.startswith("  skipped ") for ln in again)
+
+
+# --- #532: a scar with an unreadable field a person vouched for is held back --
+
+def _blocked_active(id: int, title: str = "Blocked cache scar") -> str:
+    return _active_scar(id, title).replace("  - path: src/\n", '  - path: ""\n  - path: src/\n')
+
+
+def test_inject_skips_blocked_and_warns(repo, capsys):
+    init_scars(repo)
+    (repo / ".scars" / "0001-a.deadend.md").write_text(_active_scar(1, "Good scar"))
+    (repo / ".scars" / "0002-b.deadend.md").write_text(_blocked_active(2))
+    capsys.readouterr()
+    assert main(["inject", "--path", "src/thing.py", "--content", ""]) == 0
+    ctx = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "Good scar" in ctx
+    assert "Blocked cache scar" not in ctx
+    assert "0002-b.deadend.md" in ctx and "NEVER fire" in ctx
+
+
+def test_status_counts_a_blocked_scar_as_broken_not_active(repo, capsys):
+    init_scars(repo)
+    (repo / ".scars" / "0001-a.deadend.md").write_text(_active_scar(1, "Good scar"))
+    (repo / ".scars" / "0002-b.deadend.md").write_text(_blocked_active(2))
+    capsys.readouterr()
+    assert main(["status", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [s["id"] for s in data["active"]] == [1]
+    assert data["broken"] == ["0002-b.deadend.md"]
+
+
+def test_lint_blocked_scar_gets_no_liveness_warnings(repo, capsys):
+    """#532: a scar held back by an unreadable field does not fire, so the
+    liveness checks (violation can never arm, breadth) are not run on it; the
+    unreadable error is the one finding."""
+    _shape_repo(repo)
+    (repo / ".scars" / "0001-gone.fence.md").write_text(_shape_scar(
+        [("path", "nowhere/"), ("path", "")], violation="bad_call"))
+    rc, data = _shape_lint(repo, capsys)
+    assert rc == 1
+    assert _shape_msgs(data, CANNOT_ARM) == []
+    assert _shape_msgs(data, "path_anchors is present but")

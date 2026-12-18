@@ -792,3 +792,30 @@ def test_prepare_promotion_refuses_amendment_as_new(with_target):
     store = ScarStore.discover(repo)
     with pytest.raises(ValueError, match="amends scar 3"):
         store.prepare_promotion(am, reviewer="kibukx")
+
+
+# --- #532: a scar with an unreadable field a person vouched for never fires ---
+
+def _blocked_texts():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_read_contract import BLOCKING_CASES, NON_BLOCKING_CASES, scar_text
+
+    blocked = {n: scar_text(c) for n, c in BLOCKING_CASES.items()}
+    fine = {n: scar_text(c) for n, c in NON_BLOCKING_CASES.items()}
+    return blocked, fine
+
+
+def test_blocked_scars_absent_from_firing_present_in_broken(repo):
+    blocked, fine = _blocked_texts()
+    for name, text in {**blocked, **fine}.items():
+        (repo / ".scars" / f"{name}.md").write_text(text, encoding="utf-8")
+    store = ScarStore.discover(repo)
+    firing = {f.stem for f, _ in store.firing()}
+    scan_firing, scan_broken = store.scan()
+    broken = {f.stem for f in store.broken()}
+    assert firing == set(fine)
+    assert {f.stem for f, _ in scan_firing} == set(fine)
+    assert {f.stem for f in scan_broken} == set(blocked)
+    assert broken == set(blocked)

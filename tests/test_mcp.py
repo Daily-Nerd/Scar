@@ -310,3 +310,18 @@ def test_draft_title_with_a_line_break_cannot_inject_a_key(tmp_path):
                           "evidence": [{"commit": "abc1234"}]},
         })
     assert sorted(p.name for p in (tmp_path / ".scars").rglob("*")) == before
+
+
+def test_scar_query_lists_blocked_as_broken(tmp_path):
+    init_scars(tmp_path)
+    (tmp_path / ".scars" / "0001-vendor.fence.md").write_text(FENCE)
+    blocked = FENCE.replace("id: 1", "id: 2").replace("title: Sleep is 7s for vendor window",
+                                                      "title:")
+    (tmp_path / ".scars" / "0002-blocked.fence.md").write_text(blocked)
+    result = _handle("tools/call", {
+        "name": "scar_query",
+        "arguments": {"repo": str(tmp_path), "path": "payments/retry.py"},
+    })
+    data = json.loads(_text(result))
+    assert [m["title"] for m in data["matches"]] == ["Sleep is 7s for vendor window"]
+    assert data["broken"] == [".scars/0002-blocked.fence.md"]

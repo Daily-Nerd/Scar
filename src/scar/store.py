@@ -532,7 +532,7 @@ class ScarStore:
         Today that is active, plus challenged (disputed but not yet resolved
         by a human: suppressing them would let a mere objection silently
         delete knowledge)."""
-        return [(f, s) for f, s in self.parsed() if policy(s.status).fires]
+        return [(f, s) for f, s in self.parsed() if s.fires]
 
     def scan(self) -> tuple[list[tuple[Path, Scar]], list[Path]]:
         """One directory pass returning (firing, broken) together (#186).
@@ -550,16 +550,23 @@ class ScarStore:
                 # parse (#501): name it, never drop it without a word.
                 broken.append(f)
                 continue
-            if policy(scar.status).fires:
+            if scar.fires:
                 firing.append((f, scar))
+            elif scar.blocked:
+                # Parsed, but a field a person vouched for is unreadable (#532):
+                # not injected, and named with the unparseable files.
+                broken.append(f)
         return firing, broken
 
     def broken(self) -> list[Path]:
         out = []
         for f in self._scar_files():
             try:
-                read_scar(f)
+                scar = read_scar(f)
             except (ParseError, OSError):
+                out.append(f)
+                continue
+            if scar.blocked:
                 out.append(f)
         return out
 

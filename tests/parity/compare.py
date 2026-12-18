@@ -3,7 +3,12 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import sys
+from pathlib import Path
 from typing import Any, NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import corpus  # noqa: E402  (stdlib-only, beside this file)
 
 
 class Diff(NamedTuple):
@@ -11,6 +16,9 @@ class Diff(NamedTuple):
     aspect: str
     old: Any
     new: Any
+    # An allow-list class a content rule gives THIS diff (never the case): see
+    # corpus.dropped_on_rewrite. Empty means the case's own class applies.
+    label: str = ""
 
 
 REFUSAL = "EXC:UnreadableValue"
@@ -71,7 +79,9 @@ def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
             "fires": (old["fires"], new["fires"]),
             "rewrite": (old["rewrite"], new["rewrite"]),
         }
-        out += [Diff(c.case_id, a, o, n) for a, (o, n) in pairs.items()
+        label = corpus.DROPPED_ON_REWRITE if corpus.dropped_on_rewrite(old) else ""
+        out += [Diff(c.case_id, a, o, n, label if a == "rewrite" else "")
+                for a, (o, n) in pairs.items()
                 if o != n and not (a == "rewrite" and rewrite_ok)]
     return out
 
@@ -89,7 +99,7 @@ def check(diffs, allow, cases) -> list[str]:
         if hit:
             problems.append(f"allow entry {glob!r} matches preserve class {hit[0]}")
     for d in diffs:
-        cls = classes[d.case_id]
+        cls = d.label or classes[d.case_id]
         match = [i for i, (glob, aspect, _r) in enumerate(allow)
                  if aspect == d.aspect and fnmatch.fnmatchcase(cls, glob)]
         for i in match:

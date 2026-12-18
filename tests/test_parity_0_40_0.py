@@ -84,10 +84,46 @@ def test_parity_against_release_snapshot(cases, loaded, current):
 
 
 def test_preserve_classes_have_zero_diffs(cases, loaded, current):
+    """A preserve class reads, lints, fires and hashes exactly as 0.40.0. The one
+    exception is a rewrite that used to succeed with an unreadable value dropped
+    (owner ruling): it is labeled by a content rule, never by hand, and only on
+    the `rewrite` aspect."""
     diffs = compare.diff(cases, loaded, current)
     classes = {c.case_id: c.cls for c in cases}
-    bad = [d for d in diffs if classes[d.case_id].startswith("preserve:")]
+    bad = [d for d in diffs if classes[d.case_id].startswith("preserve:")
+           and not (d.aspect == "rewrite" and d.label == corpus.DROPPED_ON_REWRITE)]
     assert bad == []
+
+
+def test_dropped_on_rewrite_is_a_content_rule():
+    rule = corpus.dropped_on_rewrite
+    ok, boom = "ok:abc", "EXC:UnrecordedRewrite"
+    assert rule({"parsed": {"unreadable_fields": ["authors"]}, "rewrite": ok})
+    assert rule({"parsed": {"unreadable_fields": ["evidence", "amends"]}, "rewrite": ok})
+    assert not rule({"parsed": {"unreadable_fields": ["authors"]}, "rewrite": boom})
+    assert not rule({"parsed": {}, "rewrite": ok})  # readable
+    assert not rule({"parsed": {"unreadable_fields": ["amends"]}, "rewrite": ok})  # raw (#528)
+    assert not rule({"parsed": {"unreadable_fields": ["amends_duplicate"]}, "rewrite": ok})
+    assert not rule({"parsed": "ParseError", "rewrite": ok})
+
+
+def test_dropped_on_rewrite_label_follows_the_snapshot_not_a_case_list(cases, loaded, current):
+    """The label lands exactly on rewrite diffs of cases whose 0.40.0 observation
+    matches the rule, on no other aspect, and (with the writer) on every
+    authors case that used to be rewritten."""
+    diffs = compare.diff(cases, loaded, current)
+    labeled = {d.case_id for d in diffs if d.label}
+    assert all(d.aspect == "rewrite" for d in diffs if d.label)
+    assert labeled == {d.case_id for d in diffs if d.aspect == "rewrite"
+                       and corpus.dropped_on_rewrite(loaded["cases"][d.case_id])}
+    for case_id in labeled:
+        assert loaded["cases"][case_id]["rewrite"].startswith("ok:")
+    authors = []
+    for c in cases:
+        parsed = loaded["cases"][c.case_id]["parsed"]
+        if isinstance(parsed, dict) and "authors" in parsed.get("unreadable_fields", []):
+            authors.append(c.case_id)
+    assert authors and set(authors) <= labeled
 
 
 def test_allow_list_rules_enforced(cases, loaded, current):

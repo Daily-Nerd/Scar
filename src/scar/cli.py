@@ -33,7 +33,7 @@ from .match import (
     rank_matches_for_diff,
     rank_matches_for_paths,
 )
-from .model import ParseError, Scar, parse_scar_text, policy
+from .model import ParseError, Scar, parse_scar_text
 from .evidence import _git, unreachable_evidence
 from .orphan import (
     GitError,
@@ -1089,7 +1089,7 @@ def _cmd_lint(args) -> int:
         from .match import _path_anchor_matches
         n_tracked = len(ctx.tracked_paths)
         for rel, parsed in parsed_files:
-            if not policy(parsed.status).fires:
+            if not parsed.fires:
                 continue
             for anchor in parsed.path_anchors:
                 covered = sum(1 for p in ctx.tracked_paths
@@ -1116,7 +1116,7 @@ def _cmd_lint(args) -> int:
         # at the first arming path, so only an unarmable scar pays for a full
         # sweep, and symbol anchors degrade to no signal without the extra.
         for rel, parsed in parsed_files:
-            if not policy(parsed.status).fires or not parsed.violation:
+            if not parsed.fires or not parsed.violation:
                 continue
             if any(_anchor_signal(parsed, p, "", store.root)[0] > 0
                    for p in ctx.tracked_paths if p != rel):
@@ -1170,7 +1170,7 @@ def _cmd_lint(args) -> int:
         n_tracked = len(ctx.tracked_paths)
         if n_tracked >= 20:
             for rel, parsed in parsed_files:
-                if not policy(parsed.status).fires:
+                if not parsed.fires:
                     continue
                 for pattern in parsed.pattern_anchors:
                     covered = sum(
@@ -1275,9 +1275,10 @@ def _cmd_status(args) -> int:
     store = _require_store(args)
     if store is None:
         return 1
-    active, broken, cands = store.active(), store.broken(), store.pending_candidates()
+    active = [(f, s) for f, s in store.active() if s.fires]
+    broken, cands = store.broken(), store.pending_candidates()
     amends = store.pending_amendments()
-    challenged = [(f, s) for f, s in store.parsed() if s.status == "challenged"]
+    challenged = [(f, s) for f, s in store.parsed() if s.fires and s.status == "challenged"]
     due = _review_due(store)
 
     # Orphans: detected (firing scars whose anchors all died, not yet persisted)

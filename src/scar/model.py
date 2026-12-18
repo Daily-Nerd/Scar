@@ -147,8 +147,81 @@ _SINGLE_LINE_TEXT = ("type", "title", "severity", "created", "promoted_by",
                      "promoted_by_source", "promoted_from", "promotion_act",
                      "promotion_receipt", "expires_condition", "review_after",
                      "violation", "revives_if", "status", "amends_base")
-# Unreadable names the writer does not refuse (see Scar._refuse_unreadable).
-_WRITTEN_AS_READ = ("amends", "amends_duplicate", "authors")
+
+
+@dataclass(frozen=True)
+class ReadRule:
+    """What a field that is present but unreadable does (#532).
+
+    blocks_firing: the scar is not injected and is named as broken. True for
+      what a person vouched for (the signed record: id, type, title, severity,
+      promoted_from, the four anchor kinds) and for the status. False for the
+      rest: a bad confidence or evidence item is a lint error, the scar still
+      fires.
+    writer: "refuse" means no command writes or signs the scar while the field
+      is unreadable (UnreadableValue); "raw" means the Scar carries the original
+      text back verbatim (`amends`, #528), so the rewrite is not a laundering.
+    message: the lint error, with `{name}` for the field."""
+    blocks_firing: bool
+    writer: str
+    message: str
+
+
+_NO_VALUE = ("{name} is present but has no readable value (empty, quoted-empty, a "
+             "comment, or malformed): it was read as empty, not as a default")
+_FLOW_LIST = ("{name} is not a well-formed flow list (expected "
+              '["a", "b"] on one line): it was read as empty')
+
+
+def _rule(blocks: bool, message: str = _NO_VALUE, writer: str = "refuse") -> ReadRule:
+    return ReadRule(blocks, writer, message)
+
+
+# The ONE table of per-field read policy, total over the Scar dataclass: a field
+# is either a key of this table or in NOT_READ_FROM_A_KEY, and a test fails for
+# any field that is in neither. `Scar.fires`, the writer (`refuse_unreadable`)
+# and lint all read it, so no surface keeps its own list of fields.
+READ_RULES: dict[str, ReadRule] = {
+    "id": _rule(True),
+    "type": _rule(True),
+    "title": _rule(True),
+    "severity": _rule(True),
+    "promoted_from": _rule(True),
+    "path_anchors": _rule(True),
+    "pattern_anchors": _rule(True),
+    "symbol_anchors": _rule(True),
+    "command_anchors": _rule(True),
+    "status": _rule(True),
+    # An unreadable confidence holds the 0.5 rank fallback and still fires
+    # (owner ruling): it is a ranking weight, not part of what was vouched for.
+    "confidence": _rule(False),
+    "created": _rule(False),
+    "promoted_by": _rule(False),
+    "promoted_by_source": _rule(False),
+    "promotion_act": _rule(False),
+    "promotion_receipt": _rule(False),
+    # Provenance: dropping it on a rewrite would be laundering, so the writer
+    # refuses (no exemption).
+    "authors": _rule(False, _FLOW_LIST),
+    "evidence": _rule(False),
+    "expires_condition": _rule(False),
+    "review_after": _rule(False),
+    "review_after_firings": _rule(False),
+    "violation": _rule(False),
+    "revives_if": _rule(False),
+    "amends_base": _rule(False),
+    # #528: the Scar carries the raw `amends:` text back, so an archived
+    # malformed amendment keeps it as history (the writer does not refuse).
+    "amends": _rule(False, "amends is not a positive whole number (e.g. amends: 3): the "
+                    "file is still an amendment, so it is refused and never promoted as "
+                    "a new scar", "raw"),
+    "amends_duplicate": _rule(False, "amends is written more than once: which one counts is "
+                              "a guess, so none does; keep a single amends line (the file "
+                              "is still an amendment, so it is never promoted as a new "
+                              "scar)", "raw"),
+}
+# Scar fields no key of the file feeds as a value of its own.
+NOT_READ_FROM_A_KEY = ("body", "unreadable_fields", "amends_raw")
 # Written on every scar, so empty means missing or unreadable, never a value.
 _REQUIRED_TEXT = ("type", "title", "severity", "status")
 _SINGLE_LINE_LISTS = ("authors", "path_anchors", "pattern_anchors", "symbol_anchors",
@@ -235,6 +308,31 @@ class Scar:
         return (self.amends is not None or bool(self.amends_base) or any(
             name in self.unreadable_fields for name in AMENDS_UNREADABLE))
 
+    @property
+    def blocked_by(self) -> tuple[str, ...]:
+        """The unreadable fields that stop this scar from firing (READ_RULES)."""
+        return tuple(n for n in self.unreadable_fields
+                     if n in READ_RULES and READ_RULES[n].blocks_firing)
+
+    @property
+    def status_fires(self) -> bool:
+        """What the lifecycle status alone allows. Not a firing decision: use
+        `fires`. Exposed so `blocked` can tell a scar the status would fire."""
+        return policy(self.status).fires
+
+    @property
+    def fires(self) -> bool:
+        """The ONE firing rule: the status allows it and no field a person
+        vouched for is unreadable. Every surface that injects asks this."""
+        return self.status_fires and not self.blocked_by
+
+    @property
+    def blocked(self) -> bool:
+        """A scar that would have fired (or whose status could not be read, and
+        used to default to active) but is held back by an unreadable field. It
+        is reported as broken, never silently skipped (fail closed, named)."""
+        return bool(self.blocked_by) and (self.status_fires or "status" in self.blocked_by)
+
     def _refuse_line_breaks(self) -> None:
         """The ONE place a field is checked before it is written: a line break
         in a bare single-line value starts a new key, so it is refused here for
@@ -246,13 +344,14 @@ class Scar:
             if any(_LINE_BREAK_RE.search(v) for v in getattr(self, name)):
                 raise LineBreakInField(f"{name} holds a line break; refusing to write it")
 
-    def _refuse_unreadable(self) -> None:
+    def refuse_unreadable(self) -> None:
         """The writer is the boundary (#532): a scar with a field the reader
         could not read, or with no type, title, severity or status at all, is
         never serialized, so an unreadable value is not written back as a
-        default, dropped, or signed. `amends` is the one exception: the Scar
-        carries its raw text (`amends_raw`) and writes that back (#528)."""
-        names = [n for n in self.unreadable_fields if n not in _WRITTEN_AS_READ]
+        default, dropped, or signed. A field whose rule is writer="raw" (`amends`) is the one exception:
+        the Scar carries its raw text (`amends_raw`) and writes that back (#528)."""
+        names = [n for n in self.unreadable_fields
+                 if n not in READ_RULES or READ_RULES[n].writer == "refuse"]
         missing = [n for n in _REQUIRED_TEXT if not getattr(self, n)]
         if names or missing:
             who = f"scar #{self.id}" if self.id is not None else "this scar"
@@ -266,7 +365,7 @@ class Scar:
                 "(scar lint names each one), then run the command again. Nothing was written.")
 
     def to_text(self) -> str:
-        self._refuse_unreadable()
+        self.refuse_unreadable()
         self._refuse_line_breaks()
         lines = ["---"]
         if self.amends is not None:

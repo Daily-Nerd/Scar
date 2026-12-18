@@ -125,6 +125,25 @@ def _float(v: str) -> bool:
 NUMERIC_FIELDS = {"id": _int, "confidence": _float, "review_after_firings": _non_negative_int}
 
 
+DROPPED_ON_REWRITE = "change:dropped_on_rewrite"
+# Unreadable names the writer still writes back raw (#528), so they never count.
+_WRITTEN_RAW = ("amends", "amends_duplicate")
+
+
+def dropped_on_rewrite(old: dict) -> bool:
+    """The content rule behind DROPPED_ON_REWRITE, over a 0.40.0 observation
+    (a snapshot row): the released reader recorded a field unreadable AND its
+    rewrite succeeded, so it wrote the scar back with that value gone. The
+    writer now refuses (owner ruling: provenance such as `authors` is not
+    exempt; dropping it on a rewrite is laundering). It names a content shape,
+    never a case id, and the compare step applies it to the `rewrite` aspect
+    only, so every other aspect of such a case must still match exactly."""
+    parsed = old["parsed"]
+    names = parsed.get("unreadable_fields") if isinstance(parsed, dict) else None
+    names = [n for n in names or [] if n not in _WRITTEN_RAW]
+    return bool(names) and str(old["rewrite"]).startswith("ok:")
+
+
 def numeric_text_is_bad(text: str) -> bool:
     """True when the first line of a numeric field holds a value (on its own
     line, or on a deeper continuation line) that is not that number. Empty

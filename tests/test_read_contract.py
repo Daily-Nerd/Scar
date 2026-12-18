@@ -318,3 +318,153 @@ def test_to_text_round_trips_a_readable_scar_and_raw_amends():
     amend = parse_scar_text(scar_text(("status", ["amends: abc", "status: archived"])))
     assert "amends" in amend.unreadable_fields
     assert "amends: abc" in amend.to_text()  # #528: raw writeback, not a refusal
+
+
+# --- READ_RULES: one table says what an unreadable field does -----------------
+
+# Every field that is part of what a person signs (promoted_record), plus status.
+BLOCKING_CASES = {
+    "id": ("id", ["id: abc"]),
+    "type": ("type", ["type:"]),
+    "title": ("title", ["title:"]),
+    "severity": ("severity", ["severity:"]),
+    "status": ("status", ["status:"]),
+    "path_anchors": ("path", ['  - path: ""', "  - path: src/cache.py"]),
+    "pattern_anchors": ("pattern", ["  - pattern:", '  - pattern: "cache_\\w+"']),
+    "symbol_anchors": ("path", ["  - path: src/cache.py", "  - symbol:"]),
+    "command_anchors": ("path", ["  - path: src/cache.py", "  - command: ''"]),
+}
+NON_BLOCKING_CASES = {
+    "confidence": ("confidence", ["confidence: abc"]),
+    "evidence": ("commit", ["  - commit:", "  - pr: 12"]),
+    "authors": ("authors", ["authors: [unterminated"]),
+    "violation": ("violation", ["violation:"]),
+    "promoted_by": ("promoted_by", ["promoted_by:"]),
+    "created": ("created", ["created:"]),
+}
+
+
+def test_read_rules_partition_scar_fields():
+    from scar.model import NOT_READ_FROM_A_KEY, READ_RULES
+
+    names = {f.name for f in dataclasses.fields(Scar)}
+    classified = set(READ_RULES) - {"amends_duplicate"}
+    assert not classified & set(NOT_READ_FROM_A_KEY)
+    assert classified | set(NOT_READ_FROM_A_KEY) == names  # a new field fails here
+    assert set(NOT_READ_FROM_A_KEY) == {"body", "unreadable_fields", "amends_raw"}
+    for name, rule in READ_RULES.items():
+        assert rule.writer in ("refuse", "raw"), name
+        assert rule.message.format(name=name), name
+
+
+def test_blocking_set_equals_record_plus_status():
+    """What a person vouched for (the signed record) is what blocks firing."""
+    from scar.model import READ_RULES
+    from scar.record import promoted_record
+
+    blocks = {n for n, r in READ_RULES.items() if r.blocks_firing}
+    full = read(("id", ["id: 7"]), lines=BASE_LINES + ["promoted_from: candidates/x.md"])
+    full.symbol_anchors, full.command_anchors = ["Cache.get"], ["rm -rf build"]
+    in_record = set()
+    for name in (f.name for f in dataclasses.fields(Scar)):
+        value = getattr(full, name)
+        changed = dataclasses.replace(full)
+        if isinstance(value, list):
+            setattr(changed, name, value + ["zz"])
+        elif isinstance(value, bool) or value is None:
+            continue
+        elif isinstance(value, (int, float)):
+            setattr(changed, name, value + 1)
+        elif isinstance(value, str):
+            setattr(changed, name, value + "zz")
+        else:
+            continue
+        if promoted_record(changed) != promoted_record(full):
+            in_record.add(name)
+    assert in_record - {"body"} == {
+        "id", "type", "title", "severity", "promoted_from", "path_anchors",
+        "pattern_anchors", "symbol_anchors", "command_anchors"}
+    assert blocks == (in_record - {"body"}) | {"status"}
+
+
+def test_authors_is_not_exempt_from_the_writer_refusal():
+    from scar.model import READ_RULES
+
+    assert READ_RULES["authors"].writer == "refuse"
+    assert {n for n, r in READ_RULES.items() if r.writer == "raw"} == {
+        "amends", "amends_duplicate"}
+
+
+@pytest.mark.parametrize("name", sorted(BLOCKING_CASES))
+def test_fires_requires_no_blocking_field(name):
+    key, lines = BLOCKING_CASES[name]
+    s = read((key, lines))
+    assert name in s.unreadable_fields
+    assert s.blocked_by == (name,) or name in s.blocked_by
+    assert s.fires is False
+
+
+def test_confidence_unreadable_does_not_block():
+    """Owner ruling: a bad confidence is a lint error, but it still fires."""
+    s = read(("confidence", ["confidence: abc"]))
+    assert "confidence" in s.unreadable_fields
+    assert s.blocked_by == ()
+    assert s.fires is True
+    assert any(f.level == "error" and "confidence" in f.message
+               for f in lint_text(scar_text(("confidence", ["confidence: abc"]))))
+
+
+@pytest.mark.parametrize("name", sorted(NON_BLOCKING_CASES))
+def test_nonblocking_unreadable_still_fires(name):
+    key, lines = NON_BLOCKING_CASES[name]
+    s = read((key, lines))
+    assert s.unreadable_fields, name
+    assert s.blocked_by == ()
+    assert s.fires is True
+
+
+def test_a_readable_scar_fires_by_status_alone():
+    assert read().fires is True
+    assert read(("status", ["status: challenged"])).fires is True
+    for status in ("candidate", "archived", "orphaned", "amendment"):
+        assert read(("status", [f"status: {status}"])).fires is False
+
+
+def _calls_policy_fires(tree):
+    """(function name, line) of every `policy(...).fires` / `LIFECYCLE[...].fires`."""
+    out = []
+
+    def walk(node, fn):
+        for child in ast.iter_child_nodes(node):
+            name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn
+            if isinstance(child, ast.Attribute) and child.attr == "fires":
+                v = child.value
+                if (isinstance(v, ast.Call) and getattr(v.func, "id", None) == "policy") or (
+                        isinstance(v, ast.Subscript) and getattr(v.value, "id", None) == "LIFECYCLE"):
+                    out.append((fn, child.lineno))
+            walk(child, name)
+
+    walk(tree, "<module>")
+    return out
+
+
+# The only places a status policy decides "fires" on its own. Each is a
+# lifecycle question (may this scar be amended?), not a firing one.
+ALLOWED_POLICY_FIRES = {
+    ("model.py", "status_fires"),        # the status half of the one rule, `Scar.fires`
+    ("store.py", "write_amendment_candidate"),  # amend eligibility: lifecycle
+    ("lint.py", "amendment_verdict"),    # amend eligibility: lifecycle
+}
+
+
+def test_policy_fires_only_in_allowed_sites():
+    found = set()
+    for path in sorted(SRC.glob("*.py")):
+        for fn, _line in _calls_policy_fires(ast.parse(path.read_text(encoding="utf-8"))):
+            found.add((path.name, fn))
+    assert found == ALLOWED_POLICY_FIRES
+
+
+def test_policy_fires_detector_sees_a_planted_site():
+    tree = ast.parse("def f(s):\n    return policy(s.status).fires\n")
+    assert _calls_policy_fires(tree) == [("f", 2)]
