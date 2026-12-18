@@ -223,10 +223,12 @@ def apply_amendment(target: Scar, candidate: Scar) -> Scar:
                         if not e.startswith("note:") and e not in target.evidence]
     # What the reader could not read stays recorded, so the writer refuses the
     # merge instead of writing it back without the value (#532). The target's
-    # PRESERVED names carry over; a name the candidate supplies as AMENDABLE
-    # replaces the target's value, so an amendment can repair one. Evidence is
-    # merged from both, so an unreadable item on either side is kept. Only the
-    # amendment's own `amends` names are cleared (AMENDMENT_META).
+    # PRESERVED names carry over. The target's own AMENDABLE names do not: the
+    # candidate's value replaces the target's, and `scar amend` refuses to draft
+    # over a target that has one, so only a candidate written by hand with a
+    # readable value can stand in for it. Evidence is merged from both, so an
+    # unreadable item on either side is kept. Only the amendment's own `amends`
+    # names are cleared (AMENDMENT_META).
     keep = [n for n in target.unreadable_fields if n in PRESERVED]
     keep += [n for n in candidate.unreadable_fields
              if n in AMENDABLE or n == "evidence"]

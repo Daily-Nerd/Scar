@@ -78,7 +78,10 @@ with nothing after its key. It is never read as a default and
 never read as the line below it. A value on a later line counts only when that line is
 indented deeper than the key (list items are measured at the dash, tabs count
 as 8) and only its first line is read. A next line at the same or a lower
-indent is its own key.
+indent is its own key. A list dash on its own line with its key on a deeper line
+below is one entry, the same as `- path: src/a.py`. A list or evidence value that
+starts with `#` is data (`- issue: #42`); `key: # note` is empty only for a
+scalar field.
 
 `scar lint` reports each unreadable field as an error. A scar whose `id`,
 `type`, `title`, `severity`, `promoted_from`, anchors or `status` is unreadable

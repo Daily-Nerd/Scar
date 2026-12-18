@@ -1089,3 +1089,58 @@ def test_spec_names_every_blocking_field():
     missing = [n for n in blocking if f"`{n}`" not in section
                and n.replace("_anchors", "") not in section]
     assert not missing, f"SPEC read contract does not name blocking fields: {missing}"
+
+
+# --- #532 review round: the docs say only what the code does ---
+
+def _read_section(name, start, end=None):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    section = text.split(start, 1)[1]
+    return section.split(end, 1)[0] if end else section
+
+
+def test_read_contract_docs_name_only_commands_that_exist():
+    """`append-note` is not a command and `reanchor` writes with `--apply`; a
+    doc naming either sends a reader to a command that does not exist."""
+    for name in ("SPEC.md", "SCAR-FORMAT.md", "website/docs/agents.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "append-note" not in text, name
+        assert "reanchor --write" not in text, name
+    spec = _read_section("SPEC.md", "### Reading the frontmatter", "### Type semantics")
+    assert "`reanchor --apply`" in spec
+
+
+def test_spec_states_the_one_firing_rule_with_its_exception():
+    """No claim that no command reads the status alone: the amend eligibility
+    checks do, by design (a challenged scar can be amended, a blocked one is
+    refused by the writer)."""
+    spec = _read_section("SPEC.md", "### Reading the frontmatter", "### Type semantics")
+    assert "no command decides it from the status alone" not in spec
+    assert "amend" in spec.split("One function decides firing", 1)[1].split("**The writer", 1)[0]
+
+
+def test_spec_states_the_shapes_the_review_round_pinned():
+    spec = _read_section("SPEC.md", "### Reading the frontmatter", "### Type semantics")
+    for needle in (
+        "dash on its own line",           # B1
+        "starts with `#` is data",        # I4
+        "only blanks",                    # M1
+        "the text of its own line",       # I6, promotion_act
+        "`scar amend` refuses",           # I1
+    ):
+        assert needle in spec, needle
+
+
+def test_other_docs_state_the_review_round_shapes():
+    fmt = (ROOT / "SCAR-FORMAT.md").read_text(encoding="utf-8")
+    assert "starts with `#` is data" in fmt
+    assert "dash on its own line" in fmt
+    agents = _read_section("website/docs/agents.md", "## Unreadable values", "## Trust model")
+    assert "`scar amend` refuses" in agents
+    assert "starts with `#` is data" in agents
+
+
+def test_record_py_comment_does_not_promise_a_repair_amend_refuses():
+    text = (ROOT / "src" / "scar" / "record.py").read_text(encoding="utf-8")
+    assert "so an amendment can repair one" not in text
+    assert "`scar amend` refuses" in text
