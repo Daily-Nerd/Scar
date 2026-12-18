@@ -1150,3 +1150,52 @@ def test_record_py_comment_does_not_promise_a_repair_amend_refuses():
     text = (ROOT / "src" / "scar" / "record.py").read_text(encoding="utf-8")
     assert "so an amendment can repair one" not in text
     assert "`scar amend` refuses" in text
+
+
+# --- #535: --root pins the store, check --overlap answers a directory query ---
+
+def _spec_section_9_14() -> str:
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    assert "### 9.14 " in spec
+    return spec.split("### 9.14 ", 1)[1].split("\n## ", 1)[0]
+
+
+def test_spec_documents_root_pinning():
+    sec = _spec_section_9_14()
+    assert "scar --root DIR <command>" in sec
+    for needle in ("never searches", "outside --root", "exit 2", "scar --help",
+                   "init", "harvest", "draft-check", "--repo", "--all-repos"):
+        assert needle in sec, needle
+
+
+def test_spec_documents_the_root_refusals():
+    sec = _spec_section_9_14()
+    for needle in ("empty", "unknown `~user`", "NUL", "given more than once",
+                   "store directory", "symlink", "case-insensitive",
+                   "existing behavior", "cannot be resolved"):
+        assert needle in sec, needle
+
+
+def test_spec_documents_overlap():
+    sec = _spec_section_9_14()
+    for needle in ("check --overlap", "scar check --help", "path anchors",
+                   "--diff", "--top-k", "challenged", "srcx/a.py"):
+        assert needle in sec, needle
+
+
+def test_spec_documents_prefix_boundary_as_existing_behavior():
+    sec = _spec_section_9_14()
+    assert "no `/` boundary" in sec and "existing behavior" in sec
+
+
+def test_readme_and_quickstart_show_root_and_overlap():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    quick = (SITE / "docs" / "quickstart.md").read_text(encoding="utf-8")
+    assert "scar --root DIR" in readme and "--overlap" in readme
+    assert "scar check src/auth/ --overlap" in quick
+
+
+def test_root_and_overlap_docs_have_no_em_dash_or_attribution():
+    for path in (ROOT / "SPEC.md", ROOT / "README.md", SITE / "docs" / "quickstart.md"):
+        text = _spec_section_9_14() if path.name == "SPEC.md" else path.read_text(encoding="utf-8")
+        assert "\u2014" not in text, path

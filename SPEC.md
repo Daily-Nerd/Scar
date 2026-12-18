@@ -764,6 +764,75 @@ command output, and asserts the nullable semantics of §9.2. A guarantee no
 test enforces is an untestable assertion, and untestable assertions are the
 ones that reach `main` wrong.
 
+### 9.14 Pinning the store and asking about a directory
+
+`scar --root DIR <command>` answers from `<DIR>/.scars` and from nowhere else.
+`DIR` is resolved once (symlinks followed, `~` expanded). It never searches
+upward, never looks at the working directory, and does not need a `.git`. A
+`DIR` that is a file, is missing, or has no `.scars/` is refused with
+`no .scars/ directory at <DIR> (--root pins the store and never searches)`.
+
+An empty or blank `DIR`, an unknown `~user`, a NUL byte, and a
+second `--root` are refused too: the empty string never means the working
+directory, and `scar --root A --root B ...` exits 2 with
+"--root was given more than once". `<DIR>/.scars` must itself resolve inside `DIR`, and every scar file
+and candidate directly under it must resolve inside that store directory: a
+store directory that is a symlink to another repository's, or a scar file that
+is a symlink to a file elsewhere, refuses the whole command and names the
+entry. A symlink between two files of the same store is fine. A path argument
+that cannot be resolved at all (a NUL byte) is refused as
+`path <raw> cannot be resolved, refused under --root <r>`. Without `--root` none
+of this applies.
+
+On a case-insensitive filesystem the root is compared as spelled after
+resolution, so a path that spells the root with different letter case is refused
+as outside `--root`. That is existing behavior and this section does not change
+it.
+
+The option exists only before the subcommand: `scar --root DIR check src/`.
+`scar check --root DIR` and `scar check src/ --root=DIR` exit 2 with argparse's
+"unrecognized arguments", so a misplaced flag is never silently ignored. A host
+probes for support with `scar --help` containing `--root`; an older scar given
+`--root` also exits 2.
+
+Commands that cannot honor a pinned store exit 2 when given `--root`: `init`,
+`harvest`, `hook`, `skill`, `agent`, `mcp`, `cascade-hook` and `draft-check`.
+A command added later refuses until it opts in. `stats --root DIR` with
+`--repo` or `--all-repos` is refused (exit 1), because those select
+repositories from the firing log and `--root` selects one store.
+
+Every path a command takes (`check` paths and the targets inside `--diff`,
+`why`, `brief --paths`, `inject --path` and the targets inside `inject --diff`)
+must resolve inside the root. A relative path is joined to the root, not to the
+working directory. `..`, a symlink that leaves the root, and an absolute path
+elsewhere are refused as a whole command, whatever the argument order:
+`path <raw> resolves to <q>, outside --root <r>`. Where the diff file lives and
+`--content` are not paths in this sense and are not guarded. A store nested
+inside the root (`sub/.scars`) is ignored: the root's store answers.
+
+Exit codes: 0 success, 1 refusal, 2 misuse (argparse). Under `--json` a refusal
+is `{"error": "<message>"}` on stdout; `brief` and `inject` print it on stderr
+because their stdout is a prompt block or hook JSON. `--root` and `--overlap`
+add no keys to any payload. Without `--root` every command chooses its store
+exactly as before.
+
+`scar check --overlap P` treats each path as a directory query. A path anchor
+matches when it equals `P`, lies inside `P`, or is an ancestor of `P`; `.` or an
+empty `P` matches every path anchor. With anchors `src/a.py`, `src` and
+`srcx/a.py`, the query `src` hits the first two and misses `srcx/a.py`, and the
+query `src/a.py` hits `src`. Only path anchors are widened; pattern and
+symbol anchors behave as in plain `check`, so `--overlap` never drops a plain-check hit. It reads the same
+statuses as plain `check` (active and challenged; archived scars and candidates
+stay out). `--overlap` with `--diff` is refused (exit 1). `--top-k` defaults to
+all matches in overlap mode and to 10 otherwise; an explicit value is honored.
+A host probes for it with `scar check --help` containing `--overlap`. `brief`
+uses the same predicate.
+
+The descendant direction (anchor inside the query) needs a `/` boundary. The
+ancestor direction is the long-standing prefix rule: there is no `/` boundary,
+so anchor `src/a` also covers `src/ab.py`. That is existing behavior, shared
+with orphan detection and injection, and this section does not change it.
+
 ## 10. Signed promotion
 
 Signing is optional and per repository. An `org` in `.scars/config.json` turns

@@ -25,6 +25,7 @@ from .lint import Finding, _is_redos_prone, lint_text, render_fit_findings
 from .record import apply_amendment, escape_display, render_fit
 from .match import (
     _armed_candidates,
+    _diff_targets,
     _violation_lines,
     find_violations_for_diff,
     has_content_signal,
@@ -58,7 +59,7 @@ from .render import injection_context, label_line, rule_line
 from .renames import (anchor_rewrites_text, apply_anchor_rewrites, apply_rename_fix,
                       rename_rewrites)
 from .actor import Actor, resolve_actor
-from .store import (CandidateNotRemoved, OutsideCandidates, PreparedAmendment, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
+from .store import (CandidateNotRemoved, OutsideCandidates, PreparedAmendment, RootRefused, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
                     check_active_rewrite, init_scars, read_scar, read_scar_text, sanitize_signal_text,
                     slugify)
 from .violation_evidence import is_violation_summary
@@ -91,11 +92,47 @@ def _refuse(args, message: str, *, stderr: bool = False) -> int:
     return 1
 
 
-def _require_store(args, start: Path | None = None) -> ScarStore | None:
+def _store_for(args) -> ScarStore | None:
+    """THE place a command's store is chosen (#535); no other code calls
+    ScarStore.discover for an invocation (tests/test_store_owner.py). With
+    `--root` it is exactly `<root>/.scars` and nothing is searched. Without
+    one it is the nearest store upward from the start the command declared
+    when it was registered (`store_hint`, e.g. the path being checked), else
+    from the cwd, as it always was."""
+    root = getattr(args, "root", None)
+    if root is not None:
+        return ScarStore.pinned(root)
+    hint = getattr(args, "store_hint", None)
+    return ScarStore.discover((hint(args) if hint else None) or Path.cwd())
+
+
+def _no_store_message(args) -> str:
+    """Only an unpinned lookup can find no store: `--root` raises RootRefused
+    from ScarStore.pinned, which says why (#535)."""
+    return NO_STORE_MESSAGE
+
+
+def _outside_root(args, store: ScarStore, raws) -> str | None:
+    """Under `--root`, the refusal for the first path that resolves outside
+    it or cannot be resolved at all (a NUL byte, a loop), else None. Without
+    `--root` there is no root to be outside of."""
+    if getattr(args, "root", None) is None:
+        return None
+    for raw in raws:
+        try:
+            target = (store.root / raw).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return f"path {raw!r} cannot be resolved, refused under --root {store.root}"
+        if store.contain(raw) is None:
+            return f"path {raw} resolves to {target}, outside --root {store.root}"
+    return None
+
+
+def _require_store(args) -> ScarStore | None:
     """The store, or None after reporting its absence on the command's channel."""
-    store = ScarStore.discover(start or Path.cwd())
+    store = _store_for(args)
     if store is None:
-        _refuse(args, NO_STORE_MESSAGE)
+        _refuse(args, _no_store_message(args))
     return store
 
 
@@ -1701,6 +1738,13 @@ def _cmd_resign(args) -> int:
     return 0
 
 
+def _hint_check(args) -> Path | None:
+    """Where `check` has always started looking for its store when not pinned:
+    the first path argument, but the cwd for --diff (the diff's own paths never
+    chose a store)."""
+    return None if args.diff or not args.path else Path(args.path[0]).resolve()
+
+
 def _cmd_check(args) -> int:
     """CI gate for humans and CI (README). Accepts one or more paths, or a
     --diff (same union-of-changed-files discovery as `inject --diff`, #106).
@@ -1709,6 +1753,8 @@ def _cmd_check(args) -> int:
     --fail-violations is the narrower gate (#521): exit 1 only when a violation
     pattern tripped on the diff, never on a path match alone."""
     diff_text = None
+    if args.overlap and args.diff:
+        return _refuse(args, "--overlap works on path arguments, not --diff")
     if getattr(args, "fail_violations", False) and not args.diff:
         return _refuse(args, "--fail-violations needs --diff: only a diff is "
                              "checked against violation patterns")
@@ -1721,22 +1767,30 @@ def _cmd_check(args) -> int:
             diff_text = args.diff
 
     if diff_text is not None:
-        store = _require_store(args)
         label = "diff"
     elif args.path:
-        store = _require_store(args, Path(args.path[0]).resolve())
         label = ", ".join(args.path)
     else:
         return _refuse(args, "check requires a path or --diff")
+    store = _require_store(args)
     if store is None:
         return 1
+    outside = _outside_root(
+        args, store, [t for t, _c in _diff_targets(diff_text)] if diff_text is not None
+        else args.path)
+    if outside is not None:
+        return _refuse(args, outside)
+    # A directory query that stops at 10 silently drops scars, so overlap
+    # defaults to all matches; an explicit --top-k is honored either way.
+    top_k = (args.top_k if args.top_k is not None
+             else sys.maxsize if args.overlap else 10)
 
     if diff_text is not None:
-        matches = rank_matches_for_diff(store, diff_text, top_k=args.top_k)
+        matches = rank_matches_for_diff(store, diff_text, top_k=top_k)
         violations = find_violations_for_diff(store, diff_text)
     else:
         matches = rank_matches_for_paths(store, args.path, args.content or "",
-                                         top_k=args.top_k)
+                                         top_k=top_k, overlap=args.overlap)
         violations = []
     hits = [m.scar for m in matches]
 
@@ -2465,10 +2519,16 @@ def _cmd_brief(args) -> int:
     """Paste-ready scar block for sub-agent launch prompts (#176). Plain text
     only, on tty and non-tty alike, the output IS the machine artifact
     (scar #8: never rich on a machine path), so no rendering layer here."""
-    store = ScarStore.discover(Path.cwd())
+    store = _store_for(args)
     if store is None:
         print("no .scars/ directory found", file=sys.stderr)
         return 1
+    outside = _outside_root(args, store, args.paths)
+    if outside is not None:
+        print(outside, file=sys.stderr)
+        return 1
+    paths = ([store.contain(p) for p in args.paths]
+             if getattr(args, "root", None) is not None else args.paths)
     firing = store.firing()
     selected = []
     for source, scar in firing:
@@ -2476,13 +2536,12 @@ def _cmd_brief(args) -> int:
             # Overlap in either direction: anchor covers the path, or the
             # given path (a directory) covers the anchor. Pattern anchors
             # are tested against the path string, mirroring injection.
-            from .match import _path_anchor_matches, _pattern_anchor_matches
-            hit = any(_path_anchor_matches(a, p) or p.rstrip("/") in ("", ".")
-                      or a.startswith(p.rstrip("/") + "/")
-                      for a in scar.path_anchors for p in args.paths)
+            from .match import _path_anchor_overlaps, _pattern_anchor_matches
+            hit = any(_path_anchor_overlaps(a, p)
+                      for a in scar.path_anchors for p in paths)
             if not hit:
                 hit = any(_pattern_anchor_matches(pat, p)
-                          for pat in scar.pattern_anchors for p in args.paths)
+                          for pat in scar.pattern_anchors for p in paths)
             if not hit:
                 continue
         selected.append(scar)
@@ -2512,10 +2571,14 @@ def _cmd_brief(args) -> int:
 
 def _cmd_why(args) -> int:
     """History of pain for a path: every scar that anchors it, any status."""
-    store = _require_store(args, Path(args.path).resolve())
+    store = _require_store(args)
     if store is None:
         return 1
-    rel = str(Path(args.path).resolve().relative_to(store.root))
+    outside = _outside_root(args, store, [args.path])
+    if outside is not None:
+        return _refuse(args, outside)
+    rel = (store.contain(args.path) if getattr(args, "root", None) is not None
+           else str(Path(args.path).resolve().relative_to(store.root)))
     records = store.scars_for_path(rel)
     data = {
         "path": rel,
@@ -3278,6 +3341,11 @@ def _cmd_stats(args) -> int:
     to it (unobservable from inside the hook)."""
     from .hooks import firing_log_path
 
+    if getattr(args, "root", None) is not None and (
+            getattr(args, "all_repos", False) or getattr(args, "repo", None)):
+        return _refuse(args, "--root pins one store; --repo/--all-repos select "
+                             "repositories from the log", stderr=True)
+
     log_path = firing_log_path()
     records = _read_firing_log(log_path)
 
@@ -3576,7 +3644,7 @@ def _cmd_draft_check(args) -> int:
             else:
                 data = {"triggered": result.triggered, **result.signal_counts()}
                 if result.triggered:
-                    store = ScarStore.discover(repo)
+                    store = _store_for(args)
                     if store is None:
                         data["reason"] = "no_store"  # nowhere to write a candidate
                     else:
@@ -3639,10 +3707,14 @@ def _silent() -> None:
 
 def _cmd_inject(args) -> int:
     """Machine mode for hooks: JSON additionalContext or silence."""
-    start = Path(args.path).resolve() if args.path else Path.cwd()
-    store = ScarStore.discover(start)
-    if store is None:
+    store = _store_for(args)
+    pinned = getattr(args, "root", None) is not None
+    if store is None:  # unpinned only: a pinned root raises RootRefused
         return 0  # hooks must never fail the edit
+    outside = _outside_root(args, store, [args.path] if args.path else [])
+    if outside is not None:
+        print(outside, file=sys.stderr)
+        return 1
     # Max 3 injected is a format-level guarantee (see SPEC), not a tuning
     # knob, clamp so no caller can widen the fatigue budget (#91).
     top_k = min(args.top_k, 3)
@@ -3655,6 +3727,10 @@ def _cmd_inject(args) -> int:
             # ValueError covers NUL-byte paths; a hook must never crash on
             # whatever lands in --diff, fall back to treating it as text
             diff_text = args.diff
+        outside = _outside_root(args, store, [t for t, _c in _diff_targets(diff_text)])
+        if outside is not None:
+            print(outside, file=sys.stderr)
+            return 1
         matches, matched_total = rank_diff_with_total(store, diff_text, top_k=top_k)
     elif getattr(args, "shell_command", None):
         from .match import rank_and_census_for_command
@@ -3663,7 +3739,8 @@ def _cmd_inject(args) -> int:
         matched_total = cmd_census.total
     elif args.path:
         matches, edit_census = rank_and_census_for_edit(
-            store, Path(args.path).resolve(), args.content or "", top_k=top_k)
+            store, (store.root / args.path).resolve() if pinned else Path(args.path).resolve(),
+            args.content or "", top_k=top_k)
         matched_total = edit_census.total if edit_census else None
     else:
         matches = []
@@ -4294,6 +4371,15 @@ def resolve_channel(args) -> str:
     return Channel.HUMAN.value
 
 
+class _SingleRoot(argparse.Action):
+    """`--root` once: a second one would silently pick a store for the caller."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error("--root was given more than once; it pins exactly one store")
+        setattr(namespace, self.dest, values)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the fully-wired argparse parser.
 
@@ -4310,7 +4396,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="who is making this change, recorded in the evidence "
                             "note (default: git config user.name)")
 
-    def _add(subparsers, name, func, *, channel: Channel, machine_when=None, **kw):
+    def _add(subparsers, name, func, *, channel: Channel, machine_when=None,
+             root_ok: bool = False, store_hint=None, **kw):
         # set_defaults(func=...) is the dispatch mechanism (#180): keying on
         # args.command let any flag whose dest resolved to "command" shadow
         # the subcommand name and KeyError the dispatch (scar 0014).
@@ -4321,7 +4408,16 @@ def build_parser() -> argparse.ArgumentParser:
         if machine_when is not None and channel is not Channel.HUMAN:
             raise ValueError(f"{name}: machine_when only qualifies a human command")
         p = subparsers.add_parser(name, formatter_class=RichHelpFormatter, **kw)
-        p.set_defaults(func=func, channel=channel, machine_when=machine_when)
+        #
+        # ``root_ok`` says the command answers from the store `_store_for`
+        # chooses, so a global `--root` is honored (#535). It defaults to False:
+        # a command refuses `--root` until it opts in, because ignoring a
+        # global option is the silent wrong answer. ``store_hint`` is the start
+        # the command has always searched upward from when it is NOT pinned
+        # (the path being checked); it is declared here, with the rest of the
+        # command's contract, so no command body chooses a store itself.
+        p.set_defaults(func=func, channel=channel, machine_when=machine_when,
+                       root_ok=root_ok, store_hint=store_hint)
         return p
 
     def _group(subparsers, name, **kw):
@@ -4338,12 +4434,18 @@ def build_parser() -> argparse.ArgumentParser:
     # argparse's version action prints and exits during optional parsing, before
     # the required-subcommand check below, so `scar --version` needs no command.
     parser.add_argument("--version", action="version", version=f"scar {_scar_version()}")
+    # Only before the subcommand (like `git -C`): argparse rejects it anywhere
+    # else with exit 2, so a misplaced --root is never silently dropped.
+    parser.add_argument("--root", metavar="DIR", default=None, action=_SingleRoot,
+                        help="answer from exactly DIR/.scars: never searched for, "
+                             "never the cwd, and a path outside DIR is refused "
+                             "(commands that cannot honor it exit 2)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = _add(sub, "init", _cmd_init, channel=Channel.HUMAN, help="create .scars/ layout in the current repo")
     p.add_argument("--no-seed", action="store_true",
                    help="skip the worked-example candidate seeded on fresh init")
-    p = _add(sub, "lint", _cmd_lint, channel=Channel.HUMAN, machine_when=_when_json_or_review_queue, help="validate every scar and candidate")
+    p = _add(sub, "lint", _cmd_lint, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json_or_review_queue, help="validate every scar and candidate")
     p.add_argument("--fail-orphans", action="store_true",
                    help="exit non-zero when any scar is orphan-detected")
     p.add_argument("--allow-unchecked-symbols", action="store_true",
@@ -4364,10 +4466,10 @@ def build_parser() -> argparse.ArgumentParser:
     fmt.add_argument("--review-queue", action="store_true",
                      help="print a markdown checklist of scars needing a human "
                           "(CI-usable signals only); empty output when none")
-    p = _add(sub, "status", _cmd_status, channel=Channel.HUMAN, machine_when=_when_json, help="counts, titles, broken-file warnings")
+    p = _add(sub, "status", _cmd_status, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json, help="counts, titles, broken-file warnings")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "promote", _cmd_promote, channel=Channel.HUMAN, help="review a candidate into an active scar")
+    p = _add(sub, "promote", _cmd_promote, root_ok=True, channel=Channel.HUMAN, help="review a candidate into an active scar")
     p.add_argument("candidate", nargs="+",
                    help="candidate filename (or unique substring); several are "
                         "validated together and promoted all-or-nothing")
@@ -4378,21 +4480,25 @@ def build_parser() -> argparse.ArgumentParser:
                    help="apply amendments without asking; the diff is still printed. "
                         "New scars never ask")
 
-    p = _add(sub, "amend", _cmd_amend, channel=Channel.HUMAN,
+    p = _add(sub, "amend", _cmd_amend, root_ok=True, channel=Channel.HUMAN,
              help="draft an amendment to an active scar as a candidate")
     p.add_argument("id", type=int, help="id of the active or challenged scar to amend")
 
-    p = _add(sub, "resign", _cmd_resign, channel=Channel.HUMAN, machine_when=_when_json,
+    p = _add(sub, "resign", _cmd_resign, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json,
              help="sign an active scar's record again (one touch)")
     p.add_argument("--id", type=int, required=True, help="id of the active scar to sign")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "check", _cmd_check, channel=Channel.HUMAN, machine_when=_when_json, help="scars anchored to a path (CI gate with --exit-code)")
+    p = _add(sub, "check", _cmd_check, channel=Channel.HUMAN, root_ok=True, store_hint=_hint_check, machine_when=_when_json, help="scars anchored to a path (CI gate with --exit-code)")
     p.add_argument("path", nargs="*", default=[], help="path(s) to check")
     p.add_argument("--content", default="", help="new code to test pattern anchors against")
     p.add_argument("--diff", help="unified diff text, or path to a diff file, gates on "
                                   "the union of changed files, like `inject --diff`")
-    p.add_argument("--top-k", type=int, default=10)
+    p.add_argument("--top-k", type=int, default=None,
+                   help="most scars to report (default 10; with --overlap, all)")
+    p.add_argument("--overlap", action="store_true",
+                   help="treat each path as a directory query: also match scars "
+                        "anchored inside it (path anchors only widen, nothing is lost)")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     p.add_argument("--exit-code", action="store_true",
                    help="exit 1 if any scar fires on the checked path(s)/diff, or any "
@@ -4402,17 +4508,18 @@ def build_parser() -> argparse.ArgumentParser:
                         "diff, not on a path match alone (CI gate, #521); --exit-code "
                         "keeps its own, wider meaning")
 
-    p = _add(sub, "sweep", _cmd_sweep, channel=Channel.HUMAN, machine_when=_when_json,
+    p = _add(sub, "sweep", _cmd_sweep, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json,
              help="run every armed violation over the tracked tree (read-only, writes no firing rows)")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     p.add_argument("--exit-code", action="store_true",
                    help="exit 1 if the sweep finds any hit (CI gate); default is always 0")
 
-    p = _add(sub, "why", _cmd_why, channel=Channel.HUMAN, machine_when=_when_json, help="history of pain for a path (any status)")
+    p = _add(sub, "why", _cmd_why, channel=Channel.HUMAN, root_ok=True,
+             store_hint=lambda a: Path(a.path).resolve(), machine_when=_when_json, help="history of pain for a path (any status)")
     p.add_argument("path")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "stats", _cmd_stats, channel=Channel.HUMAN, machine_when=_when_json, help="firing counts from the precheck hook's firing log")
+    p = _add(sub, "stats", _cmd_stats, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json, help="firing counts from the precheck hook's firing log")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     scope = p.add_mutually_exclusive_group()
     scope.add_argument("--all-repos", action="store_true",
@@ -4431,7 +4538,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "(a bare date means the END of that day, so the day is "
                         "included)")
 
-    p = _add(sub, "gc", _cmd_gc, channel=Channel.HUMAN, machine_when=_when_json, help="clean machine state (markers, firing log); "
+    p = _add(sub, "gc", _cmd_gc, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json, help="clean machine state (markers, firing log); "
                              "report .scars/ hygiene (never touches .scars/)")
     p.add_argument("--days", type=int, default=7,
                    help="delete drafted-* markers older than this many days (default 7)")
@@ -4441,24 +4548,24 @@ def build_parser() -> argparse.ArgumentParser:
                    help="report what would be removed/truncated; change nothing")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
-    p = _add(sub, "challenge", _cmd_challenge, channel=Channel.HUMAN, help="dispute a scar (still fires, marked challenged)")
+    p = _add(sub, "challenge", _cmd_challenge, root_ok=True, channel=Channel.HUMAN, help="dispute a scar (still fires, marked challenged)")
     p.add_argument("id", type=int)
     p.add_argument("--reason", required=True, help="why the scar may no longer hold")
     _add_reviewer(p)
 
-    p = _add(sub, "reactivate", _cmd_reactivate, channel=Channel.HUMAN,
+    p = _add(sub, "reactivate", _cmd_reactivate, root_ok=True, channel=Channel.HUMAN,
              help="return a challenged or orphaned scar to active (fires again)")
     p.add_argument("id", type=int)
     p.add_argument("--reason", required=True,
                    help="why the scar holds again (e.g. challenge resolved, anchors back)")
     _add_reviewer(p)
 
-    p = _add(sub, "archive", _cmd_archive, channel=Channel.HUMAN, help="retire a scar or a candidate (never fires; history kept)")
+    p = _add(sub, "archive", _cmd_archive, root_ok=True, channel=Channel.HUMAN, help="retire a scar or a candidate (never fires; history kept)")
     p.add_argument("id", help="scar id, or a candidate file/name to archive in place")
     p.add_argument("--reason", required=True, help="why it is retired (e.g. expiry condition met)")
     _add_reviewer(p)
 
-    p = _add(sub, "orphan", _cmd_orphan, channel=Channel.HUMAN, machine_when=_when_json, help="list scars whose anchors all went dead")
+    p = _add(sub, "orphan", _cmd_orphan, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json, help="list scars whose anchors all went dead")
     p.add_argument("--apply", action="store_true",
                    help="persist status: orphaned (records who ran it; advisory, "
                         "only a signed scar needs a presence touch)")
@@ -4475,7 +4582,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="emit machine-readable JSON (list, --apply and --fix-renames; a refusal "
                         "is {\"error\": ...})")
 
-    p = _add(sub, "reanchor", _cmd_reanchor, channel=Channel.HUMAN, machine_when=_when_json, help="propose new anchors for orphaned/partial-rot scars (#111)")
+    p = _add(sub, "reanchor", _cmd_reanchor, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json, help="propose new anchors for orphaned/partial-rot scars (#111)")
     p.add_argument("--id", type=int, default=None,
                    help="with --apply: the scar id whose eligible anchors to rewrite")
     p.add_argument("--apply", action="store_true",
@@ -4591,7 +4698,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add(agent_sub, "skill", _cmd_agent_skill, channel=Channel.MACHINE,
          help="print the scar-authoring skill body")
 
-    p = _add(sub, "brief", _cmd_brief, channel=Channel.MACHINE, help="paste-ready scar block for sub-agent launch "
+    p = _add(sub, "brief", _cmd_brief, channel=Channel.MACHINE, root_ok=True, help="paste-ready scar block for sub-agent launch "
                                 "prompts (#176), plain text, byte-capped")
     p.add_argument("--compact", action="store_true", default=True,
                    help="compact one-line-per-scar format (the only mode today)")
@@ -4602,7 +4709,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="byte budget for the block (default 2000); omissions "
                         "are reported, never silent")
 
-    p = _add(sub, "inject", _cmd_inject, channel=Channel.MACHINE, help="machine mode for hooks: JSON or silence")
+    p = _add(sub, "inject", _cmd_inject, channel=Channel.MACHINE, root_ok=True,
+             store_hint=lambda a: Path(a.path).resolve() if a.path else None, help="machine mode for hooks: JSON or silence")
     p.add_argument("--path")
     # dest kept off "command" for clarity; dispatch no longer keys on
     # args.command (set_defaults(func=...), #180, archived scar 0014).
@@ -4620,11 +4728,22 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    # A global option a command cannot honor is refused, never ignored: the
+    # answer would come from a different store than the caller pinned (#535).
+    if args.root is not None and not getattr(args, "root_ok", False):
+        parser.error(f"--root is not supported by `scar {args.command}`")
     # Dispatch via the subparser's set_defaults(func=...), never via
     # args.command, which any same-dest flag could shadow (#180, scar 0014).
     output.bind(resolve_channel(args))
     try:
         return args.func(args)
+    except RootRefused as exc:
+        # The one place a bad --root becomes a refusal, whichever command
+        # reached it: never a traceback, never another store (#535).
+        if args.channel is Channel.MACHINE:  # stdout is a prompt block or hook JSON
+            print(str(exc), file=sys.stderr)
+            return 1
+        return _refuse(args, str(exc))
     finally:
         output.bind(None)
 

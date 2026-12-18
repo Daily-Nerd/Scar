@@ -99,6 +99,17 @@ def _path_anchor_matches(anchor: str, rel_path: str) -> bool:
     return rel_path.startswith(anchor.rstrip("/"))
 
 
+def _path_anchor_overlaps(anchor: str, rel_path: str) -> bool:
+    """The directory-query rule behind `check --overlap` and `brief`: the
+    anchor covers the path (`_path_anchor_matches`), or the path is a
+    directory that covers the anchor. `.` or empty covers every anchor. The
+    descendant direction needs a `/` boundary (`srcx/a.py` is not inside
+    `src`); the ancestor direction inherits the prefix rule above as is."""
+    rel = rel_path.rstrip("/")
+    return (_path_anchor_matches(anchor, rel_path) or rel in ("", ".")
+            or anchor.startswith(rel + "/"))
+
+
 @functools.lru_cache(maxsize=1024)
 def _compile_anchor(pattern: str) -> re.Pattern[str] | None:
     """The compiled, case-insensitive form of one pattern anchor, or None when
@@ -182,11 +193,13 @@ def _symbol_anchor_hits(anchors: tuple[str, ...] | list[str], rel_path: str,
 
 
 def _anchor_signal(scar: Scar, rel_path: str, new_content: str,
-                   root: Path | None = None) -> tuple[float, tuple[str, ...]]:
+                   root: Path | None = None,
+                   overlap: bool = False) -> tuple[float, tuple[str, ...]]:
     score = 0.0
     matched: list[str] = []
+    covers = _path_anchor_overlaps if overlap else _path_anchor_matches
     for p in scar.path_anchors:
-        if _path_anchor_matches(p, rel_path):
+        if covers(p, rel_path):
             score = max(score, 2.0)
             matched.append("path")
     if root is not None and scar.symbol_anchors:
@@ -218,11 +231,12 @@ def _select_top(matches: list["ScarMatch"], top_k: int) -> list["ScarMatch"]:
 
 
 def _match_target(firing: list, root: Path, rel_path: str,
-                  new_content: str) -> list[ScarMatch]:
+                  new_content: str, overlap: bool = False) -> list[ScarMatch]:
     """Rank one target against an already-loaded firing set (no disk I/O)."""
     ranked: list[ScarMatch] = []
     for source, scar in firing:
-        strength, matched_by = _anchor_signal(scar, rel_path, new_content, root)
+        strength, matched_by = _anchor_signal(scar, rel_path, new_content, root,
+                                              overlap)
         if strength > 0:
             rank = strength * SEVERITY_WEIGHT.get(scar.severity, 2) * scar.confidence
             ranked.append(ScarMatch(scar=scar, source=source.relative_to(root),
@@ -319,6 +333,7 @@ def rank_census_and_total_for_targets(store: ScarStore,
                                       targets: list[tuple[Path | str, str]],
                                       top_k: int = DEFAULT_TOP_K,
                                       firing: list | None = None,
+                                      overlap: bool = False,
                                       ) -> tuple[list[ScarMatch],
                                                  dict[str, MatchCensus], int]:
     """rank_and_census_for_targets plus the number of DISTINCT scars that
@@ -337,7 +352,7 @@ def rank_census_and_total_for_targets(store: ScarStore,
             rel = str(path.resolve().relative_to(store.root))
         except ValueError:
             continue
-        ranked = _match_target(firing, store.root, rel, new_content)
+        ranked = _match_target(firing, store.root, rel, new_content, overlap)
         census[rel] = census_of(ranked)
         distinct.update(_dedup_key(m) for m in ranked)
         lists.append(_select_top(ranked, top_k))
@@ -348,29 +363,34 @@ def rank_and_census_for_targets(store: ScarStore,
                                 targets: list[tuple[Path | str, str]],
                                 top_k: int = DEFAULT_TOP_K,
                                 firing: list | None = None,
+                                overlap: bool = False,
                                 ) -> tuple[list[ScarMatch], dict[str, MatchCensus]]:
     """rank_matches_for_targets plus one census per target, keyed by path
     relative to the store (#286). Taken before the per-target cut and before
     merge_best_matches dedups across files, because the multi-file writers
     log one row per file. A target outside the store gets no entry."""
     matches, census, _distinct = rank_census_and_total_for_targets(
-        store, targets, top_k, firing)
+        store, targets, top_k, firing, overlap)
     return matches, census
 
 
 def rank_matches_for_targets(store: ScarStore,
                              targets: list[tuple[Path | str, str]],
                              top_k: int = DEFAULT_TOP_K,
-                             firing: list | None = None) -> list[ScarMatch]:
+                             firing: list | None = None,
+                             overlap: bool = False) -> list[ScarMatch]:
     """Best matches across path/content pairs with one loaded firing set."""
-    return rank_and_census_for_targets(store, targets, top_k, firing)[0]
+    return rank_and_census_for_targets(store, targets, top_k, firing,
+                                       overlap)[0]
 
 
 def rank_matches_for_paths(store: ScarStore, paths: list[str], new_content: str,
-                           top_k: int = DEFAULT_TOP_K) -> list[ScarMatch]:
-    """Best matches across several paths, one store walk, not one per path."""
+                           top_k: int = DEFAULT_TOP_K,
+                           overlap: bool = False) -> list[ScarMatch]:
+    """Best matches across several paths, one store walk, not one per path.
+    `overlap` answers a directory query (see `_path_anchor_overlaps`)."""
     return rank_matches_for_targets(
-        store, [(path, new_content) for path in paths], top_k)
+        store, [(path, new_content) for path in paths], top_k, overlap=overlap)
 
 
 def rank_for_edit(store: ScarStore, target: Path, new_content: str,
