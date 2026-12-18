@@ -216,7 +216,7 @@ def test_fallback_when_symlinks_are_unsupported(home, monkeypatch, exc):
     monkeypatch.setattr(os, "symlink", refuse)
     _fell_back(home, state.Status.NO_SYMLINK)
     assert not os.path.lexists(_new(home))
-    assert list((home / ".scar").iterdir()) == []
+    assert not (home / ".scar").exists()  # a failed attempt leaves no empty folder
 
 
 def test_fallback_when_new_is_a_real_directory_and_it_is_left_alone(home):

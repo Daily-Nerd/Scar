@@ -1261,3 +1261,18 @@ def test_the_state_docs_describe_the_fresh_machine_rule():
     assert "never creates" in agents
     spec = _text("SPEC.md")
     assert "~/.claude does not exist" in spec
+
+
+def test_the_state_docs_say_what_happens_in_every_fallback_without_a_claude_folder():
+    agents = _agents_state_section()
+    for needle in ("no state is written", "stay silent", "every human command",
+                   "never creates ~/.claude"):
+        assert needle in agents, needle
+    spec = _text("SPEC.md")
+    assert "writes no state" in spec and "never creates `~/.claude`" in spec
+
+
+def test_the_state_docs_say_an_empty_override_is_unset_and_count_entries_not_rows():
+    agents = _agents_state_section()
+    assert "empty `SCAR_STATE_DIR` is treated as unset" in agents
+    assert "entries" in agents and "reports the rows" not in agents
