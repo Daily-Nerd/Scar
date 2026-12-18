@@ -473,6 +473,31 @@ class ScarStore:
                 return None
         return None
 
+    @staticmethod
+    def resolve_root(raw: str | Path) -> Path:
+        """The one spelling of a pinned root: expanded and resolved, so a
+        symlinked root and the folder it points at are the same root."""
+        return Path(raw).expanduser().resolve()
+
+    @classmethod
+    def pinned(cls, root: str | Path) -> "ScarStore | None":
+        """The store at exactly `<root>/.scars`, or None. Never searches: a
+        parent's store is not an answer for a root that has none (#535)."""
+        r = cls.resolve_root(root)
+        if not (r / ".scars").is_dir():
+            return None
+        return cls(root=r, scars_dir=r / ".scars")
+
+    def contain(self, raw: str | Path) -> str | None:
+        """`raw` as a posix path relative to the root (`.` for the root), or
+        None when it resolves outside it: `..`, a symlink out, or a foreign
+        absolute path. A relative `raw` is joined to the root, not the cwd."""
+        try:
+            rel = (self.root / raw).resolve().relative_to(self.root)
+        except (ValueError, OSError, RuntimeError):  # outside, NUL byte, symlink loop
+            return None
+        return rel.as_posix()
+
     def _scar_files(self):
         return [f for f in sorted(self.scars_dir.glob("*.md"))
                 if f.name.lower() not in SKIP_NAMES and not f.name.startswith("_")]
