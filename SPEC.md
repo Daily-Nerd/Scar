@@ -772,6 +772,23 @@ upward, never looks at the working directory, and does not need a `.git`. A
 `DIR` that is a file, is missing, or has no `.scars/` is refused with
 `no .scars/ directory at <DIR> (--root pins the store and never searches)`.
 
+An empty or blank `DIR`, an unknown `~user`, a NUL byte, and a
+second `--root` are refused too: the empty string never means the working
+directory, and `scar --root A --root B ...` exits 2 with
+"--root was given more than once". `<DIR>/.scars` must itself resolve inside `DIR`, and every scar file
+and candidate directly under it must resolve inside that store directory: a
+store directory that is a symlink to another repository's, or a scar file that
+is a symlink to a file elsewhere, refuses the whole command and names the
+entry. A symlink between two files of the same store is fine. A path argument
+that cannot be resolved at all (a NUL byte) is refused as
+`path <raw> cannot be resolved, refused under --root <r>`. Without `--root` none
+of this applies.
+
+On a case-insensitive filesystem the root is compared as spelled after
+resolution, so a path that spells the root with different letter case is refused
+as outside `--root`. That is existing behavior and this section does not change
+it.
+
 The option exists only before the subcommand: `scar --root DIR check src/`.
 `scar check --root DIR` and `scar check src/ --root=DIR` exit 2 with argparse's
 "unrecognized arguments", so a misplaced flag is never silently ignored. A host

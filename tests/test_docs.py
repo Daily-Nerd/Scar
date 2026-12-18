@@ -1168,6 +1168,14 @@ def test_spec_documents_root_pinning():
         assert needle in sec, needle
 
 
+def test_spec_documents_the_root_refusals():
+    sec = _spec_section_9_14()
+    for needle in ("empty", "unknown `~user`", "NUL", "given more than once",
+                   "store directory", "symlink", "case-insensitive",
+                   "existing behavior", "cannot be resolved"):
+        assert needle in sec, needle
+
+
 def test_spec_documents_overlap():
     sec = _spec_section_9_14()
     for needle in ("check --overlap", "scar check --help", "path anchors",
