@@ -144,7 +144,10 @@ EMPTY_TEXT_FIELDS = ("type", "title", "severity", "created", "promoted_by", "pro
                      "promotion_act", "promotion_receipt", "expires_condition", "review_after",
                      "violation", "revives_if", "amends_base", "status")
 # Words a lint message about a target field may use for it.
+# A target that is no Scar field: the lint check of the anchors block.
+LINT_ANCHOR_KINDS = "lint:anchor_kinds"
 LINT_WORDS = {
+    LINT_ANCHOR_KINDS: ("unsupported anchor type",),
     "path_anchors": ("path",), "pattern_anchors": ("pattern",),
     "symbol_anchors": ("symbol",), "command_anchors": ("command",),
     "evidence": ("evidence", "commit", "pr:", "issue", "incident", "note", "url"),
@@ -489,10 +492,12 @@ def build_cases() -> list[Case]:
     anchors_run = LINES[_index("anchors"):_index("command") + 1]
     rest = LINES[:_index("anchors")] + LINES[_index("command") + 1:]
     add("anchors_last", "preserve:anchors_last", render(rest + anchors_run))
-    add("anchors_last_unsupported_kind", "preserve:anchors_last",
-        render(rest + anchors_run + ["  - regexp: x"]))
-    add("anchors_last_unsupported_only", "preserve:anchors_last",
-        render(rest + ["anchors:", "  - regexp: x"]))
+    # 0.40.0 never looked at the last line of an anchors block that ended the
+    # frontmatter (its regex wanted a newline there): a listed fix, lint only.
+    add("anchors_last_unsupported_kind", "change:last_line_scanned",
+        render(rest + anchors_run + ["  - regexp: x"]), (LINT_ANCHOR_KINDS,))
+    add("anchors_last_unsupported_only", "change:last_line_scanned",
+        render(rest + ["anchors:", "  - regexp: x"]), (LINT_ANCHOR_KINDS,))
     add("anchors_last_blank_tail", "preserve:anchors_last", render(rest + anchors_run + [""]))
     add("anchors_last_dash_own_line", "preserve:anchors_last",
         render(rest + ["anchors:", "  -", "    path: src/cache.py"]))
@@ -609,6 +614,7 @@ def build_cases() -> list[Case]:
             for nm, ln in sorted(((na, la), (nb, lb)), key=lambda p: -_index(p[0])):
                 lines[_index(nm):_index(nm) + 1] = ln
             targets = tuple(dict.fromkeys(ta + tb))
-            cls = next((c for c in (ca, cb) if c.startswith("change:")), ca)
+            changes = [c for c in (ca, cb) if c.startswith("change:")]
+            cls = "change:combined" if len(changes) == 2 else changes[0] if changes else ca
             add(f"pair:{ia}+{ib}", cls, render(lines), targets)
     return out

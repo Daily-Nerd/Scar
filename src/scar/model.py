@@ -226,6 +226,11 @@ NOT_READ_FROM_A_KEY = ("body", "unreadable_fields", "amends_raw")
 _REQUIRED_TEXT = ("type", "title", "severity", "status")
 _SINGLE_LINE_LISTS = ("authors", "path_anchors", "pattern_anchors", "symbol_anchors",
                       "command_anchors", "evidence")
+# Written bare (every other text field goes through _quote), so a value of only
+# blanks would read back empty: the writer refuses it, as the reader reads it.
+_WRITTEN_BARE = tuple(n for n in _SINGLE_LINE_TEXT
+                      if n not in ("violation", "revives_if", "expires_condition"))
+_BARE_LISTS = ("path_anchors", "symbol_anchors", "evidence")
 
 
 @dataclass
@@ -344,15 +349,30 @@ class Scar:
             if any(_LINE_BREAK_RE.search(v) for v in getattr(self, name)):
                 raise LineBreakInField(f"{name} holds a line break; refusing to write it")
 
+    def unwritable(self) -> tuple[list[str], list[str]]:
+        """(names, missing): the fields the writer will not write back as they
+        stand. `names` are present but unreadable (or only blanks, which the
+        reader calls empty); `missing` are required fields with no value at
+        all. A field whose rule is writer="raw" (`amends`) is in neither."""
+        names = [n for n in self.unreadable_fields
+                 if n not in READ_RULES or READ_RULES[n].writer == "refuse"]
+        # A value of only blanks is what the reader calls empty: written bare it
+        # would be an unreadable key in the file just written.
+        names += [n for n in _WRITTEN_BARE
+                  if getattr(self, n) and not getattr(self, n).strip() and n not in names]
+        names += [n for n in _BARE_LISTS
+                  if any(not v.strip() for v in getattr(self, n)) and n not in names]
+        # A name is said once: an unreadable required field is not also "missing".
+        missing = [n for n in _REQUIRED_TEXT if not getattr(self, n).strip() and n not in names]
+        return names, missing
+
     def refuse_unreadable(self) -> None:
         """The writer is the boundary (#532): a scar with a field the reader
         could not read, or with no type, title, severity or status at all, is
         never serialized, so an unreadable value is not written back as a
         default, dropped, or signed. A field whose rule is writer="raw" (`amends`) is the one exception:
         the Scar carries its raw text (`amends_raw`) and writes that back (#528)."""
-        names = [n for n in self.unreadable_fields
-                 if n not in READ_RULES or READ_RULES[n].writer == "refuse"]
-        missing = [n for n in _REQUIRED_TEXT if not getattr(self, n)]
+        names, missing = self.unwritable()
         if names or missing:
             who = f"scar #{self.id}" if self.id is not None else "this scar"
             parts = []
@@ -538,6 +558,9 @@ def _split_flow_list(raw: str) -> list[str] | None:
 # and never the next line. A value may continue on a later line only when that
 # line is indented deeper than the key line (YAML's rule; a list item is
 # measured at its dash, a tab counts as 8 columns); only its first line counts.
+# A list dash alone on its line, with its key on a deeper line below, is one
+# entry. A list item's value that starts with `#` is data, as released; the two
+# machine-written act lines are the text of their own line and nothing else.
 # ---------------------------------------------------------------------------
 
 # One key line: indent, optional list dash, key, colon, the rest of the line.
@@ -570,12 +593,17 @@ class Token(NamedTuple):
 
 
 _INDENT_RE = re.compile(r"[^\S\n]*")
+# A line that is only a list dash: its entry's key is on a later, deeper line.
+_DASH_ONLY_RE = re.compile(r"[^\S\n]*-[^\S\n]*")
 
 
 def _continuation(lines: list[str], i: int, col: int) -> str | None:
     """The first non-blank line after line `i`, stripped, when it is indented
-    deeper than `col`; None when it is not (the key is then empty)."""
-    for line in lines[i + 1:]:
+    deeper than `col`; None when it is not (the key is then empty). Walks by
+    index: a copy of the rest of the file per empty key would make a file of
+    n empty keys cost n squared."""
+    for j in range(i + 1, len(lines)):
+        line = lines[j]
         if line.strip():
             deeper = len(_INDENT_RE.match(line).group().expandtabs(_TAB_COLUMNS)) > col
             return line.strip() if deeper else None
@@ -583,20 +611,35 @@ def _continuation(lines: list[str], i: int, col: int) -> str | None:
 
 
 def _tokens(front: str, base: int = 0) -> list[Token]:
+    """Every key line of a frontmatter block, in order. A list dash alone on its
+    line (`  -`) followed by a deeper `key: value` line is ONE entry (YAML 1.2
+    8.2.1: the entry's mapping starts on the next line), so that key line is a
+    dash token measured at the dash. A dash alone before a key that is not
+    deeper, or before anything else, is an empty entry and starts nothing."""
     out: list[Token] = []
     lines = front.split("\n")
     pos = 0
+    pending: tuple[str, int] | None = None  # (indent, column) of a dash-only line
     for i, line in enumerate(lines):
         m = _KEY_LINE_RE.fullmatch(line)
         if m:
             rest = m["rest"]
             value = rest.strip()
             val_start = base + pos + m.start("rest") + (len(rest) - len(rest.lstrip()))
-            col = len(m["ind"].expandtabs(_TAB_COLUMNS))
+            ind, dash = m["ind"], bool(m["dash"])
+            col = len(ind.expandtabs(_TAB_COLUMNS))
+            if pending is not None and not dash and col > pending[1]:
+                ind, dash, col = pending[0], True, pending[1]
+            pending = None
             cont = (_continuation(lines, i, col)
                     if not value or value.startswith("#") else None)
-            out.append(Token(i, m["ind"], col, bool(m["dash"]), m["key"], rest,
+            out.append(Token(i, ind, col, dash, m["key"], rest,
                              val_start, val_start + len(value), cont))
+        elif _DASH_ONLY_RE.fullmatch(line):
+            ind = _INDENT_RE.match(line).group()
+            pending = (ind, len(ind.expandtabs(_TAB_COLUMNS)))
+        elif line.strip():
+            pending = None
         pos += len(line) + 1
     return out
 
@@ -645,36 +688,53 @@ def has_flow_anchors(text: str) -> bool:
 
 def anchor_block_kinds(text: str) -> list[str]:
     """The `- kind:` names written inside the `anchors:` block, in order (#344).
-    The block is every indented or blank line after the first `anchors:` line."""
+    The block is every indented or blank line after the first `anchors:` line,
+    up to and including the last line of the frontmatter. A kind on a dash's own
+    line (`-` then `  kind: x`) counts, as the reader reads it."""
     b = frontmatter_bounds(text)
     if b is None:
         return []
-    lines = text[b.start:b.end].split("\n")
+    front = text[b.start:b.end]
+    lines = front.split("\n")
     start = next((i for i, line in enumerate(lines) if line.startswith("anchors:")), None)
-    kinds: list[str] = []
-    for line in lines[start + 1:] if start is not None else ():
-        if line and line[0] not in " \t":
-            break
-        m = _KEY_LINE_RE.fullmatch(line)
-        if m and m["dash"] and all(c == "_" or "a" <= c <= "z" for c in m["key"]):
-            kinds.append(m["key"])
-    return kinds
+    if start is None:
+        return []
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i] and lines[i][0] not in " \t"), len(lines))
+    return [t.key for t in _tokens(front)
+            if t.dash and start < t.line_no < end
+            and all(c == "_" or "a" <= c <= "z" for c in t.key)]
 
 
-def _value(tok: Token, strip_comment: bool = True, unquote: bool = True) -> str:
+def _value(tok: Token, strip_comment: bool = True, unquote: bool = True,
+           keep_blank: bool = False) -> str:
     """The value a key line holds: the same-line text, else the first deeper
     continuation line, comment-stripped (when the field reads comments) and
-    unquoted. Empty means the key is present with nothing readable in it."""
+    unquoted. Empty means the key is present with nothing readable in it.
+
+    `key: # x` is empty for a scalar that strips a trailing note; the value of a
+    list item or evidence entry that starts with `#` is data (`- issue: #42` is
+    a reference), as released. A value that is only blanks once unquoted is
+    empty too, unless the writer quotes the field (`keep_blank`): a bare write
+    of blanks would read back empty."""
     text = tok.rest.strip()
-    if strip_comment and text.startswith("#"):
+    comment_empties = strip_comment and not tok.dash
+    if comment_empties and text.startswith("#"):
         text = ""  # a comment is not a value, and the key may continue below
     if not text and tok.cont is not None:
         text = tok.cont
-        if strip_comment and text.startswith("#"):
+        if comment_empties and text.startswith("#"):
             text = ""
     if strip_comment:
         text = _strip_inline_comment(text)
-    return _unquote(text) if unquote else text
+    value = _unquote(text) if unquote else text
+    if not keep_blank and not value.strip():
+        return ""
+    return value
+
+
+# Keys whose value the writer always quotes, so a blank one reads back as it was.
+_KEEPS_BLANK = ("pattern", "command", "violation", "revives_if", "condition")
 
 
 _EVIDENCE_KINDS = ("commit", "pr", "issue", "incident", "note", "url")
@@ -710,18 +770,23 @@ class _Reader:
         toks = self.scalars.get(key)
         if not toks:
             return default
-        value = _value(toks[0], strip_comment)
+        value = _value(toks[0], strip_comment, keep_blank=key in _KEEPS_BLANK)
         if not value:
             self.bad(field or key)
         return value
 
     def act(self, key: str) -> str:
-        """`promotion_act` / `promotion_receipt`: column 0 and nowhere else
-        (an indented line of that name belongs to whatever block holds it)."""
+        """`promotion_act` / `promotion_receipt`: column 0 and nowhere else (an
+        indented line of that name belongs to whatever block holds it), and the
+        text of that one line, exactly as released: only spaces and tabs are
+        stripped around it (a no-break space or form feed is part of the value),
+        and a deeper line below is not a continuation. Machine-written lines
+        are never wrapped, so none is looked for."""
         tok = self.col0.get(key)
         if tok is None:
             return ""
-        value = _value(tok)
+        raw = tok.rest.lstrip(" \t").rstrip(" \t\r")
+        value = _unquote(_strip_inline_comment(raw))
         if not value:
             self.bad(key)
         return value
@@ -732,7 +797,7 @@ class _Reader:
         out = []
         for t in self.dashes:
             if t.key == key:
-                value = _value(t, strip_comment)
+                value = _value(t, strip_comment, keep_blank=key in _KEEPS_BLANK)
                 if value:
                     out.append(value)
                 else:

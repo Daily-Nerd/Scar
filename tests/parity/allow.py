@@ -73,4 +73,16 @@ ALLOW: list[tuple[str, str, str]] = [
     ("change:tab_same_indent", "hash", _NOTE),
     ("change:tab_same_indent", "rewrite", _REFUSED),
     ("change:tab_same_indent", "fires", _BLOCKED + " (an empty path anchor)"),
+    # --- the last line of an anchors block that ends the frontmatter (lint only) ---
+    ("change:last_line_scanned", "lint", "an unsupported anchor kind on the last line of the "
+     "frontmatter is warned like one anywhere else; 0.40.0's block regex needed a newline "
+     "after every line, and the last line has none (listed in the upgrade note)"),
+    # --- two mutations in one file ---
+    # Each aspect is still judged by compare.scope_problems against the union of the
+    # two cases' targets, so this entry widens nothing beyond what both allow.
+    ("change:combined", "parsed", "two of the shapes above in one file: each read as its own class says"),
+    ("change:combined", "lint", "each unreadable field is a lint error (REQ-14)"),
+    ("change:combined", "hash", _NOTE),
+    ("change:combined", "rewrite", _REFUSED),
+    ("change:combined", "fires", _BLOCKED),
 ]

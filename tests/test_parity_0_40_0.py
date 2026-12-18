@@ -58,7 +58,7 @@ def test_corpus_labels_do_not_come_from_the_reader(cases, loaded):
     fields = set(loaded["header"]["fields"])
     for c in cases:
         if c.cls.startswith("change:"):
-            assert c.targets and set(c.targets) <= fields, c.case_id
+            assert c.targets and set(c.targets) <= fields | {corpus.LINT_ANCHOR_KINDS}, c.case_id
         else:
             assert c.targets == (), c.case_id
 

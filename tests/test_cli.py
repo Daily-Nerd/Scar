@@ -5204,3 +5204,35 @@ def test_lint_blocked_scar_gets_no_liveness_warnings(repo, capsys):
     assert rc == 1
     assert _shape_msgs(data, CANNOT_ARM) == []
     assert _shape_msgs(data, "path_anchors is present but")
+
+
+def test_lint_blocked_scar_gets_no_breadth_warning(repo, capsys):
+    """#532: the breadth check (a path anchor that matches 25% or more of 20+
+    tracked files) is a liveness question, so it asks `fires` like the rest. The
+    same anchor on a readable scar warns, so the blocked scar's silence is the
+    unreadable field and not an anchor that was never broad."""
+    _shape_repo(repo, fillers=24)
+    (repo / ".scars" / "0001-wide.fence.md").write_text(_shape_scar([("path", "pkg/")]))
+    rc, data = _shape_lint(repo, capsys)
+    assert _shape_msgs(data, "path anchor 'pkg/' matches")  # healthy: warned
+    (repo / ".scars" / "0001-wide.fence.md").write_text(_shape_scar(
+        [("path", "pkg/"), ("path", "")]))
+    rc, data = _shape_lint(repo, capsys)
+    assert rc == 1
+    assert _shape_msgs(data, "path_anchors is present but")
+    assert _shape_msgs(data, "path anchor 'pkg/' matches") == []
+
+
+def test_lint_blocked_scar_gets_no_pattern_breadth_warning(repo, capsys):
+    """#532: the same for the pattern check, which counts a file by path or by
+    content."""
+    _shape_repo(repo, fillers=24)
+    (repo / ".scars" / "0001-wide.fence.md").write_text(_shape_scar([("pattern", "x = 1")]))
+    rc, data = _shape_lint(repo, capsys)
+    assert _shape_msgs(data, "pattern anchor 'x = 1' matches")  # healthy: warned
+    (repo / ".scars" / "0001-wide.fence.md").write_text(_shape_scar(
+        [("pattern", "x = 1"), ("path", "")]))
+    rc, data = _shape_lint(repo, capsys)
+    assert rc == 1
+    assert _shape_msgs(data, "path_anchors is present but")
+    assert _shape_msgs(data, "pattern anchor 'x = 1' matches") == []

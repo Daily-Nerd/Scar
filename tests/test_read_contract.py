@@ -468,3 +468,39 @@ def test_policy_fires_only_in_allowed_sites():
 def test_policy_fires_detector_sees_a_planted_site():
     tree = ast.parse("def f(s):\n    return policy(s.status).fires\n")
     assert _calls_policy_fires(tree) == [("f", 2)]
+
+
+def _uses_of(tree, attr):
+    """(function name, line) of every `<expr>.<attr>` read in `tree`."""
+    out = []
+
+    def walk(node, fn):
+        for child in ast.iter_child_nodes(node):
+            name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn
+            if isinstance(child, ast.Attribute) and child.attr == attr:
+                out.append((fn, child.lineno))
+            walk(child, name)
+
+    walk(tree, "<module>")
+    return out
+
+
+# `status_fires` is the status half of the one rule. Only `Scar.fires` and
+# `Scar.blocked` (both in model.py) may ask it; a surface that asked it directly
+# would decide "fires" without the unreadable-field half, which is how two
+# liveness loops in cli.py could be changed without a test noticing. The two
+# amend sites ask the lifecycle, `policy(...).fires`, which the test above pins.
+ALLOWED_STATUS_FIRES = {("model.py", "fires"), ("model.py", "blocked")}
+
+
+def test_status_fires_is_read_only_by_the_one_rule():
+    found = set()
+    for path in sorted(SRC.glob("*.py")):
+        for fn, _line in _uses_of(ast.parse(path.read_text(encoding="utf-8")), "status_fires"):
+            found.add((path.name, fn))
+    assert found == ALLOWED_STATUS_FIRES
+
+
+def test_status_fires_detector_sees_a_planted_site():
+    tree = ast.parse("def f(s):\n    return s.status_fires\n")
+    assert _uses_of(tree, "status_fires") == [("f", 2)]

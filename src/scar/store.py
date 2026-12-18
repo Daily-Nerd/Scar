@@ -18,7 +18,7 @@ from .actor import Actor, has_stamp, lifecycle_note, note_safe, stamp_note
 from .atomic import atomic_write_text
 from .lint import AmendmentVerdict, amendment_verdict, lint_text
 from .model import (AMENDABLE, AMENDMENT_STATUS, LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError,
-                    Scar, parse_scar_text, policy, unsignable_reason)
+                    Scar, UnreadableValue, parse_scar_text, policy, unsignable_reason)
 from .record import (amendable_hash, amendment_diff, apply_amendment, record_hash,
                      signed_record_message, signed_record_would_change)
 
@@ -119,6 +119,12 @@ class OutsideCandidates(ValueError):
 
 
 def _check_transition(old: str, new: str, *, via_promote: bool = False) -> None:
+    if not old:
+        # an empty `status:` is an unreadable field, not a lifecycle state: name it
+        raise UnreadableValue(
+            f"status is present but unreadable (empty or malformed), so the scar cannot "
+            f"become {new}. Fix it by hand (scar lint names it), then run the command "
+            "again. Nothing was written.")
     if old == "archived":
         raise ValueError(
             f"status is archived, and archived is terminal (cannot become {new}). "
@@ -727,11 +733,21 @@ class ScarStore:
             if other.amends == scar_id:
                 raise ValueError(f"candidates/{pending.name} already amends scar "
                                  f"{scar_id}; promote or delete it first")
+        names, _ = target.unwritable()
+        if names:
+            # Promoting the draft rewrites this scar, which the writer refuses
+            # while a field is unreadable; and a draft built from it would carry
+            # a default or an empty value where a field was (#532).
+            raise UnreadableValue(
+                f"scar {scar_id} cannot be amended: {', '.join(names)} present but "
+                "unreadable (empty or malformed). Fix them by hand (scar lint names "
+                "each one), then run scar amend again. Nothing was written.")
         draft = Scar(type=target.type, status=AMENDMENT_STATUS, created=date,
                      authors=["<your-runtime>"], amends=scar_id,
                      amends_base=amendable_hash(target))
         for name in AMENDABLE:
             setattr(draft, name, copy.deepcopy(getattr(target, name)))
+
         # An archived draft stays in candidates/ as history and keeps its name,
         # so a later draft takes the next free one: refusing would block
         # amending the scar with no remedy short of deleting kept history.
