@@ -1751,6 +1751,8 @@ def _cmd_check(args) -> int:
     --fail-violations is the narrower gate (#521): exit 1 only when a violation
     pattern tripped on the diff, never on a path match alone."""
     diff_text = None
+    if args.overlap and args.diff:
+        return _refuse(args, "--overlap works on path arguments, not --diff")
     if getattr(args, "fail_violations", False) and not args.diff:
         return _refuse(args, "--fail-violations needs --diff: only a diff is "
                              "checked against violation patterns")
@@ -1776,13 +1778,17 @@ def _cmd_check(args) -> int:
         else args.path)
     if outside is not None:
         return _refuse(args, outside)
+    # A directory query that stops at 10 silently drops scars, so overlap
+    # defaults to all matches; an explicit --top-k is honored either way.
+    top_k = (args.top_k if args.top_k is not None
+             else sys.maxsize if args.overlap else 10)
 
     if diff_text is not None:
-        matches = rank_matches_for_diff(store, diff_text, top_k=args.top_k)
+        matches = rank_matches_for_diff(store, diff_text, top_k=top_k)
         violations = find_violations_for_diff(store, diff_text)
     else:
         matches = rank_matches_for_paths(store, args.path, args.content or "",
-                                         top_k=args.top_k)
+                                         top_k=top_k, overlap=args.overlap)
         violations = []
     hits = [m.scar for m in matches]
 
@@ -2529,9 +2535,8 @@ def _cmd_brief(args) -> int:
             # Overlap in either direction: anchor covers the path, or the
             # given path (a directory) covers the anchor. Pattern anchors
             # are tested against the path string, mirroring injection.
-            from .match import _path_anchor_matches, _pattern_anchor_matches
-            hit = any(_path_anchor_matches(a, p) or p.rstrip("/") in ("", ".")
-                      or a.startswith(p.rstrip("/") + "/")
+            from .match import _path_anchor_overlaps, _pattern_anchor_matches
+            hit = any(_path_anchor_overlaps(a, p)
                       for a in scar.path_anchors for p in paths)
             if not hit:
                 hit = any(_pattern_anchor_matches(pat, p)
@@ -3724,6 +3729,10 @@ def _cmd_inject(args) -> int:
             # ValueError covers NUL-byte paths; a hook must never crash on
             # whatever lands in --diff, fall back to treating it as text
             diff_text = args.diff
+        outside = _outside_root(args, store, [t for t, _c in _diff_targets(diff_text)])
+        if outside is not None:
+            print(outside, file=sys.stderr)
+            return 1
         matches, matched_total = rank_diff_with_total(store, diff_text, top_k=top_k)
     elif getattr(args, "shell_command", None):
         from .match import rank_and_census_for_command
@@ -4478,7 +4487,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--content", default="", help="new code to test pattern anchors against")
     p.add_argument("--diff", help="unified diff text, or path to a diff file, gates on "
                                   "the union of changed files, like `inject --diff`")
-    p.add_argument("--top-k", type=int, default=10)
+    p.add_argument("--top-k", type=int, default=None,
+                   help="most scars to report (default 10; with --overlap, all)")
+    p.add_argument("--overlap", action="store_true",
+                   help="treat each path as a directory query: also match scars "
+                        "anchored inside it (path anchors only widen, nothing is lost)")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     p.add_argument("--exit-code", action="store_true",
                    help="exit 1 if any scar fires on the checked path(s)/diff, or any "

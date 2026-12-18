@@ -295,3 +295,19 @@ def test_parser_has_root_on_the_top_level_only():
 
 def test_scar_helper_still_importable():
     assert "Scar in A" in _scar(1, "Scar in A", ["src/"])
+
+
+# --- ruling: inject --diff targets go through the same containment owner ---
+
+def test_inject_diff_target_outside_refused(world, capsys):
+    diff = "--- a/x\n+++ b/../x\n@@ -0,0 +1 @@\n+print(1)\n"
+    rc, out, err = run(capsys, "--root", str(world.a), "inject", "--diff", diff)
+    assert rc == 1 and out == "" and "outside --root" in err
+
+
+def test_inject_diff_target_inside_answers(world, capsys):
+    diff = "--- a/src/x.py\n+++ b/src/x.py\n@@ -0,0 +1 @@\n+print(1)\n"
+    rc, out, _ = run(capsys, "--root", str(world.a), "inject", "--diff", diff)
+    assert rc == 0
+    ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert "Scar in A" in ctx and "Scar in work" not in ctx
