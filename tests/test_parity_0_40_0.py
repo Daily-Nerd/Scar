@@ -95,10 +95,13 @@ def test_comment_strip_set_is_what_the_release_did(cases, loaded):
                and "# x" not in json.dumps(loaded["cases"][f"{n}:trail_cmt"]["parsed"])}
     assert derived == set(corpus.STRIPS_COMMENT), sorted(derived ^ set(corpus.STRIPS_COMMENT))
     assert {"title", "pattern", "command"}.isdisjoint(derived)
-    # `key: # x` is empty only for a scalar that strips the note (owner ruling)
-    for n in derived - set(corpus.LIST_NAMES):
+    # `key: # x` is empty only for a scalar that strips the note and reads a leading `#` as a
+    # comment (owner ruling); violation, revives_if and condition keep it as data, as released
+    for n in corpus.COMMENT_IS_DATA:
+        assert "# x" in json.dumps(loaded["cases"][f"{n}:comment:c_none"]["parsed"])
+    for n in derived - set(corpus.LIST_NAMES) - set(corpus.COMMENT_IS_DATA):
         assert corpus.comment_only_class(n) == "change:comment_only"
-    for n in ("title", "pattern", "command") + corpus.LIST_NAMES:
+    for n in ("title", "pattern", "command") + corpus.LIST_NAMES + corpus.COMMENT_IS_DATA:
         assert corpus.comment_only_class(n) == "preserve:comment_data"
 
 
@@ -122,6 +125,13 @@ def test_parity_against_release_snapshot(cases, loaded, current):
     assert compare.check(diffs, allow.ALLOW, cases) == []
 
 
+def test_fail_closed_invariants_hold_for_every_case(cases, loaded, current):
+    """Whatever a case's class or allow entry says: an unreadable field a person
+    vouched for never fires and is listed as blocked, and nothing fires that did
+    not fire in 0.40.0 (compare.invariant_problems)."""
+    assert compare.invariant_problems(cases, loaded, current) == []
+
+
 def test_preserve_classes_have_zero_diffs(cases, loaded, current):
     """A preserve class reads, lints, fires and hashes exactly as 0.40.0. The one
     exception is a rewrite that used to succeed with an unreadable value dropped
@@ -130,7 +140,8 @@ def test_preserve_classes_have_zero_diffs(cases, loaded, current):
     diffs = compare.diff(cases, loaded, current)
     classes = {c.case_id: c.cls for c in cases}
     bad = [d for d in diffs if classes[d.case_id].startswith("preserve:")
-           and not (d.aspect == "rewrite" and d.label == corpus.DROPPED_ON_REWRITE)]
+           and not (d.aspect in ("rewrite", "roundtrip")
+                    and d.label in (corpus.DROPPED_ON_REWRITE, corpus.REQUIRED_MISSING))]
     assert bad == []
 
 
@@ -151,8 +162,8 @@ def test_dropped_on_rewrite_label_follows_the_snapshot_not_a_case_list(cases, lo
     matches the rule, on no other aspect, and (with the writer) on every
     authors case that used to be rewritten."""
     diffs = compare.diff(cases, loaded, current)
-    labeled = {d.case_id for d in diffs if d.label}
-    assert all(d.aspect == "rewrite" for d in diffs if d.label)
+    labeled = {d.case_id for d in diffs if d.label == corpus.DROPPED_ON_REWRITE}
+    assert all(d.aspect in ("rewrite", "roundtrip") for d in diffs if d.label)
     assert labeled == {d.case_id for d in diffs if d.aspect == "rewrite"
                        and corpus.dropped_on_rewrite(loaded["cases"][d.case_id])}
     for case_id in labeled:

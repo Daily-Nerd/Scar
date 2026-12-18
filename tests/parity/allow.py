@@ -86,3 +86,38 @@ ALLOW: list[tuple[str, str, str]] = [
     ("change:combined", "rewrite", _REFUSED),
     ("change:combined", "fires", _BLOCKED),
 ]
+
+# --- aspects added with the writer and the broken listing (B1, I1, I3, M2) ---
+_BLOCKED_NAMED = ("the scar is held back and listed as broken (Scar.blocked) instead of being skipped "
+                  "silently or fired on a read value; 0.40.0 had no such state")
+_ROUNDTRIP = ("0.40.0 wrote the scar back with the unreadable value dropped or replaced (so what it "
+              "read after the write was not what it read before); the writer now refuses a scar with "
+              "an unreadable field (criterion 4)")
+_AMBIGUOUS = ("a dash alone on its line makes a second reading of the same lines: the file means two "
+              "things, so the fields it could feed are unreadable (fail closed, owner ruling), where "
+              "0.40.0 picked one reading")
+
+# Every class that may refuse a rewrite also changes what a rewrite round trip returns
+# and, where it blocks firing, lists the scar as broken.
+for _cls in ("change:empty_key", "change:quoted_empty", "change:comment_only", "change:bad_number",
+             "change:empty_list_item", "change:tab_same_indent", "change:combined"):
+    ALLOW.append((_cls, "roundtrip", _ROUNDTRIP))
+    ALLOW.append((_cls, "blocked", _BLOCKED_NAMED))
+ALLOW.append(("change:dropped_on_rewrite", "roundtrip", _ROUNDTRIP))
+for _cls in ("change:dash_orphan", "change:dash_scalar", "change:ambiguous_item"):
+    for _aspect, _reason in (("parsed", _AMBIGUOUS), ("lint", "each unreadable field is a lint error (REQ-14)"),
+                             ("hash", _NOTE), ("rewrite", _REFUSED), ("roundtrip", _ROUNDTRIP),
+                             ("fires", _BLOCKED), ("blocked", _BLOCKED_NAMED)):
+        ALLOW.append((_cls, _aspect, _reason))
+# --- the writer quotes what a bare write would read back as something else (I3) ---
+ALLOW.append(("change:writer_quotes", "rewrite",
+              "the bytes written differ from 0.40.0, which wrote the value bare: a leading `#` "
+              "read back as empty, an outer space was dropped, a ` #` cut the value (I3)"))
+ALLOW.append(("change:writer_quotes", "roundtrip",
+              "0.40.0 read back another value than it wrote (or empty); the writer is the exact "
+              "inverse of the reader (I3), so nothing changes across a rewrite now"))
+
+ALLOW.append(("change:required_missing", "rewrite",
+              "a scar with no title was rewritten by 0.40.0 as a bare `title:` that swallowed the next "
+              "line on the next read; the writer refuses a scar with no title (criterion 4)"))
+ALLOW.append(("change:required_missing", "roundtrip", _ROUNDTRIP))

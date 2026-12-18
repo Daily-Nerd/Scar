@@ -8,7 +8,14 @@ It may only use API that both have. Aspects:
   hash     record_hash, None without an id, "EXC:<class>" if it raises
   lint     sorted "level:message" strings from lint_text (symbols pinned off)
   fires    whether the scar would be injected
-  rewrite  with_evidence_note + check_active_rewrite: "ok:<hash>" or "EXC:<class>"
+  blocked  whether a scar that would have fired is held back as broken (0.40.0
+           had no such state, so it is always False there)
+  rewrite  a stamped `note: ...` appended through with_evidence_note (the real
+           note builder, renames.format_rename_note) then check_active_rewrite:
+           "ok:<hash>" or "EXC:<class>"
+  roundtrip the Scar fields whose value changed between the scar and the text
+           written back (None when the write was refused): the writer is the
+           exact inverse of the reader when this is []
 """
 from __future__ import annotations
 
@@ -19,7 +26,7 @@ import json
 from pathlib import Path
 
 TODAY = "2026-12-17"
-ASPECTS = ("parsed", "hash", "lint", "fires", "rewrite")
+ASPECTS = ("parsed", "hash", "lint", "fires", "blocked", "rewrite", "roundtrip")
 
 
 @contextlib.contextmanager
@@ -49,11 +56,30 @@ def _fires(scar) -> bool:
     return bool(policy(scar.status).fires if fires is None else fires)
 
 
+def _roundtrip(text: str, new: str, fields: list[str]) -> list[str]:
+    from scar.model import parse_scar_text
+
+    before, after = parse_scar_text(text), parse_scar_text(new)
+    changed = []
+    for name in fields:
+        if name in ("unreadable_fields", "amends_raw"):
+            continue
+        x, y = getattr(before, name), getattr(after, name)
+        if name == "evidence":
+            y = y[:len(x)]  # the appended note is the point of the write
+        elif name == "body":
+            x, y = x.strip(), y.strip()
+        if x != y:
+            changed.append(name)
+    return sorted(changed)
+
+
 def observe(text: str, workdir: Path, fields: list[str]) -> dict:
     from scar.actor import Actor
     from scar.lint import lint_text
     from scar.model import ParseError, parse_scar_text
     from scar.record import record_hash
+    from scar.renames import format_rename_note
     from scar.store import check_active_rewrite, with_evidence_note
 
     out: dict = {}
@@ -63,6 +89,7 @@ def observe(text: str, workdir: Path, fields: list[str]) -> dict:
         scar = None
     if scar is None:
         out["parsed"], out["hash"], out["fires"] = "ParseError", None, False
+        out["blocked"] = False
     else:
         # through JSON, so a tuple and a list read the same as in the snapshot
         out["parsed"] = json.loads(json.dumps({n: getattr(scar, n) for n in fields},
@@ -72,15 +99,19 @@ def observe(text: str, workdir: Path, fields: list[str]) -> dict:
         except Exception as exc:
             out["hash"] = "EXC:" + type(exc).__name__
         out["fires"] = _fires(scar)
+        out["blocked"] = bool(getattr(scar, "blocked", False))
     out["lint"] = sorted(f"{f.level}:{f.message}" for f in lint_text(text, today=TODAY))
     try:
-        new = with_evidence_note(text, "parity note", Actor("Parity", "explicit"))
+        note = format_rename_note(TODAY, "old/path.py", "new/path.py")
+        new = with_evidence_note(text, note, Actor("Parity", "explicit"))
         target = workdir / "case.md"
         target.write_bytes(text.encode("utf-8"))
         check_active_rewrite(target, new)
         out["rewrite"] = "ok:" + hashlib.sha256(new.encode("utf-8")).hexdigest()[:12]
+        out["roundtrip"] = _roundtrip(text, new, fields)
     except Exception as exc:
         out["rewrite"] = "EXC:" + type(exc).__name__
+        out["roundtrip"] = None
     return out
 
 

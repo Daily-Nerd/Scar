@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 VERSION = "0.40.0"
-FORMAT = 1
+FORMAT = 2
 
 
 def sibling(name: str):
@@ -69,7 +69,8 @@ def encode_snapshot(cases, observed: dict[str, dict], header: dict) -> str:
         o = observed[c.case_id]
         parsed = o["parsed"] if c.case_id == "base" else observe.parsed_diff(o["parsed"], base)
         lines.append(_dumps([c.case_id, compare.text_hash(c.text), parsed, o["hash"],
-                             [index[m] for m in o["lint"]], o["fires"], o["rewrite"]]))
+                             [index[m] for m in o["lint"]], o["fires"], o["blocked"],
+                             o["rewrite"], o["roundtrip"]]))
     return "\n".join(lines) + "\n"
 
 
@@ -77,10 +78,11 @@ def decode_snapshot(text: str) -> dict:
     head, *rows = [json.loads(line) for line in text.splitlines()]
     messages = head["messages"]
     cases = {}
-    for cid, h, parsed, rhash, lint, fires, rewrite in rows:
+    for cid, h, parsed, rhash, lint, fires, blocked, rewrite, roundtrip in rows:
         cases[cid] = {"text_hash": h, "parsed": parsed, "hash": rhash,
                       "lint": sorted(messages[i] for i in lint),
-                      "fires": fires, "rewrite": rewrite}
+                      "fires": fires, "blocked": blocked, "rewrite": rewrite,
+                      "roundtrip": roundtrip}
     return {"header": head, "cases": cases}
 
 

@@ -105,9 +105,12 @@ def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
             "hash": (old["hash"], new["hash"]),
             "lint": (old["lint"], new["lint"]),
             "fires": (old["fires"], new["fires"]),
+            "blocked": (old["blocked"], new["blocked"]),
             "rewrite": (old["rewrite"], new["rewrite"]),
+            "roundtrip": (old["roundtrip"], new["roundtrip"]),
         }
-        label = corpus.DROPPED_ON_REWRITE if corpus.dropped_on_rewrite(old) else ""
+        label = (corpus.DROPPED_ON_REWRITE if corpus.dropped_on_rewrite(old)
+                 else corpus.REQUIRED_MISSING if corpus.required_missing(old) else "")
         for a, (o, n) in pairs.items():
             if o == n or (a == "rewrite" and rewrite_ok):
                 continue
@@ -117,7 +120,7 @@ def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
                 parts = tuple(sorted(set(o) ^ set(n)))
             else:
                 parts = ()
-            out.append(Diff(c.case_id, a, o, n, label if a == "rewrite" else "", parts,
+            out.append(Diff(c.case_id, a, o, n, label if a in ("rewrite", "roundtrip") else "", parts,
                             full if a == "parsed" else None))
     return out
 
@@ -152,13 +155,13 @@ def scope_problems(d: Diff, case) -> list[str]:
         return [f"{why}: {stray}"] if stray else []
     if d.aspect == "hash":
         return [] if t & set(corpus.RECORDED_FIELDS) else [why]
-    if d.aspect == "fires":
+    if d.aspect in ("fires", "blocked"):
         return [] if t & set(corpus.FIRING_FIELDS) else [why]
     if d.aspect == "lint":
         words = [w.lower() for f in t for w in corpus.lint_words(f)]
         stray = [m for m in d.parts if not any(w in m.lower() for w in words)]
         return [f"{why}: {stray}"] if stray else []
-    return []  # rewrite: refused or not, any target field is enough
+    return []  # rewrite, roundtrip: refused or not, any target field is enough
 
 
 def check(diffs, allow, cases) -> list[str]:
@@ -188,4 +191,40 @@ def check(diffs, allow, cases) -> list[str]:
     for i, (glob, aspect, _r) in enumerate(allow):
         if not used[i]:
             problems.append(f"allow entry unused: ({glob!r}, {aspect!r})")
+    return problems
+
+
+def invariant_problems(cases, loaded, current: dict[str, dict]) -> list[str]:
+    """Fail-closed rules that hold for EVERY case, whatever its class or allow
+    entry (SPEC, "Reading the frontmatter"). Hand-written, from corpus.FIRING_FIELDS:
+
+    * a scar with a field a person vouched for unreadable (id, type, title,
+      severity, promoted_from, an anchor kind, the status) never fires, and when
+      0.40.0 fired it the scar is listed as blocked, not silently skipped;
+    * nothing fires that did not fire in 0.40.0 (a newly firing scar is the one
+      outcome fail-closed exists to prevent);
+    * a rewrite that is written reads back as the scar it came from, field for
+      field (the writer is the exact inverse of the reader);
+    * a field recorded unreadable is never held as a default or as the next
+      line: that is checked per class by scope_problems, here only for firing."""
+    problems = []
+    snap = loaded["cases"]
+    for c in cases:
+        old, new = snap[c.case_id], current[c.case_id]
+        parsed = new["parsed"]
+        if new["fires"] and not old["fires"]:
+            problems.append(f"{c.case_id}: fires now but did not in 0.40.0")
+        if new["rewrite"].startswith("ok:") and new["roundtrip"]:
+            problems.append(f"{c.case_id}: the written text reads back as another "
+                            f"{new['roundtrip']} (the writer is not the inverse of the reader)")
+        if not isinstance(parsed, dict):
+            continue
+        hit = sorted(set(parsed.get("unreadable_fields", [])) & set(corpus.FIRING_FIELDS))
+        if not hit:
+            continue
+        if new["fires"]:
+            problems.append(f"{c.case_id}: fires with {hit} unreadable")
+        if old["fires"] and not new["blocked"]:
+            problems.append(f"{c.case_id}: fired in 0.40.0, now held back with {hit} unreadable "
+                            "but not listed as blocked")
     return problems

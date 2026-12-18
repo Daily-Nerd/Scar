@@ -124,10 +124,20 @@ STRIPS_COMMENT = ("id", "type", "severity", "confidence", "created", "authors",
                   "status", "path", "symbol", "commit", "note")
 
 
+# Fact about 0.40.0, re-derived from the snapshot by the tests: these keys strip a
+# trailing `  # x` but keep a value that STARTS with `#` (`violation: #x` is the
+# regex `#x`), so a leading `#` is data for them like it is for title, pattern,
+# command and every `- key:` item. Owner ruling (M5): they read as released.
+COMMENT_IS_DATA = ("violation", "revives_if", "condition")
+
+
 def comment_only_class(name: str) -> str:
-    """`name: # x` is empty (REQ-05) for a scalar that strips a trailing note;
-    for title, pattern, command and any `- key:` item it is data, as released."""
-    if name in STRIPS_COMMENT and name not in LIST_NAMES:
+    """`name: # x` is empty (REQ-05) for a scalar that strips a trailing note and
+    reads a leading `#` as a comment; for title, pattern, command, violation,
+    revives_if, condition and any `- key:` item it is data, as released. A deeper
+    line below does not change that: a comment is not a value, and the key does
+    not continue past it (the shape is ambiguous, so it is unreadable)."""
+    if name in STRIPS_COMMENT and name not in LIST_NAMES and name not in COMMENT_IS_DATA:
         return "change:comment_only"
     return "preserve:comment_data"
 
@@ -204,6 +214,10 @@ def _kind(name: str) -> str:
     return "d2" if name in LIST_NAMES else "i2" if name in NESTED_NAMES else "c0"
 
 
+# The Scar fields whose value is written quoted, so a blank one reads back as it
+# was (pattern, command, violation, revives_if, the expires condition).
+BLANK_KEPT = ("pattern_anchors", "command_anchors", "violation", "revives_if", "expires_condition")
+
 DROPPED_ON_REWRITE = "change:dropped_on_rewrite"
 # Unreadable names the writer still writes back raw (#528), so they never count.
 _WRITTEN_RAW = ("amends", "amends_duplicate")
@@ -223,6 +237,20 @@ def dropped_on_rewrite(old: dict) -> bool:
     return bool(names) and str(old["rewrite"]).startswith("ok:")
 
 
+REQUIRED_MISSING = "change:required_missing"
+
+
+def required_missing(old: dict) -> bool:
+    """The content rule behind REQUIRED_MISSING, over a 0.40.0 observation: the
+    scar has no title at all and its rewrite succeeded, so 0.40.0 wrote a bare
+    `title:` that swallowed the next line when it was read again. The writer now
+    refuses a scar with no title. Applied to the `rewrite` and `roundtrip`
+    aspects only; every other aspect of the case must still match."""
+    parsed = old["parsed"]
+    return (isinstance(parsed, dict) and parsed.get("title") == ""
+            and str(old["rewrite"]).startswith("ok:"))
+
+
 def matrix_class(name: str, vn: str, cn: str) -> str:
     """Class of base line `name` rewritten as variant `vn` followed by
     continuation `cn`, from rules 1 and 2 and the facts of each variant."""
@@ -233,7 +261,9 @@ def matrix_class(name: str, vn: str, cn: str) -> str:
         return "change:empty_key"
     if vn in ("dq", "sq"):
         return "change:quoted_empty"
-    if vn in ("comment", "comment2"):
+    if vn == "bq":  # `key: " "`: blank once quoted, but only a field the writer quotes keeps it
+        return "preserve:blank_quoted" if FIELD_OF[name] in BLANK_KEPT else "change:quoted_empty"
+    if vn in ("comment", "comment2", "hashval"):
         return comment_only_class(name)
     if vn == "nbspv":  # `key:<NBSP>high`: the value is `high`
         return "change:bad_number" if name in NUMERIC else "preserve:nbspv"
@@ -310,6 +340,8 @@ def build_cases() -> list[Case]:
         "comment2": lambda i, d, k: f"{i}{d}{k}:  # x",
         "nbspv": lambda i, d, k: f"{i}{d}{k}:\u00a0high",
         "spcolon": lambda i, d, k: f"{i}{d}{k} : x",
+        "bq": lambda i, d, k: f'{i}{d}{k}: " "',
+        "hashval": lambda i, d, k: f"{i}{d}{k}: #x",
     }
     conts = {
         "c_none": [],
@@ -328,7 +360,9 @@ def build_cases() -> list[Case]:
         k = _key(line)
         for vn, vf in empties.items():
             for cn, cl in conts.items():
-                if vn not in ("empty", "space", "tab") and cn != "c_none":
+                if vn in ("comment", "comment2", "hashval") and cn in ("c_sp4", "c_tab"):
+                    pass  # `key: # x` then a deeper line: a comment is no value (I2)
+                elif vn not in ("empty", "space", "tab") and cn != "c_none":
                     continue
                 if vn in ("space", "tab") and cn not in ("c_none", "c_sp4"):
                     continue  # the gap shape is the point here, not every continuation
@@ -381,6 +415,108 @@ def build_cases() -> list[Case]:
     for key, value in (("pr", "12"), ("issue", "42"), ("incident", "INC-7"), ("url", "https://x.com/a")):
         add(f"dash_own:{key}", "preserve:dash_own_line",
             render(swap("note", ["  -", f"    {key}: {value}"])))
+
+    # --- a dash alone on its line whose key is NOT on a deeper line (B1). YAML 1.2
+    # 8.2.1: the entry's mapping starts on the next line only when that line is
+    # indented deeper than the dash. At the dash's own column or shallower the
+    # dash is a null entry, and 0.40.0 read the key as the item all the same, so
+    # the file means two things: the list is unreadable (fail closed). ---
+    for name, value in items:
+        key = _key(dict(BASE)[name])
+        for vn, lines in (("same", ["  -", f"  {key}: {value}"]),
+                          ("shallow", ["  -", f" {key}: {value}"]),
+                          ("col0", ["  -", f"{key}: {value}"]),
+                          ("deeper_dash", ["    -", f"  {key}: {value}"]),
+                          ("blank_same", ["  -", "", f"  {key}: {value}"]),
+                          ("trail_sp_same", ["  - ", f"  {key}: {value}"])):
+            add(f"dash_orphan:{name}:{vn}", "change:dash_orphan", render(swap(name, lines)),
+                T(name))
+    for key, value in (("pr", "12"), ("issue", "42"), ("incident", "INC-7"), ("url", "https://x.com/a")):
+        add(f"dash_orphan:{key}:same", "change:dash_orphan",
+            render(swap("note", ["  -", f"  {key}: {value}"])), ("evidence",))
+
+    # --- a dash alone on its line, then a SCALAR key on a deeper line (I1). It is
+    # the entry's key by YAML, and 0.40.0 read it as the scalar (its `_field` took
+    # any leading whitespace): both readings at once, so the scalar and the list
+    # block around it are unreadable, never a default and never a firing change. ---
+    scalar_lines = [("id", "id: 7"), ("type", "type: landmine"), ("title", "title: Do not touch the cache"),
+                    ("severity", "severity: high"), ("confidence", "confidence: 0.8"),
+                    ("created", "created: 2026-01-01"), ("authors", 'authors: ["claude-code"]'),
+                    ("promoted_by", "promoted_by: Alice"), ("promoted_from", "promoted_from: candidates/x.md"),
+                    ("violation", 'violation: "cache_bad"'), ("revives_if", 'revives_if: "cache_back"'),
+                    ("status", "status: archived")]
+    anchor_lists = ("path_anchors", "pattern_anchors", "symbol_anchors", "command_anchors")
+    for name, line in scalar_lines:
+        lines_ = swap(name, ["  -", "    " + line])  # in place: the block above is no list
+        add(f"dash_scalar:{name}", "change:dash_scalar", render(lines_), T(name))
+        # inside the anchors block, and inside the evidence block
+        for where, after, tgt in (("anchors", "anchors:", anchor_lists), ("evidence", "evidence:", ("evidence",))):
+            body = [ln for n, ln in BASE if n != name]
+            at = body.index(after) + 1
+            body[at:at] = ["  -", "    " + line]
+            add(f"dash_scalar:{where}:{name}", "change:dash_scalar", render(body), T(name) + tgt)
+    for name in ("condition", "review_after", "review_after_firings"):
+        line = dict(BASE)[name].strip()
+        add(f"dash_scalar:{name}", "change:dash_scalar",
+            render(swap(name, ["  -", "    " + line])), T(name))
+
+    # --- `- key:` empty, then a deeper line that is itself an item (M2). The value
+    # would be `- path: x` for the first and a second item for the next: two
+    # readings, so the list is unreadable. ---
+    for name, value in items:
+        key = _key(dict(BASE)[name])
+        add(f"dash_in_value:{name}", "change:ambiguous_item",
+            render(swap(name, [f"  - {key}:", f"    - {key}: {value}"])), T(name))
+
+    # --- a dash-keyed item named like a scalar is the item's key, not the scalar
+    # (0.40.0 only read a scalar at the start of its line) ---
+    for name, line in (("status", "status: archived"), ("severity", "severity: low"),
+                       ("type", "type: fence"), ("title", "title: DASH"), ("id", "id: 99"),
+                       ("confidence", "confidence: 0.1"), ("created", "created: 1999-01-01"),
+                       ("violation", 'violation: "dash"'), ("promoted_by", "promoted_by: Zed"),
+                       ("promoted_from", "promoted_from: candidates/z.md"), ("authors", "authors: [z]"),
+                       ("revives_if", 'revives_if: "dash"')):
+        body = list(LINES)
+        at = body.index("anchors:") + 1
+        body[at:at] = ["  - " + line]
+        add(f"dash_not_scalar:{name}", "preserve:dash_not_scalar", render(body))
+
+    # --- the tab is eight columns (SPEC): a tab continuation is deeper than a key
+    # indented less than 8 and not deeper than one indented 8 or more ---
+    for ind, cls in ((4, "preserve:continuation"), (6, "preserve:continuation"),
+                     (8, "change:tab_same_indent"), (10, "change:tab_same_indent")):
+        sp = " " * ind
+        t_ = ("title",) if cls.startswith("change") else ()
+        add(f"tab8:title:{ind}", cls, render(swap("title", [f"{sp}title:", "\tCONT"])), t_)
+        t_ = ("path_anchors",) if cls.startswith("change") else ()
+        add(f"tab8:path:{ind}", cls, render(swap("path", [f"{sp}- path:", "\tCONT"])), t_)
+
+    # --- an act or receipt that is only blanks once quoted is empty, not " " ---
+    for key in ("promotion_act", "promotion_receipt"):
+        for label, val in (("dq", '""'), ("sq", "''"), ("dq_blank", '" "'), ("sq_blank", "' '")):
+            add(f"{key}_{label}", "change:quoted_empty",
+                render(swap("status", [f"{key}: {val}", "status: active"])), (key,))
+
+    # --- the writer is the exact inverse of the reader (I3): a quoted value that
+    # a bare write would read back differently (a leading `#`, an outer space,
+    # a ` #` inside, quotes that look like a wrapper) comes back written quoted,
+    # so it reads as it did. The read is unchanged; the bytes written differ from
+    # what 0.40.0 wrote, which read back as another value or as empty. ---
+    wq = [("promoted_by", "promoted_by: '#sec-team'"), ("promoted_by", 'promoted_by: " Alice "'),
+          ("promoted_by", 'promoted_by: "Alice #1"'), ("promoted_by", "promoted_by: \"'x'\""),
+          ("severity", "severity: '#x'"), ("severity", 'severity: " high "'),
+          ("type", "type: '#t'"), ("created", 'created: "#d"'), ("created", 'created: "2026 # x"'),
+          ("promoted_from", "promoted_from: '#c.md'"), ("promoted_by_source", "promoted_by_source: '#s'"),
+          ("status", "status: '#s'"), ("review_after", "  review_after: '#2027'"),
+          ("title", 'title: " T "'), ("title", "title: '#T'"), ("title", "title: \"'x'\"")]
+    for i, (name, line) in enumerate(wq):
+        add(f"writer_quotes:{i}:{name}", "change:writer_quotes", render(swap(name, [line])), T(name))
+    for name, line in (("path", '  - path: " a.py"'), ("path", '  - path: "a b # c"'),
+                       ("symbol", '  - symbol: "x # y"'), ("symbol", "  - symbol: ' s'"),
+                       ("commit", '  - commit: " abc"'), ("note", '  - note: " x"'),
+                       ("note", "  - note: 'a'")):
+        add(f"writer_quotes:{name}:{line.strip()}", "change:writer_quotes",
+            render(swap(name, [line])), T(name))
 
     # --- a value that starts with `#` in a list item or evidence is data, as
     # released: `- issue: #42` is a reference, not a comment ---
