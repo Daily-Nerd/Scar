@@ -17,7 +17,7 @@ import pytest
 from scar import state
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "scar"
-OWNERS = {"state.py", "state_migration.py"}
+OWNERS = {"state.py"}
 FORBIDDEN_LITERALS = {"SCAR_STATE_DIR", "scar-state", ".scar"}
 
 

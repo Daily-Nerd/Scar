@@ -18,7 +18,7 @@ Signals (window = since the last-check marker's mtime, capped at 24h):
      window")
 
 State (the per-repo last-check + throttle markers) lives in the same
-directory as every other hook marker (``hooks._state_dir()`` /
+directory as every other hook marker (``state.state_dir()`` /
 ``SCAR_STATE_DIR``). There is no session id here (no transcript, no harness),
 so markers are keyed by a hash of the repo's resolved toplevel path instead
 of a session id, see ``marker_key``.

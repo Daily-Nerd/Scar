@@ -3557,7 +3557,7 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
 
 
 def _cmd_gc(args) -> int:
-    """Clean machine state (~/.claude/scar-state/ or SCAR_STATE_DIR), report
+    """Clean machine state (~/.scar/state/ or SCAR_STATE_DIR), report
     repo hygiene. Posture (#115): machine state is regenerable, so gc ACTS on
     it (deletes stale drafted-* markers, truncates firing-log.jsonl); .scars/
     is human-gated, so gc only ever REPORTS on it: candidate ages and a
@@ -4727,6 +4727,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _state_link_notice(args) -> None:
+    """Say once, on stderr, that Scar could not use ~/.scar/state and what to do
+    (#538). Human commands only: a hook or any machine command keeps stdout and
+    stderr clean, and never pays for the check."""
+    if output.bound() != Channel.HUMAN.value or getattr(args, "from_hook", False):
+        return
+    from . import state
+    text = state.notice()
+    if text:
+        output.diagnostic(text)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -4738,6 +4750,7 @@ def main(argv: list[str] | None = None) -> int:
     # args.command, which any same-dest flag could shadow (#180, scar 0014).
     output.bind(resolve_channel(args))
     try:
+        _state_link_notice(args)
         return args.func(args)
     except RootRefused as exc:
         # The one place a bad --root becomes a refusal, whichever command

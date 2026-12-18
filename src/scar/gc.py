@@ -1,6 +1,6 @@
 """Machine-state garbage collection (#115).
 
-Posture is the feature: machine state (``~/.claude/scar-state/``, or
+Posture is the feature: machine state (``~/.scar/state/``, or
 ``SCAR_STATE_DIR``, regenerable, one process's local bookkeeping) is
 something gc ACTS on. Repo state (``.scars/``, human-gated knowledge) is
 something gc REPORTS on and never touches, same ethos as promote/reanchor:
@@ -10,7 +10,7 @@ opens files with ``read_text`` / ``stat`` only; the structural guarantee test
 directory before and after every entry point runs and asserts nothing moved.
 
 Callers resolve the state dir / firing-log / fp-log paths via
-``hooks._state_dir()`` / ``hooks.firing_log_path()`` /
+``state.state_dir()`` / ``hooks.firing_log_path()`` /
 ``hooks.fp_log_path()`` (the ``SCAR_STATE_DIR`` override lives there,
 once, module docstring's contract) and pass plain ``Path``s in here, this
 module has no opinion on where state lives, only on what to do with it.
