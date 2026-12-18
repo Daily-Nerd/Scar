@@ -384,6 +384,10 @@ class Scar:
                 f"{who} cannot be rewritten: {'; '.join(parts)}. Fix them by hand "
                 "(scar lint names each one), then run the command again. Nothing was written.")
 
+    def _spell(self, name: str) -> str:
+        """How the single-line field `name` is written: see `_spell_scalar`."""
+        return _spell_scalar(name, getattr(self, name))
+
     def to_text(self) -> str:
         self.refuse_unreadable()
         self._refuse_line_breaks()
@@ -392,52 +396,55 @@ class Scar:
             lines.append(f"amends: {self.amends}")
         lines += [f"amends: {raw}".rstrip() for raw in self.amends_raw]
         if self.amends_base:
-            lines.append(f"amends_base: {self.amends_base}")
+            lines.append(f"amends_base: {self._spell('amends_base')}")
         if self.id is not None:
             lines.append(f"id: {self.id}")
-        # Free text is written bare unless parsing it bare would drop
-        # characters that belong to it (a value that starts and ends with a
-        # quote, or carries a trailing "  # x"): then it gets the one
-        # _quote pair, the exact inverse of _unquote.
-        title = self.title if _unquote(self.title) == self.title else _quote(self.title)
-        lines += [f"type: {self.type}", f"title: {title}",
-                  f"severity: {self.severity}", f"confidence: {self.confidence}"]
+        # ONE rule for every single-line field (#532): a value is written bare
+        # when the reader reads that bare text back as the same value, and
+        # quoted (the one pair, the exact inverse of _unquote) when it does not.
+        # The reader itself is asked, so no per-character case lives here, and a
+        # value no spelling reads back is refused, never written as another.
+        lines += [f"type: {self._spell('type')}", f"title: {self._spell('title')}",
+                  f"severity: {self._spell('severity')}", f"confidence: {self.confidence}"]
         if self.created:
-            lines.append(f"created: {self.created}")
+            lines.append(f"created: {self._spell('created')}")
         if self.authors:
-            lines.append("authors: [" + ", ".join(_quote(a) for a in self.authors) + "]")
+            lines.append("authors: " + _spell_list(self.authors))
         if self.promoted_by:
-            lines.append(f"promoted_by: {self.promoted_by}")
-            if self.promoted_by_source:
-                lines.append(f"promoted_by_source: {self.promoted_by_source}")
+            lines.append(f"promoted_by: {self._spell('promoted_by')}")
+        if self.promoted_by_source:
+            lines.append(f"promoted_by_source: {self._spell('promoted_by_source')}")
         if self.promoted_from:
-            lines.append(f"promoted_from: {self.promoted_from}")
+            lines.append(f"promoted_from: {self._spell('promoted_from')}")
         if self.promotion_act:
-            lines.append(f"promotion_act: {self.promotion_act}")
+            lines.append(f"promotion_act: {self._spell('promotion_act')}")
         if self.promotion_receipt:
-            lines.append(f"promotion_receipt: {self.promotion_receipt}")
+            lines.append(f"promotion_receipt: {self._spell('promotion_receipt')}")
         lines.append("anchors:")
-        lines += [f"  - path: {p}" for p in self.path_anchors]
-        lines += [f"  - pattern: {_quote(p)}" for p in self.pattern_anchors]
-        lines += [f"  - symbol: {s}" for s in self.symbol_anchors]
-        lines += [f"  - command: {_quote(c)}" for c in self.command_anchors]
+        lines += [f"  - path: {_spell_item('path', p, 'path_anchors')}" for p in self.path_anchors]
+        lines += [f"  - pattern: {_spell_item('pattern', p, 'pattern_anchors', (_quote(p),))}"
+                  for p in self.pattern_anchors]
+        lines += [f"  - symbol: {_spell_item('symbol', s, 'symbol_anchors')}"
+                  for s in self.symbol_anchors]
+        lines += [f"  - command: {_spell_item('command', c, 'command_anchors', (_quote(c),))}"
+                  for c in self.command_anchors]
         if self.evidence:
             lines.append("evidence:")
-            lines += [f"  - {_evidence_line(e)}" for e in self.evidence]
+            lines += [f"  - {_spell_evidence(e)}" for e in self.evidence]
         if (self.expires_condition or self.review_after
                 or self.review_after_firings is not None):
             lines.append("expires:")
             if self.expires_condition:
                 lines.append(f"  condition: {_quote(self.expires_condition)}")
             if self.review_after:
-                lines.append(f"  review_after: {self.review_after}")
+                lines.append(f"  review_after: {self._spell('review_after')}")
             if self.review_after_firings is not None:
                 lines.append(f"  review_after_firings: {self.review_after_firings}")
         if self.violation:
             lines.append(f"violation: {_quote(self.violation)}")
         if self.revives_if:
             lines.append(f"revives_if: {_quote(self.revives_if)}")
-        lines += [f"status: {self.status}", "---", "", self.body.strip(), ""]
+        lines += [f"status: {self._spell('status')}", "---", "", self.body.strip(), ""]
         return "\n".join(lines)
 
 
@@ -488,6 +495,64 @@ def _unquote(value: str) -> str:
     return value
 
 
+def _reads_back(probe: str, name: str, value) -> bool:
+    """Does a frontmatter made of the one line `probe` read, in field `name`, as
+    `value`? The writer's only test of a spelling is the reader itself."""
+    try:
+        return getattr(parse_scar_text(f"---\n{probe}\n---\n"), name) == value
+    except ParseError:
+        return False
+
+
+def _unspellable(name: str) -> UnreadableValue:
+    return UnreadableValue(f"{name} cannot be written so that it reads back as the same value "
+                           "(no spelling of it is read as itself). Fix it by hand, then run "
+                           "the command again. Nothing was written.")
+
+
+def _spell_scalar(name: str, value: str) -> str:
+    """The text after `name:` for a one-line scalar: bare when the reader reads it
+    back as `value`, else in the one quote pair, else refused."""
+    for text in (value, _quote(value)):
+        if _reads_back(f"{name}: {text}", name, value):
+            return text
+    raise _unspellable(name)
+
+
+def _spell_item(kind: str, value: str, name: str, candidates: tuple[str, ...] = ()) -> str:
+    """The text after `- kind:` for a list item, as `_spell_scalar` does for a scalar."""
+    for text in candidates or (value, _quote(value)):
+        if _reads_back(f"anchors:\n  - {kind}: {text}", name, [value]):
+            return text
+    raise _unspellable(name)
+
+
+def _spell_evidence(entry: str) -> str:
+    """An evidence entry (`kind: value`) as written: as it stands when the reader
+    reads it back whole, else the value in the one quote pair. A note recording
+    "module deleted in #99" kept only "module deleted in" the next time the file
+    was read, and with it the actor stamp #442 puts at the note's end."""
+    kind, sep, value = entry.partition(": ")
+    if sep and _unquote(value) != value:
+        # Already in written form: stamp_note builds `note: "x (by A, explicit)"`
+        # with its own quote pair, which the reader removes. It is written as it
+        # stands (quoting it again would put the quotes into the note).
+        return entry
+    for text in ((entry,) if not sep else (entry, f"{kind}: {_quote(value)}")):
+        if _reads_back(f"evidence:\n  - {text}", "evidence", [entry]):
+            return text
+    raise _unspellable("evidence")
+
+
+def _spell_list(items: list[str]) -> str:
+    """The flow list `authors: [...]`, each item in the one quote pair; refused when
+    the reader would split it differently (an item with `", "` inside)."""
+    text = "[" + ", ".join(_quote(a) for a in items) + "]"
+    if _reads_back(f"authors: {text}", "authors", items):
+        return text
+    raise _unspellable("authors")
+
+
 def _strip_inline_comment(value: str) -> str:
     # Strip an unquoted inline comment (YAML: a '#' after whitespace starts a
     # comment). The template ships '# ...' on every field; a copied-but-uncleaned
@@ -497,19 +562,6 @@ def _strip_inline_comment(value: str) -> str:
     if '"' not in value and "'" not in value:
         value = re.sub(r"\s+#.*$", "", value).rstrip()
     return value
-
-
-def _evidence_line(entry: str) -> str:
-    """An evidence entry as written. One that parsing would cut at a ' #' (the
-    inline-comment strip) is wrapped in the one quote pair, so it reads back
-    whole: a note recording "module deleted in #99" kept only "module deleted
-    in" the next time the file was read, and with it the actor stamp #442 puts
-    at the note's end. Entries with quotes already are left as they are: the
-    strip skips them."""
-    kind, sep, value = entry.partition(": ")
-    if sep and '"' not in value and "'" not in value and _strip_inline_comment(value) != value:
-        return f"{kind}: {_quote(value)}"
-    return entry
 
 
 _FLOW_ITEM_RE = re.compile(r"""\s*(?:"(.*?)"|'(.*?)'|([^,\]"'\[][^,\]]*?))\s*(?=[,\]])""")
@@ -586,6 +638,14 @@ class Token(NamedTuple):
     val_start: int
     val_end: int
     cont: str | None
+    # The line has two readings and the reader takes neither (fail closed): a key
+    # on the line after a dash alone that could be that entry's key or a sibling
+    # (a scalar one level up), or a `- key:` item whose value would be the next
+    # `- key:` item.
+    ambiguous: bool = False
+    # The key line follows a dash alone on its line, whether or not it belongs to
+    # that entry (lint reads such a key as the entry's kind, as 0.40.0 did).
+    after_dash: bool = False
 
     @property
     def at_col0(self) -> bool:
@@ -610,12 +670,32 @@ def _continuation(lines: list[str], i: int, col: int) -> str | None:
     return None
 
 
+# The keys a list item can have, and the Scar field each one feeds.
+_EVIDENCE_KINDS = ("commit", "pr", "issue", "incident", "note", "url")
+_LIST_FIELD = {"path": "path_anchors", "pattern": "pattern_anchors",
+               "symbol": "symbol_anchors", "command": "command_anchors",
+               **{kind: "evidence" for kind in _EVIDENCE_KINDS}}
+# The scalar keys the reader looks up on a line of their own (act lines are
+# column 0 only, and not here).
+_SCALAR_KEYS = ("id", "type", "title", "severity", "confidence", "created", "authors",
+                "promoted_by", "promoted_by_source", "promoted_from", "condition",
+                "review_after", "review_after_firings", "violation", "revives_if",
+                "status", "amends", "amends_base")
+# What a list block holds, by the column-0 key that opens it.
+_BLOCK_FIELDS = {"anchors": ("path_anchors", "pattern_anchors", "symbol_anchors",
+                             "command_anchors"), "evidence": ("evidence",)}
+_DASH_KEY_RE = re.compile(r"-[^\S\n]*[A-Za-z_][A-Za-z0-9_]*:")
+
+
 def _tokens(front: str, base: int = 0) -> list[Token]:
     """Every key line of a frontmatter block, in order. A list dash alone on its
     line (`  -`) followed by a deeper `key: value` line is ONE entry (YAML 1.2
-    8.2.1: the entry's mapping starts on the next line), so that key line is a
-    dash token measured at the dash. A dash alone before a key that is not
-    deeper, or before anything else, is an empty entry and starts nothing."""
+    8.2.1: the entry's mapping starts on the next line) when that key is a list
+    kind, so that key line is a dash token measured at the dash. The same dash
+    before a deeper key that is not a list kind (a scalar the old reader also
+    took), or before a list kind that is not deeper, has two readings: the key
+    line is flagged ambiguous. A dash alone before anything else is an empty
+    entry and starts nothing."""
     out: list[Token] = []
     lines = front.split("\n")
     pos = 0
@@ -628,13 +708,24 @@ def _tokens(front: str, base: int = 0) -> list[Token]:
             val_start = base + pos + m.start("rest") + (len(rest) - len(rest.lstrip()))
             ind, dash = m["ind"], bool(m["dash"])
             col = len(ind.expandtabs(_TAB_COLUMNS))
-            if pending is not None and not dash and col > pending[1]:
-                ind, dash, col = pending[0], True, pending[1]
+            key = m["key"]
+            ambiguous = False
+            after_dash = pending is not None and not dash
+            if pending is not None and not dash:
+                if col > pending[1] and key in _LIST_FIELD:
+                    ind, dash, col = pending[0], True, pending[1]
+                else:
+                    ambiguous = col > pending[1] or key in _LIST_FIELD
             pending = None
             cont = (_continuation(lines, i, col)
                     if not value or value.startswith("#") else None)
-            out.append(Token(i, ind, col, dash, m["key"], rest,
-                             val_start, val_start + len(value), cont))
+            # `- key:` with nothing after it, whose next deeper line is another
+            # item: the value would be that whole line and the item another
+            # entry as well.
+            if dash and not value and cont is not None and _DASH_KEY_RE.match(cont):
+                ambiguous = True
+            out.append(Token(i, ind, col, dash, key, rest,
+                             val_start, val_start + len(value), cont, ambiguous, after_dash))
         elif _DASH_ONLY_RE.fullmatch(line):
             ind = _INDENT_RE.match(line).group()
             pending = (ind, len(ind.expandtabs(_TAB_COLUMNS)))
@@ -702,25 +793,28 @@ def anchor_block_kinds(text: str) -> list[str]:
     end = next((i for i in range(start + 1, len(lines))
                 if lines[i] and lines[i][0] not in " \t"), len(lines))
     return [t.key for t in _tokens(front)
-            if t.dash and start < t.line_no < end
+            if (t.dash or t.after_dash) and start < t.line_no < end
             and all(c == "_" or "a" <= c <= "z" for c in t.key)]
 
 
 def _value(tok: Token, strip_comment: bool = True, unquote: bool = True,
-           keep_blank: bool = False) -> str:
+           keep_blank: bool = False, hash_is_data: bool = False) -> str:
     """The value a key line holds: the same-line text, else the first deeper
     continuation line, comment-stripped (when the field reads comments) and
     unquoted. Empty means the key is present with nothing readable in it.
 
-    `key: # x` is empty for a scalar that strips a trailing note; the value of a
-    list item or evidence entry that starts with `#` is data (`- issue: #42` is
-    a reference), as released. A value that is only blanks once unquoted is
-    empty too, unless the writer quotes the field (`keep_blank`): a bare write
-    of blanks would read back empty."""
+    `key: # x` is empty for a scalar that strips a trailing note, and a deeper
+    line below does not rescue it (a comment is no value, so which line holds the
+    value is a guess): the key is unreadable. The value of a list item or
+    evidence entry that starts with `#` is data (`- issue: #42` is a reference),
+    as released, and so is it for the fields in `_HASH_IS_DATA` (`hash_is_data`).
+    A value that is only blanks once unquoted is empty too, unless the writer
+    quotes the field (`keep_blank`): a bare write of blanks would read back
+    empty."""
     text = tok.rest.strip()
-    comment_empties = strip_comment and not tok.dash
+    comment_empties = strip_comment and not tok.dash and not hash_is_data
     if comment_empties and text.startswith("#"):
-        text = ""  # a comment is not a value, and the key may continue below
+        return ""
     if not text and tok.cont is not None:
         text = tok.cont
         if comment_empties and text.startswith("#"):
@@ -735,9 +829,9 @@ def _value(tok: Token, strip_comment: bool = True, unquote: bool = True,
 
 # Keys whose value the writer always quotes, so a blank one reads back as it was.
 _KEEPS_BLANK = ("pattern", "command", "violation", "revives_if", "condition")
-
-
-_EVIDENCE_KINDS = ("commit", "pr", "issue", "incident", "note", "url")
+# Keys whose value may start with `#`: a regex (`violation: #todo`), or free text
+# the writer always quotes. Released parsers read them as data, so this one does.
+_HASH_IS_DATA = ("violation", "revives_if", "condition")
 
 
 class _Reader:
@@ -750,10 +844,22 @@ class _Reader:
         self.col0: dict[str, Token] = {}
         self.dashes: list[Token] = []
         self.unreadable: list[str] = []
+        block = ""  # the column-0 key whose lines these are
         for t in tokens:
+            if t.at_col0:
+                block = t.key
             if t.dash:
                 self.dashes.append(t)
                 continue
+            if t.ambiguous:
+                # A key after a dash alone: the entry's key, or a sibling. Two
+                # readings, so the list it may belong to is unreadable, and so is
+                # the scalar when it is one (read in `scalar`).
+                if t.key in _LIST_FIELD:
+                    self.bad(_LIST_FIELD[t.key])
+                elif t.key in _SCALAR_KEYS:
+                    for name in _BLOCK_FIELDS.get(block, ()):
+                        self.bad(name)
             self.scalars.setdefault(t.key, []).append(t)
             if t.at_col0:
                 self.col0.setdefault(t.key, t)
@@ -770,7 +876,9 @@ class _Reader:
         toks = self.scalars.get(key)
         if not toks:
             return default
-        value = _value(toks[0], strip_comment, keep_blank=key in _KEEPS_BLANK)
+        value = ("" if toks[0].ambiguous else
+                 _value(toks[0], strip_comment, keep_blank=key in _KEEPS_BLANK,
+                        hash_is_data=key in _HASH_IS_DATA))
         if not value:
             self.bad(field or key)
         return value
@@ -787,8 +895,9 @@ class _Reader:
             return ""
         raw = tok.rest.lstrip(" \t").rstrip(" \t\r")
         value = _unquote(_strip_inline_comment(raw))
-        if not value:
-            self.bad(key)
+        if not value.strip():
+            self.bad(key)  # a quoted blank is no more a value than a bare one
+            return ""
         return value
 
     def items(self, key: str, field: str, strip_comment: bool = True) -> list[str]:
@@ -797,7 +906,8 @@ class _Reader:
         out = []
         for t in self.dashes:
             if t.key == key:
-                value = _value(t, strip_comment, keep_blank=key in _KEEPS_BLANK)
+                value = ("" if t.ambiguous else
+                         _value(t, strip_comment, keep_blank=key in _KEEPS_BLANK))
                 if value:
                     out.append(value)
                 else:
@@ -808,7 +918,7 @@ class _Reader:
         out = []
         for t in self.dashes:
             if t.key in _EVIDENCE_KINDS:
-                value = _value(t)
+                value = "" if t.ambiguous else _value(t)
                 if value:
                     out.append(f"{t.key}: {value}")
                 else:
@@ -819,7 +929,7 @@ class _Reader:
         toks = self.scalars.get("authors")
         if not toks:
             return []
-        raw = toks[0].rest.strip() or toks[0].cont or ""
+        raw = "" if toks[0].ambiguous else toks[0].rest.strip() or toks[0].cont or ""
         items = _split_flow_list(raw) if raw else None
         if items is None:
             self.bad("authors")
@@ -838,7 +948,7 @@ class _Reader:
         if len(toks) > 1:
             self.bad("amends_duplicate")
             return None
-        raw = _value(toks[0], unquote=False)
+        raw = "" if toks[0].ambiguous else _value(toks[0], unquote=False)
         if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
             return int(raw)
         self.bad("amends")

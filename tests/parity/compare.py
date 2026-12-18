@@ -110,7 +110,8 @@ def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
             "roundtrip": (old["roundtrip"], new["roundtrip"]),
         }
         label = (corpus.DROPPED_ON_REWRITE if corpus.dropped_on_rewrite(old)
-                 else corpus.REQUIRED_MISSING if corpus.required_missing(old) else "")
+                 else corpus.REQUIRED_MISSING if corpus.required_missing(old)
+                 else corpus.WRITER_NOT_INVERSE if corpus.writer_not_inverse(old) else "")
         for a, (o, n) in pairs.items():
             if o == n or (a == "rewrite" and rewrite_ok):
                 continue

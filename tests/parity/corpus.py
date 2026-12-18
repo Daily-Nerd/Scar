@@ -251,6 +251,18 @@ def required_missing(old: dict) -> bool:
             and str(old["rewrite"]).startswith("ok:"))
 
 
+WRITER_NOT_INVERSE = "change:writer_not_inverse"
+
+
+def writer_not_inverse(old: dict) -> bool:
+    """The content rule behind WRITER_NOT_INVERSE, over a 0.40.0 observation: its
+    rewrite succeeded and what it wrote reads back as another scar than it read
+    (a source with no promoter dropped, a value written bare that reads as
+    empty). The writer is now the exact inverse of the reader. Applied to the
+    `rewrite` and `roundtrip` aspects only."""
+    return str(old["rewrite"]).startswith("ok:") and bool(old["roundtrip"])
+
+
 def matrix_class(name: str, vn: str, cn: str) -> str:
     """Class of base line `name` rewritten as variant `vn` followed by
     continuation `cn`, from rules 1 and 2 and the facts of each variant."""

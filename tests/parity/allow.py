@@ -113,11 +113,13 @@ for _cls in ("change:dash_orphan", "change:dash_scalar", "change:ambiguous_item"
 ALLOW.append(("change:writer_quotes", "rewrite",
               "the bytes written differ from 0.40.0, which wrote the value bare: a leading `#` "
               "read back as empty, an outer space was dropped, a ` #` cut the value (I3)"))
-ALLOW.append(("change:writer_quotes", "roundtrip",
-              "0.40.0 read back another value than it wrote (or empty); the writer is the exact "
-              "inverse of the reader (I3), so nothing changes across a rewrite now"))
-
 ALLOW.append(("change:required_missing", "rewrite",
               "a scar with no title was rewritten by 0.40.0 as a bare `title:` that swallowed the next "
               "line on the next read; the writer refuses a scar with no title (criterion 4)"))
 ALLOW.append(("change:required_missing", "roundtrip", _ROUNDTRIP))
+ALLOW.append(("change:writer_not_inverse", "rewrite",
+              "0.40.0 wrote the scar back as another scar than it read (see the roundtrip aspect); the "
+              "writer is now the exact inverse of the reader (I3)"))
+ALLOW.append(("change:writer_not_inverse", "roundtrip",
+              "0.40.0 read back another value than it wrote; the writer is the exact inverse of the "
+              "reader, so nothing changes across a rewrite now (I3)"))

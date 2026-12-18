@@ -141,7 +141,8 @@ def test_preserve_classes_have_zero_diffs(cases, loaded, current):
     classes = {c.case_id: c.cls for c in cases}
     bad = [d for d in diffs if classes[d.case_id].startswith("preserve:")
            and not (d.aspect in ("rewrite", "roundtrip")
-                    and d.label in (corpus.DROPPED_ON_REWRITE, corpus.REQUIRED_MISSING))]
+                    and d.label in (corpus.DROPPED_ON_REWRITE, corpus.REQUIRED_MISSING,
+                                    corpus.WRITER_NOT_INVERSE))]
     assert bad == []
 
 
