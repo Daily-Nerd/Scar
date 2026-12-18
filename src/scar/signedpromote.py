@@ -22,8 +22,8 @@ from pathlib import Path
 
 from . import config, presence
 from .record import act_matches_record, promoted_record, promotion_subject, record_hash
-from .model import (ACT_LINE_RE, ParseError, Scar, frontmatter_bounds, frontmatter_tokens,
-                    parse_scar_text, unsignable_reason)
+from .model import (ACT_LINE_RE, ParseError, Scar, UnreadableValue, frontmatter_bounds,
+                    frontmatter_tokens, parse_scar_text, unsignable_reason)
 from .store import (PreparedAmendment, PreparedPromotion, ScarStore, UnreadableScars,
                     read_scar_text, write_active_scar)
 
@@ -37,6 +37,16 @@ class SignedPromoteError(Exception):
         super().__init__(message)
         self.touch_spent = touch_spent
         self.cancelled = cancelled
+
+
+def refuse_unreadable(scar: Scar, name: str) -> None:
+    """Nothing is signed over a scar with a field the reader could not read, or
+    a required field that is empty (#532): the signature would vouch for an
+    empty value. The writer's own refusal, raised as this module's error."""
+    try:
+        scar.refuse_unreadable()
+    except UnreadableValue as exc:
+        raise SignedPromoteError(f"{name}: {exc}") from None
 
 
 def subject_for(store: ScarStore, scar: Scar, name: str) -> str:
@@ -129,6 +139,7 @@ def sign_record(store: ScarStore, scar: Scar, org: str, name: str) -> tuple[str,
     candidate nor a file being created, so promotion and any later re-signing
     share it. `name` only labels errors. Preflight is not run here: a batch
     runs `preflight` once for every target before the first touch."""
+    refuse_unreadable(scar, name)
     record = promoted_record(scar)
     subject = subject_for(store, scar, name)
     try:
@@ -276,6 +287,7 @@ def new_record_checks(store: ScarStore, org: str, path: Path, new_text: str,
         scar = parse_scar_text(new_text)
     except ParseError as exc:
         raise SignedPromoteError(f"{path.name}: the new text does not parse: {exc}") from None
+    refuse_unreadable(scar, path.name)
     render_check(store, org, scar, head, path.name)
     if record_hash(parse_scar_text(with_act(new_text, "-", "-"))) != record_hash(scar):
         raise SignedPromoteError(

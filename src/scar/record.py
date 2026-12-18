@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import presence
-from .model import AMENDABLE, Scar
+from .model import AMENDABLE, PRESERVED, Scar
 
 
 def promotion_subject(repo: Path | str, scar_id: int) -> str | None:
@@ -221,7 +221,16 @@ def apply_amendment(target: Scar, candidate: Scar) -> Scar:
         setattr(merged, name, copy.deepcopy(getattr(candidate, name)))
     merged.evidence += [e for e in candidate.evidence
                         if not e.startswith("note:") and e not in target.evidence]
-    merged.unreadable_fields = []
+    # What the reader could not read stays recorded, so the writer refuses the
+    # merge instead of writing it back without the value (#532). The target's
+    # PRESERVED names carry over; a name the candidate supplies as AMENDABLE
+    # replaces the target's value, so an amendment can repair one. Evidence is
+    # merged from both, so an unreadable item on either side is kept. Only the
+    # amendment's own `amends` names are cleared (AMENDMENT_META).
+    keep = [n for n in target.unreadable_fields if n in PRESERVED]
+    keep += [n for n in candidate.unreadable_fields
+             if n in AMENDABLE or n == "evidence"]
+    merged.unreadable_fields = list(dict.fromkeys(keep))
     merged.amends = None
     merged.amends_base = ""
     return merged

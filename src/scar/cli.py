@@ -33,7 +33,7 @@ from .match import (
     rank_matches_for_diff,
     rank_matches_for_paths,
 )
-from .model import ParseError, Scar, parse_scar_text
+from .model import ParseError, Scar, UnreadableValue, parse_scar_text
 from .evidence import _git, unreachable_evidence
 from .orphan import (
     GitError,
@@ -2079,7 +2079,12 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
         scar = id_to_scar[of.scar_id]
         if signedpromote.is_signed(scar):
             original = read_scar_text(path, keep_newlines=True)
-            new_text = anchor_rewrites_text(original, rename_rewrites(of.renamed, fix_date), actor)
+            try:
+                new_text = anchor_rewrites_text(
+                    original, rename_rewrites(of.renamed, fix_date), actor)
+            except UnreadableValue as exc:
+                refused.append((of.scar_id, str(exc), False))
+                continue
             if new_text == original:
                 skipped.append(of.scar_id)
             else:
@@ -2088,7 +2093,7 @@ def _orphan_fix_renames(store: ScarStore, findings, args) -> int:
             continue
         try:
             changed = apply_rename_fix(path, of.renamed, fix_date, actor)
-        except SignedRecordWouldChange as exc:
+        except (SignedRecordWouldChange, UnreadableValue) as exc:
             refused.append((of.scar_id, str(exc), False))
             continue
         if changed:
@@ -2394,19 +2399,23 @@ def _reanchor_apply(store: ScarStore, ctx, repo: Path, args) -> int:
     signed = False
     if fixed and signedpromote.is_signed(scar):
         original = read_scar_text(scar_file, keep_newlines=True)
-        new_text = anchor_rewrites_text(original, rewrites, actor)
-        signed_ids, signed_refused = _sign_in_place(
-            store, [_SignTarget(scar, scar_file, original, new_text)])
-        signed = bool(signed_ids)
-        if signed_refused:
-            (_sid, refusal, touch_spent), = signed_refused
-            fixed = []
+        try:
+            new_text = anchor_rewrites_text(original, rewrites, actor)
+        except UnreadableValue as exc:
+            refusal, fixed = str(exc), []
+        else:
+            signed_ids, signed_refused = _sign_in_place(
+                store, [_SignTarget(scar, scar_file, original, new_text)])
+            signed = bool(signed_ids)
+            if signed_refused:
+                (_sid, refusal, touch_spent), = signed_refused
+                fixed = []
     else:
         try:
             # Anchors and their notes in one write, the same text the signed
             # branch builds, so no anchor change ever lands without its note.
             apply_anchor_rewrites(scar_file, rewrites, actor)
-        except SignedRecordWouldChange as exc:
+        except (SignedRecordWouldChange, UnreadableValue) as exc:
             refusal = str(exc)
             fixed = []
 
