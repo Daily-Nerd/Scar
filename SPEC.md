@@ -88,6 +88,8 @@ A value is unreadable when it is:
 
 **List items and `#`.** A list item or evidence value that starts with `#` is data, as it always was: `- issue: #42`, `- pr: #12` and `- note: #42 was the cause` keep their `#`, and a `#` after whitespace later in the value still starts an unquoted note.
 
+**A lone CR.** A scar file is read with its line ends translated, so a lone carriage return ends a line like `\n` does. `severity:<CR>high` is therefore an empty `severity:` followed by a line of its own, and is reported and held back like the same text with `\n`; it is not read as the value `high`.
+
 **Empty `authors:`.** `authors:` with nothing after it (as the last line, or followed only by blank lines) is a key with no readable value, reported like every other one; a rewrite refuses it rather than drop the provenance it stood for. `authors: []` is an empty list and stays valid.
 
 **Continuation.** A value may sit on the line after its key only when that line is indented deeper than the key (a list item is measured at its dash, tabs count as 8 columns), and only the first continuation line is the value. A next line at the same or a lower indent is its own key, never the value of the empty one above it. Blank lines between key and value are skipped, as before. A list dash on its own line, with its list key on a deeper line below (`-` then `    path: src/a.py`), is one entry, the same as `- path: src/a.py`.

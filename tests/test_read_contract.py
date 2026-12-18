@@ -536,3 +536,39 @@ def test_an_empty_authors_is_refused_by_the_writer_and_named_as_authors():
         scar.to_text()
     assert "authors present but unreadable" in str(exc.value)
     assert "authors_empty" not in str(exc.value)
+
+
+# A lone CR is a line end in a scar FILE (read_scar_text translates it, as open()
+# does), so `severity:<CR>high` is the file `severity:<LF>high`: an empty key
+# whose next line is its own. 0.40.0 read the next line as the value and fired.
+_CR_FILE = ("---\nid: 7\ntype: deadend\ntitle: T\nseverity: high\nconfidence: 0.8\n"
+            "created: 2026-01-01\nauthors: [\"a\"]\nanchors:\n  - path: src/a.py\n"
+            "evidence:\n  - commit: abc1234\nstatus: active\n---\n\nBody.\n")
+_CR_SPOTS = {  # the field each lone CR lands in -> (line as written, its LF twin)
+    "id": ("id: 7", "id:{}7"), "type": ("type: deadend", "type:{}deadend"),
+    "title": ("title: T", "title:{}T"), "severity": ("severity: high", "severity:{}high"),
+    "path_anchors": ("  - path: src/a.py", "  - path:{}src/a.py"),
+    "status": ("status: active", "status:{}active"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_CR_SPOTS))
+def test_a_lone_cr_in_a_file_is_the_empty_key_case_not_a_value(tmp_path, name):
+    from scar.store import ScarStore, read_scar
+
+    old, spot = _CR_SPOTS[name]
+    results = {}
+    for label, sep in (("cr", "\r"), ("lf", "\n")):
+        root = tmp_path / label
+        (root / ".scars").mkdir(parents=True)
+        f = root / ".scars" / "0007-x.md"
+        f.write_bytes(_CR_FILE.replace(old, spot.format(sep)).encode())
+        scar = read_scar(f)
+        firing, broken = ScarStore(root=root, scars_dir=root / ".scars").scan()
+        results[label] = (name in scar.unreadable_fields, scar.fires, len(firing), len(broken),
+                          sorted(x.message for x in lint_text(f.read_text(), today="2026-12-17")
+                                 if x.level == "error"))
+    assert results["cr"] == results["lf"]
+    named, fires, n_firing, n_broken, errors = results["cr"]
+    assert named and errors and not fires and n_firing == 0
+    assert n_broken == 1  # listed with the files that can never fire
