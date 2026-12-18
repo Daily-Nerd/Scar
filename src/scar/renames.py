@@ -27,11 +27,10 @@ its record, and a record change that adds no evidence note.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from .evidence import _git, _is_shallow
-from .model import _strip_inline_comment, _unquote
+from .model import _strip_inline_comment, _unquote, frontmatter_tokens
 from .actor import Actor
 from .store import read_scar_text, with_evidence_note, write_active_scar
 
@@ -158,19 +157,11 @@ class RenameResolver:
 # Write path: the only place this module mutates a file, via the store gate.
 # ---------------------------------------------------------------------------
 
-_PATH_ANCHOR_LINE_RE = re.compile(r"^\s*-\s*path:\s*(.+?)\s*$")
-_SYMBOL_ANCHOR_LINE_RE = re.compile(r"^\s*-\s*symbol:\s*(.+?)\s*$")
-
-# Kind-aware line matchers for anchor_rewrite_text. Only anchor kinds the
-# model actually parses (path/pattern/symbol, see lint.py's
-# _UNSUPPORTED_ANCHOR) are meaningful rewrite targets; "pattern" is
-# deliberately absent, pattern regeneration is a v1 cut (#111 design), so
-# there is no writer for it yet, and an unrecognized kind here is a no-op,
-# never a guess.
-_ANCHOR_LINE_RE = {
-    "path": _PATH_ANCHOR_LINE_RE,
-    "symbol": _SYMBOL_ANCHOR_LINE_RE,
-}
+# Anchor kinds the model reads and a rewrite can target. "pattern" is
+# deliberately absent, pattern regeneration is a v1 cut (#111 design), so there
+# is no writer for it yet, and an unrecognized kind here is a no-op, never a
+# guess.
+_REWRITABLE_KINDS = ("path", "symbol")
 
 
 def anchor_rewrite_text(text: str, anchor_kind: str, renamed: dict[str, str]) -> str:
@@ -178,32 +169,30 @@ def anchor_rewrite_text(text: str, anchor_kind: str, renamed: dict[str, str]) ->
     rewritten to `<new>` for each old->new pair in *renamed*, and nothing
     written anywhere (#434). Every other byte, formatting, comments, quoting
     and the body, is as it was: a targeted substring replace confined to the
-    exact span the kind-specific anchor-line regex matched, never a parse and
+    exact span the reader gave for that anchor line, never a parse and
     reserialize (landmine #4). Returns *text* itself when nothing changed,
     including when *anchor_kind* is not a recognized rewrite target."""
     if not renamed:
         return text
-    line_re = _ANCHOR_LINE_RE.get(anchor_kind)
-    if line_re is None:
+    if anchor_kind not in _REWRITABLE_KINDS:
         return text
-    lines = text.split("\n")
-    for i, line in enumerate(lines):
-        m = line_re.match(line)
-        if not m:
+    # The spans come from the model's one reader, so only an anchor line inside
+    # the frontmatter is ever edited: a body line that looks like one is not.
+    edits = []
+    for tok in frontmatter_tokens(text):
+        if not tok.dash or tok.key != anchor_kind or tok.val_start == tok.val_end:
             continue
-        raw_val = m.group(1)
+        raw_val = text[tok.val_start:tok.val_end]
         stripped = _unquote(_strip_inline_comment(raw_val))
         new_val = renamed.get(stripped)
-        if new_val is None:
-            continue
         idx = raw_val.find(stripped)
-        if idx == -1:
-            continue  # defensive; stripped is derived from raw_val, always found
-        val_start = m.start(1)
-        abs_start = val_start + idx
-        abs_end = abs_start + len(stripped)
-        lines[i] = line[:abs_start] + new_val + line[abs_end:]
-    return "\n".join(lines)
+        if new_val is None or idx == -1:
+            continue  # idx == -1 is defensive; stripped is derived from raw_val
+        start = tok.val_start + idx
+        edits.append((start, start + len(stripped), new_val))
+    for start, end, new_val in reversed(edits):
+        text = text[:start] + new_val + text[end:]
+    return text
 
 
 RenameRewrite = tuple[str, str, str, str]

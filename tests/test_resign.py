@@ -447,12 +447,21 @@ def test_resign_is_registered_through_add():
     assert '_add(sub, "resign", _cmd_resign' in src
 
 
-def test_a_write_that_would_change_the_record_asks_for_no_touch(repo, fakes, capsys):
-    # An empty `severity:` reads the next line as its value (the parser's
-    # field pattern spans the newline), so taking the act lines out would
-    # change the record the person is about to approve.
+def test_a_write_that_would_change_the_record_asks_for_no_touch(repo, fakes, capsys,
+                                                                monkeypatch):
+    # The shape that used to do this is gone: an empty `severity:` read the next
+    # line as its value, so taking the act lines out changed the record (#532).
+    # The reader no longer crosses lines, so this stands in for any edit that
+    # would: the guard is what keeps a person from being asked to sign a record
+    # other than the one on disk.
+    from scar import signedpromote
+
+    real = signedpromote.with_act
+    monkeypatch.setattr(signedpromote, "with_act",
+                        lambda text, act, receipt: real(text, act, receipt).replace(
+                            "severity: high", "severity: low"))
     signer, _ = fakes
-    put(repo, "---\nid: 1\ntype: deadend\ntitle: T\nseverity:\n" + STALE
+    put(repo, "---\nid: 1\ntype: deadend\ntitle: T\nseverity: high\n" + STALE
         + "anchors:\n  - path: src/\nstatus: active\n---\n\nBody.\n")
     before = snapshot(repo)
     assert main(["resign", "--id", "1"]) == 1

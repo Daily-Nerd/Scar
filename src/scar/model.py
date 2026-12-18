@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 TYPES = ("deadend", "fence", "landmine")
 SEVERITIES = ("low", "medium", "high", "critical")
@@ -101,9 +102,10 @@ _FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?(.*)$", re.DOTALL)
 # The ONE definition of the two lines a machine writes (#439): promotion_act and
 # promotion_receipt, at column 0 and nowhere else. The parser reads them through
 # it and signedpromote.with_act removes them through it, so what is read is
-# exactly what is replaced. Every other key keeps _field's tolerance for leading
-# whitespace; these two do not, because only a machine writes them (always at
-# column 0) and an indented line of that name belongs to whatever block holds it.
+# exactly what is replaced. Every other key is read at any indent; these two are
+# not, because only a machine writes them (always at column 0) and an indented
+# line of that name belongs to whatever block holds it. The tokenizer applies
+# the same rule (Token.at_col0), pinned against this regex by test_act_line.
 ACT_LINE_RE = re.compile(r"^promotion_(act|receipt):[ \t]*(.*?)[ \t\r]*$", re.MULTILINE)
 _URL_RE = re.compile(r"^https?://")
 
@@ -116,6 +118,13 @@ def is_valid_url(value: str) -> bool:
 
 class ParseError(ValueError):
     """Text is not a scar (no/malformed frontmatter)."""
+
+
+class UnreadableValue(ValueError):
+    """A scar holds a field that is present but unreadable (empty, quoted-empty,
+    a comment, malformed) or a required field that is missing. Writing it would
+    launder the gap into a value (or into a bare `title:`), so nothing is
+    written. Every command already catches ValueError and prints this."""
 
 
 class LineBreakInField(ValueError):
@@ -138,6 +147,10 @@ _SINGLE_LINE_TEXT = ("type", "title", "severity", "created", "promoted_by",
                      "promoted_by_source", "promoted_from", "promotion_act",
                      "promotion_receipt", "expires_condition", "review_after",
                      "violation", "revives_if", "status", "amends_base")
+# Unreadable names the writer does not refuse (see Scar._refuse_unreadable).
+_WRITTEN_AS_READ = ("amends", "amends_duplicate", "authors")
+# Written on every scar, so empty means missing or unreadable, never a value.
+_REQUIRED_TEXT = ("type", "title", "severity", "status")
 _SINGLE_LINE_LISTS = ("authors", "path_anchors", "pattern_anchors", "symbol_anchors",
                       "command_anchors", "evidence")
 
@@ -233,7 +246,27 @@ class Scar:
             if any(_LINE_BREAK_RE.search(v) for v in getattr(self, name)):
                 raise LineBreakInField(f"{name} holds a line break; refusing to write it")
 
+    def _refuse_unreadable(self) -> None:
+        """The writer is the boundary (#532): a scar with a field the reader
+        could not read, or with no type, title, severity or status at all, is
+        never serialized, so an unreadable value is not written back as a
+        default, dropped, or signed. `amends` is the one exception: the Scar
+        carries its raw text (`amends_raw`) and writes that back (#528)."""
+        names = [n for n in self.unreadable_fields if n not in _WRITTEN_AS_READ]
+        missing = [n for n in _REQUIRED_TEXT if not getattr(self, n)]
+        if names or missing:
+            who = f"scar #{self.id}" if self.id is not None else "this scar"
+            parts = []
+            if names:
+                parts.append(f"{', '.join(names)} present but unreadable (empty or malformed)")
+            if missing:
+                parts.append(f"{', '.join(missing)} missing")
+            raise UnreadableValue(
+                f"{who} cannot be rewritten: {'; '.join(parts)}. Fix them by hand "
+                "(scar lint names each one), then run the command again. Nothing was written.")
+
     def to_text(self) -> str:
+        self._refuse_unreadable()
         self._refuse_line_breaks()
         lines = ["---"]
         if self.amends is not None:
@@ -360,27 +393,6 @@ def _evidence_line(entry: str) -> str:
     return entry
 
 
-def _field(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
-    m = re.search(rf"^\s*{name}:\s*(.+?)\s*$", front, re.MULTILINE)
-    if not m:
-        return default
-    value = m.group(1)
-    # A free-text scalar (title) can legitimately contain a '#' (e.g. an issue
-    # ref) and is written unquoted by to_text(); stripping it as a comment
-    # truncates the value on round-trip (#91). Skip the strip for those fields.
-    if strip_comment:
-        value = _strip_inline_comment(value)
-    return value
-
-
-def _scalar(front: str, name: str, default: str = "", strip_comment: bool = True) -> str:
-    """The ONE read path for a frontmatter scalar: field lookup, then the
-    wrapper-quote removal. Every scalar goes through here so a parsed value
-    never carries its YAML quotes (#383: type/title/severity were forgotten
-    when unquoting was applied field by field)."""
-    return _unquote(_field(front, name, default, strip_comment))
-
-
 _FLOW_ITEM_RE = re.compile(r"""\s*(?:"(.*?)"|'(.*?)'|([^,\]"'\[][^,\]]*?))\s*(?=[,\]])""")
 
 
@@ -416,146 +428,341 @@ def _split_flow_list(raw: str) -> list[str] | None:
     return items
 
 
-def _flow_list(front: str, name: str, unreadable: list[str]) -> list[str]:
-    """The ONE read path for a one-line flow-list field (the sibling of
-    _scalar). Absent is []. Present but malformed is [] too, and the name is
-    appended to `unreadable` so lint can say so: never a best guess, never a
-    ParseError (that would stop an otherwise good scar from firing)."""
-    raw = _field(front, name, strip_comment=False)
-    if not raw:
-        return []
-    items = _split_flow_list(raw)
-    if items is None:
-        unreadable.append(name)
-        return []
-    return items
+# ---------------------------------------------------------------------------
+# The ONE frontmatter reader (#532). Every key a scar file carries is read here
+# and nowhere else; lint, renames and signedpromote ask this module for spans
+# and kinds instead of matching the text again.
+#
+# The contract: an ABSENT key reads as its default; a key that is PRESENT but
+# has no readable value (empty, quoted-empty, a comment, a malformed number) is
+# recorded in Scar.unreadable_fields and holds an empty value, never a default
+# and never the next line. A value may continue on a later line only when that
+# line is indented deeper than the key line (YAML's rule; a list item is
+# measured at its dash, a tab counts as 8 columns); only its first line counts.
+# ---------------------------------------------------------------------------
+
+# One key line: indent, optional list dash, key, colon, the rest of the line.
+# The gap characters are [^\S\n], every character `\s` matches except LF, so a
+# no-break space, form feed or U+2028 around a colon read as they always did.
+_KEY_LINE_RE = re.compile(
+    r"(?P<ind>[^\S\n]*)(?P<dash>-[^\S\n]*)?(?P<key>[A-Za-z_][A-Za-z0-9_]*):(?P<rest>.*)")
+_TAB_COLUMNS = 8
 
 
-def _amends(front: str, unreadable: list[str]) -> int | None:
-    """The positive int in `amends:`. Absent is None. Present but anything else
-    (empty, 0, negative, 3.5, abc, [3]) is None AND "amends" in `unreadable`,
-    so the file stays an amendment that lint refuses instead of becoming a new
-    scar (missing key is not a value). Present on more than one line is also
-    unreadable: which one would win is a guess. The value is read by the same
-    `_field` every other key uses; this function only decides presence."""
-    keys = len(re.findall(r"^\s*amends:", front, re.MULTILINE))
-    if not keys:
-        return None
-    if keys > 1:
-        unreadable.append("amends_duplicate")
-        return None
-    raw = _field(front, "amends")
-    if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
-        return int(raw)
-    unreadable.append("amends")
+class Token(NamedTuple):
+    """One `key: value` line of a frontmatter block (a scalar, or a `- key:`
+    list item). `val_start`/`val_end` are offsets in the text the tokens were
+    read from, around the stripped value on that same line; `cont` is the first
+    line of a deeper-indented continuation (stripped), only looked for when the
+    same-line value is empty or a comment."""
+    line_no: int
+    ind: str
+    col: int
+    dash: bool
+    key: str
+    rest: str
+    val_start: int
+    val_end: int
+    cont: str | None
+
+    @property
+    def at_col0(self) -> bool:
+        return not self.ind and not self.dash
+
+
+_INDENT_RE = re.compile(r"[^\S\n]*")
+
+
+def _continuation(lines: list[str], i: int, col: int) -> str | None:
+    """The first non-blank line after line `i`, stripped, when it is indented
+    deeper than `col`; None when it is not (the key is then empty)."""
+    for line in lines[i + 1:]:
+        if line.strip():
+            deeper = len(_INDENT_RE.match(line).group().expandtabs(_TAB_COLUMNS)) > col
+            return line.strip() if deeper else None
     return None
 
 
-def _amends_raw(front: str) -> tuple[str, ...]:
-    """The text after every `amends:` key, as written. Only called for an
-    `amends` that _amends could not read, so it is the value to write back."""
-    return tuple(m.strip() for m in re.findall(r"^[ \t]*amends:(.*)$", front, re.MULTILINE))
+def _tokens(front: str, base: int = 0) -> list[Token]:
+    out: list[Token] = []
+    lines = front.split("\n")
+    pos = 0
+    for i, line in enumerate(lines):
+        m = _KEY_LINE_RE.fullmatch(line)
+        if m:
+            rest = m["rest"]
+            value = rest.strip()
+            val_start = base + pos + m.start("rest") + (len(rest) - len(rest.lstrip()))
+            col = len(m["ind"].expandtabs(_TAB_COLUMNS))
+            cont = (_continuation(lines, i, col)
+                    if not value or value.startswith("#") else None)
+            out.append(Token(i, m["ind"], col, bool(m["dash"]), m["key"], rest,
+                             val_start, val_start + len(value), cont))
+        pos += len(line) + 1
+    return out
 
 
-def _act_scalar(front: str, name: str) -> str:
-    """The value of the first column-0 `promotion_act` / `promotion_receipt`
-    line, read through ACT_LINE_RE and given the same comment strip and unquote
-    every scalar gets. Empty when there is none or the value is empty."""
-    for m in ACT_LINE_RE.finditer(front):
-        if f"promotion_{m.group(1)}" == name:
-            return _unquote(_strip_inline_comment(m.group(2)))
-    return ""
+class Frontmatter(NamedTuple):
+    """Where the frontmatter block sits in a scar file's text."""
+    start: int
+    end: int
+    body_start: int
 
 
-def _int_or_none(raw: str) -> int | None:
-    """A non-negative int, or None when absent/unparseable. An unparseable
-    value must NOT become 0: 0 means "never escalate", so coercing garbage to
-    it would silently disarm the trigger the author was trying to set. None
-    falls back to the per-type default, which is the loud path."""
-    if not raw:
+def frontmatter_bounds(text: str) -> Frontmatter | None:
+    """The span of the frontmatter block, None when the text has none. The ONE
+    boundary rule: the first line that starts with `---` closes the block, so
+    `---x` and `----` close it too, for the parser and for everyone who asks."""
+    m = _FRONTMATTER_RE.match(text)
+    return Frontmatter(m.start(1), m.end(1), m.start(2)) if m else None
+
+
+def split_frontmatter(text: str) -> tuple[str, str] | None:
+    """(frontmatter, body) of a scar file's text, None when it has no block."""
+    b = frontmatter_bounds(text)
+    return None if b is None else (text[b.start:b.end], text[b.body_start:])
+
+
+def frontmatter_tokens(text: str) -> list[Token]:
+    """Every key line of the frontmatter, offsets taken in `text`."""
+    b = frontmatter_bounds(text)
+    return [] if b is None else _tokens(text[b.start:b.end], b.start)
+
+
+def has_key(text: str, key: str) -> bool:
+    """Is `key` written as a scalar in the frontmatter, whatever its value?"""
+    return any(t.key == key and not t.dash for t in frontmatter_tokens(text))
+
+
+def has_flow_anchors(text: str) -> bool:
+    """`anchors: [...]` on the key line (#344). A trailing comment is no value."""
+    for t in frontmatter_tokens(text):
+        if t.at_col0 and t.key == "anchors":
+            tail = t.rest.lstrip(" \t")
+            if tail and not tail[0].isspace() and tail[0] != "#":
+                return True
+    return False
+
+
+def anchor_block_kinds(text: str) -> list[str]:
+    """The `- kind:` names written inside the `anchors:` block, in order (#344).
+    The block is every indented or blank line after the first `anchors:` line."""
+    b = frontmatter_bounds(text)
+    if b is None:
+        return []
+    lines = text[b.start:b.end].split("\n")
+    start = next((i for i, line in enumerate(lines) if line.startswith("anchors:")), None)
+    kinds: list[str] = []
+    for line in lines[start + 1:] if start is not None else ():
+        if line and line[0] not in " \t":
+            break
+        m = _KEY_LINE_RE.fullmatch(line)
+        if m and m["dash"] and all(c == "_" or "a" <= c <= "z" for c in m["key"]):
+            kinds.append(m["key"])
+    return kinds
+
+
+def _value(tok: Token, strip_comment: bool = True, unquote: bool = True) -> str:
+    """The value a key line holds: the same-line text, else the first deeper
+    continuation line, comment-stripped (when the field reads comments) and
+    unquoted. Empty means the key is present with nothing readable in it."""
+    text = tok.rest.strip()
+    if strip_comment and text.startswith("#"):
+        text = ""  # a comment is not a value, and the key may continue below
+    if not text and tok.cont is not None:
+        text = tok.cont
+        if strip_comment and text.startswith("#"):
+            text = ""
+    if strip_comment:
+        text = _strip_inline_comment(text)
+    return _unquote(text) if unquote else text
+
+
+_EVIDENCE_KINDS = ("commit", "pr", "issue", "incident", "note", "url")
+
+
+class _Reader:
+    """One parse's view of the tokens: the first scalar per key (a duplicate
+    key stays first-wins, as released), every list item in file order, the
+    column-0 act lines, and the unreadable names collected so far."""
+
+    def __init__(self, tokens: list[Token]) -> None:
+        self.scalars: dict[str, list[Token]] = {}
+        self.col0: dict[str, Token] = {}
+        self.dashes: list[Token] = []
+        self.unreadable: list[str] = []
+        for t in tokens:
+            if t.dash:
+                self.dashes.append(t)
+                continue
+            self.scalars.setdefault(t.key, []).append(t)
+            if t.at_col0:
+                self.col0.setdefault(t.key, t)
+
+    def bad(self, name: str) -> None:
+        if name not in self.unreadable:
+            self.unreadable.append(name)
+
+    def scalar(self, key: str, default: str = "", field: str | None = None,
+               strip_comment: bool = True) -> str:
+        """The ONE read path for a scalar. Absent is `default`. Present but with
+        no readable value is "" and the field's name is recorded: never the
+        default, never the next line."""
+        toks = self.scalars.get(key)
+        if not toks:
+            return default
+        value = _value(toks[0], strip_comment)
+        if not value:
+            self.bad(field or key)
+        return value
+
+    def act(self, key: str) -> str:
+        """`promotion_act` / `promotion_receipt`: column 0 and nowhere else
+        (an indented line of that name belongs to whatever block holds it)."""
+        tok = self.col0.get(key)
+        if tok is None:
+            return ""
+        value = _value(tok)
+        if not value:
+            self.bad(key)
+        return value
+
+    def items(self, key: str, field: str, strip_comment: bool = True) -> list[str]:
+        """Every `- key: value` item, in order. An item with no readable value
+        is dropped and the list's name recorded."""
+        out = []
+        for t in self.dashes:
+            if t.key == key:
+                value = _value(t, strip_comment)
+                if value:
+                    out.append(value)
+                else:
+                    self.bad(field)
+        return out
+
+    def evidence(self) -> list[str]:
+        out = []
+        for t in self.dashes:
+            if t.key in _EVIDENCE_KINDS:
+                value = _value(t)
+                if value:
+                    out.append(f"{t.key}: {value}")
+                else:
+                    self.bad("evidence")
+        return out
+
+    def authors(self) -> list[str]:
+        toks = self.scalars.get("authors")
+        if not toks:
+            return []
+        raw = toks[0].rest.strip() or toks[0].cont or ""
+        items = _split_flow_list(raw) if raw else None
+        if items is None:
+            self.bad("authors")
+            return []
+        return items
+
+    def amends(self) -> int | None:
+        """The positive int in `amends:`. Absent is None. Present but anything
+        else (empty, 0, negative, 3.5, abc, [3]) is None AND "amends" is
+        unreadable, so the file stays an amendment that lint refuses instead of
+        becoming a new scar (missing key is not a value). Present on more than
+        one line is also unreadable: which one would win is a guess."""
+        toks = self.scalars.get("amends")
+        if not toks:
+            return None
+        if len(toks) > 1:
+            self.bad("amends_duplicate")
+            return None
+        raw = _value(toks[0], unquote=False)
+        if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
+            return int(raw)
+        self.bad("amends")
         return None
-    try:
-        value = int(raw)
-    except ValueError:
-        return None
-    return value if value >= 0 else None
+
+    def amends_raw(self) -> tuple[str, ...]:
+        """The text after every `amends:` key, as written, for a rewrite to
+        write back what it read (only used for an `amends` it could not read)."""
+        return tuple(t.rest.strip() for t in self.scalars.get("amends", [])
+                     if not t.ind.strip(" \t"))
+
+    def whole(self, key: str, field: str, convert, default=None):
+        """A scalar converted by `convert` (ValueError means malformed). Absent
+        is `default`; unreadable or malformed records `field` and is `default`."""
+        raw = self.scalar(key, field=field)
+        if not raw:
+            return default
+        try:
+            return convert(raw)
+        except ValueError:
+            self.bad(field)
+            return default
+
+
+def _non_negative_int(raw: str) -> int:
+    value = int(raw)
+    if value < 0:
+        raise ValueError(raw)
+    return value
 
 
 def parse_scar_text(text: str) -> Scar:
-    m = _FRONTMATTER_RE.match(text)
-    if not m:
+    split = split_frontmatter(text)
+    if split is None:
         raise ParseError("no YAML frontmatter (--- block), scar can never fire")
-    front, body = m.groups()
+    front, body = split
+    r = _Reader(_tokens(front))
 
-    try:
-        confidence = float(_scalar(front, "confidence", "0.5"))
-    except ValueError:
-        confidence = 0.5
-    raw_id = _scalar(front, "id")
-    try:
-        scar_id: int | None = int(raw_id) if raw_id else None
-    except ValueError:
-        scar_id = None
-
-    unreadable: list[str] = []
-    authors = _flow_list(front, "authors", unreadable)
-    amends = _amends(front, unreadable)
-
-    # Evidence values get the same inline-comment strip as scalar fields (#69,
-    # #144): the template documents evidence lines WITH trailing comments, and
-    # an unstripped comment silently voids the receipt downstream (a commit SHA
-    # with a comment fails _commit_shas' regex, hiding it from the
-    # unreachable-evidence check). Quoted values keep their '#'.
-    evidence = [f"{m1.group(1)}: {_unquote(_strip_inline_comment(m1.group(2)).strip())}"
-                for m1 in re.finditer(
-        r"^\s*-\s*(commit|pr|issue|incident|note|url):\s*(.+)\s*$", front, re.MULTILINE)]
+    authors = r.authors()
+    amends = r.amends()
+    confidence = r.whole("confidence", "confidence", float, 0.5)
 
     return Scar(
-        type=_scalar(front, "type", "deadend"),
-        title=_scalar(front, "title", strip_comment=False),
-        id=scar_id,
-        severity=_scalar(front, "severity", "medium"),
+        type=r.scalar("type", "deadend"),
+        title=r.scalar("title", strip_comment=False),
+        id=r.whole("id", "id", int),
+        severity=r.scalar("severity", "medium"),
         confidence=confidence,
-        created=_scalar(front, "created"),
+        created=r.scalar("created"),
         authors=authors,
-        unreadable_fields=unreadable,
-        promoted_by=_scalar(front, "promoted_by"),
-        promoted_by_source=_scalar(front, "promoted_by_source") or None,
-        promotion_act=_act_scalar(front, "promotion_act"),
-        promotion_receipt=_act_scalar(front, "promotion_receipt"),
-        promoted_from=_scalar(front, "promoted_from"),
-        path_anchors=[_unquote(_strip_inline_comment(p))
-                      for p in re.findall(r"^\s*-\s*path:\s*(.+?)\s*$", front, re.MULTILINE)],
-        pattern_anchors=[_unquote(p.strip())
-                         for p in re.findall(r"^\s*-\s*pattern:\s*(.+?)\s*$", front, re.MULTILINE)],
-        symbol_anchors=[_unquote(_strip_inline_comment(s))
-                        for s in re.findall(r"^\s*-\s*symbol:\s*(.+?)\s*$", front, re.MULTILINE)],
-        # Raw-regex contract, same as pattern/violation: wrapper quotes
-        # removed, nothing un-escaped. Single-quote wrappers removed too so
-        # the silently-dead single-quoted trap (daimon 0021) cannot recur.
-        command_anchors=[_unquote(c.strip())
-                         for c in re.findall(r"^\s*-\s*command:\s*(.+?)\s*$", front, re.MULTILINE)],
-        evidence=evidence,
-        expires_condition=_scalar(front, "condition"),
-        review_after=_scalar(front, "review_after"),
-        # NOT a prefix collision with review_after: _field anchors on
-        # "<name>:", and the line "review_after_firings: 10" has '_' where
-        # review_after's rule needs ':'. Both directions are pinned by test,
-        # because a silent cross-match here would either void the date
-        # trigger or the count trigger with no error anywhere (#69 class).
-        review_after_firings=_int_or_none(_scalar(front, "review_after_firings")),
+        unreadable_fields=r.unreadable,
+        promoted_by=r.scalar("promoted_by"),
+        promoted_by_source=r.scalar("promoted_by_source") or None,
+        promotion_act=r.act("promotion_act"),
+        promotion_receipt=r.act("promotion_receipt"),
+        promoted_from=r.scalar("promoted_from"),
+        path_anchors=r.items("path", "path_anchors"),
+        # Raw-regex contract for pattern and command, same as violation: wrapper
+        # quotes removed, nothing un-escaped, and a '#' is data. Single-quote
+        # wrappers removed too so the silently-dead single-quoted trap (daimon
+        # 0021) cannot recur.
+        pattern_anchors=r.items("pattern", "pattern_anchors", strip_comment=False),
+        symbol_anchors=r.items("symbol", "symbol_anchors"),
+        command_anchors=r.items("command", "command_anchors", strip_comment=False),
+        # Evidence values get the same inline-comment strip as scalar fields (#69,
+        # #144): the template documents evidence lines WITH trailing comments, and
+        # an unstripped comment silently voids the receipt downstream. Quoted
+        # values keep their '#'.
+        evidence=r.evidence(),
+        expires_condition=r.scalar("condition", field="expires_condition"),
+        review_after=r.scalar("review_after"),
+        # NOT a prefix collision with review_after: a key is its whole name up
+        # to the colon, so "review_after_firings: 10" is not review_after.
+        # Absent is None, which is NOT 0 (0 is an explicit "never escalate");
+        # malformed is unreadable, never coerced to 0.
+        review_after_firings=r.whole("review_after_firings", "review_after_firings",
+                                     _non_negative_int),
         # Matched-pair removal, same as pattern/command/condition (#202): a
         # single-quoted violation value must not keep its wrapper attached
         # (silently-dead tripwire, #200), and a value with edge quotes of its
         # own must not lose them.
-        violation=_scalar(front, "violation"),
-        # Same raw-regex contract as violation (#205): wrapper quotes removed,
-        # nothing un-escaped. Only meaningful on archived scars, but parsed
-        # unconditionally so a promote/archive round-trip cannot drop it (#4).
-        revives_if=_scalar(front, "revives_if"),
-        status=_scalar(front, "status", "active"),
+        violation=r.scalar("violation"),
+        # Same raw-regex contract as violation (#205). Parsed unconditionally so
+        # a promote/archive round-trip cannot drop it (#4).
+        revives_if=r.scalar("revives_if"),
+        status=r.scalar("status", "active"),
         body=body.strip(),
         amends=amends,
-        amends_base=_scalar(front, "amends_base"),
-        amends_raw=_amends_raw(front) if amends is None else (),
+        amends_base=r.scalar("amends_base"),
+        amends_raw=r.amends_raw() if amends is None else (),
     )

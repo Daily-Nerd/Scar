@@ -47,6 +47,33 @@ def test_corpus_is_deterministic(cases):
     assert "base" in ids
 
 
+def test_numeric_field_with_non_numeric_text_is_never_preserve(cases):
+    """#532 finding 6: the labeler, not the case, decides. `id:` over `CONT`
+    is a malformed number whatever the indentation."""
+    assert corpus.numeric_text_is_bad("id:\n    CONT\n")
+    assert corpus.numeric_text_is_bad("confidence:\u00a0high\n")
+    assert corpus.numeric_text_is_bad("expires:\n  review_after_firings: -1\n")
+    assert not corpus.numeric_text_is_bad("id: 7\nconfidence: 0.8\n")
+    assert not corpus.numeric_text_is_bad("confidence:\n  0.5\n")  # numeric continuation
+    assert not corpus.numeric_text_is_bad("id:\nstatus: active\n")  # empty, not malformed
+    assert not corpus.numeric_text_is_bad("id: # x\n")  # comment_only, another class
+    bad = [c.case_id for c in cases
+           if c.cls.startswith("preserve:") and corpus.numeric_text_is_bad(c.text)]
+    assert bad == []
+    assert any(c.case_id == "id:empty:c_sp4" and c.cls == "change:bad_number" for c in cases)
+
+
+def test_rewrite_rule_exception_may_become_a_refusal():
+    ok = compare.rewrite_outcome_ok
+    assert ok("ok:abc", "ok:abc")
+    assert ok("EXC:UnrecordedRewrite", "EXC:UnreadableValue")  # exception -> refusal
+    assert ok("EXC:UnreadableValue", "EXC:UnreadableValue")
+    assert not ok("EXC:UnrecordedRewrite", "ok:abc")  # exception -> ok
+    assert not ok("ok:abc", "EXC:UnreadableValue")  # ok -> refusal
+    assert not ok("EXC:UnrecordedRewrite", "EXC:OSError")  # another exception
+    assert not ok("ok:abc", "ok:def")
+
+
 def test_snapshot_not_stale(cases, loaded):
     assert compare.stale(cases, loaded) == [], "snapshot stale"
 
@@ -63,15 +90,11 @@ def test_preserve_classes_have_zero_diffs(cases, loaded, current):
     assert bad == []
 
 
-def test_allow_list_is_empty_while_the_reader_is_unchanged():
-    assert allow.ALLOW == []
-
-
 def test_allow_list_rules_enforced(cases, loaded, current):
     diffs = compare.diff(cases, loaded, current)
-    assert diffs == []
+    assert compare.check(diffs, allow.ALLOW, cases) == []
     # an entry that matches nothing is unused
-    unused = compare.check(diffs, [("change:*", "fires", "fake")], cases)
+    unused = compare.check(diffs, [("change:*", "no_such_aspect", "fake")], cases)
     assert any("unused" in p for p in unused)
     # an entry that could match a preserve class is refused
     on_preserve = compare.check(diffs, [("preserve:continuation", "fires", "fake")], cases)
@@ -93,14 +116,14 @@ def test_harness_catches_a_changed_reader(cases, loaded, monkeypatch):
     """Teeth: alter one reader field and the parity check must report it."""
     from scar import model
 
-    real = model._field
+    real = model._Reader.scalar
 
-    def mutated(front, name, default="", strip_comment=True):
-        if name == "severity":
+    def mutated(self, key, *args, **kwargs):
+        if key == "severity":
             return "low"
-        return real(front, name, default, strip_comment)
+        return real(self, key, *args, **kwargs)
 
-    monkeypatch.setattr(model, "_field", mutated)
+    monkeypatch.setattr(model._Reader, "scalar", mutated)
     subset = [c for c in cases if c.cls.startswith("preserve:")][:25]
     with tempfile.TemporaryDirectory() as tmp:
         got = observe.observe_all(subset, loaded["header"]["fields"], Path(tmp))

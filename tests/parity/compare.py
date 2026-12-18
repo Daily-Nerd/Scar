@@ -13,6 +13,17 @@ class Diff(NamedTuple):
     new: Any
 
 
+REFUSAL = "EXC:UnreadableValue"
+
+
+def rewrite_outcome_ok(old: str, new: str) -> bool:
+    """The one rule of the `rewrite` aspect (criterion 4): a 0.40.0 rewrite that
+    raised may become the documented clean refusal (UnreadableValue); every
+    other outcome must match exactly. An exception that becomes `ok`, or an
+    `ok` that becomes a refusal, is a diff and needs an allow entry."""
+    return old == new or (old.startswith("EXC:") and new == REFUSAL)
+
+
 def text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
@@ -52,6 +63,7 @@ def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
                          if isinstance(base_now, dict) else None)
             new_parsed = keep if c.case_id == "base" else (
                 {k: v for k, v in keep.items() if base_keep is None or base_keep.get(k) != v})
+        rewrite_ok = rewrite_outcome_ok(old["rewrite"], new["rewrite"])
         pairs = {
             "parsed": (old["parsed"], new_parsed),
             "hash": (old["hash"], new["hash"]),
@@ -59,7 +71,8 @@ def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
             "fires": (old["fires"], new["fires"]),
             "rewrite": (old["rewrite"], new["rewrite"]),
         }
-        out += [Diff(c.case_id, a, o, n) for a, (o, n) in pairs.items() if o != n]
+        out += [Diff(c.case_id, a, o, n) for a, (o, n) in pairs.items()
+                if o != n and not (a == "rewrite" and rewrite_ok)]
     return out
 
 

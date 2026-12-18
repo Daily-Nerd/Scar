@@ -17,13 +17,13 @@ for each scar, as the profile requires, never reused from a previous one.
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Sequence
 from pathlib import Path
 
 from . import config, presence
 from .record import act_matches_record, promoted_record, promotion_subject, record_hash
-from .model import (_FRONTMATTER_RE, ACT_LINE_RE, ParseError, Scar, parse_scar_text, unsignable_reason)
+from .model import (ACT_LINE_RE, ParseError, Scar, frontmatter_bounds, frontmatter_tokens,
+                    parse_scar_text, unsignable_reason)
 from .store import (PreparedAmendment, PreparedPromotion, ScarStore, UnreadableScars,
                     read_scar_text, write_active_scar)
 
@@ -182,9 +182,6 @@ def promote_one(store: ScarStore, prepared: PreparedPromotion, org: str) -> Path
             f"written: {name} is unchanged.", touch_spent=True) from None
 
 
-_ANCHORS_LINE_RE = re.compile(r"^anchors:")
-
-
 def with_act(text: str, act: str, receipt: str) -> str:
     """`text` with its `promotion_act` and `promotion_receipt` lines set, and
     every other byte as it was. A surgical edit of the frontmatter, never a
@@ -196,20 +193,20 @@ def with_act(text: str, act: str, receipt: str) -> str:
     before `anchors:` (where Scar.to_text writes them), else at the end of the
     frontmatter. The body is never read as frontmatter. The line ending of the
     file is kept."""
-    m = _FRONTMATTER_RE.match(text)
-    if m is None:
+    bounds = frontmatter_bounds(text)
+    if bounds is None:
         raise ValueError("no frontmatter to put the act in")
     eol = "\r" if text.startswith("---\r\n") else ""
-    lines = text[m.start(1):m.end(1)].split("\n")
+    lines = text[bounds.start:bounds.end].split("\n")
     first = next((i for i, line in enumerate(lines) if ACT_LINE_RE.match(line)), None)
     if first is None:
-        first = next((i for i, line in enumerate(lines) if _ANCHORS_LINE_RE.match(line)),
-                     len(lines))
+        first = next((t.line_no for t in frontmatter_tokens(text)
+                      if t.at_col0 and t.key == "anchors"), len(lines))
     kept_before = sum(1 for line in lines[:first] if not ACT_LINE_RE.match(line))
     lines = [line for line in lines if not ACT_LINE_RE.match(line)]
     lines[kept_before:kept_before] = [f"promotion_act: {act}{eol}",
                                       f"promotion_receipt: {receipt}{eol}"]
-    return text[:m.start(1)] + "\n".join(lines) + text[m.end(1):]
+    return text[:bounds.start] + "\n".join(lines) + text[bounds.end:]
 
 
 def resign_target(store: ScarStore, scar_id: int) -> tuple[Path, Scar]:

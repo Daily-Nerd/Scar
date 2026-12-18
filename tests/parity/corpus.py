@@ -99,6 +99,53 @@ def _empty_class(key_line: str, cont: list[str]) -> str:
     return "change:empty_key"
 
 
+# Fields read as a number, and what makes the text one. A case that puts text
+# in one of them which is not that number is #532 finding 6 whatever the
+# indentation, so it is never a `preserve:*` shape (B1 labeled by geometry only).
+def _int(v: str) -> bool:
+    try:
+        int(v)
+        return True
+    except ValueError:
+        return False
+
+
+def _non_negative_int(v: str) -> bool:
+    return _int(v) and int(v) >= 0
+
+
+def _float(v: str) -> bool:
+    try:
+        float(v)
+        return True
+    except ValueError:
+        return False
+
+
+NUMERIC_FIELDS = {"id": _int, "confidence": _float, "review_after_firings": _non_negative_int}
+
+
+def numeric_text_is_bad(text: str) -> bool:
+    """True when the first line of a numeric field holds a value (on its own
+    line, or on a deeper continuation line) that is not that number. Empty
+    values and comments are other classes (empty_key, comment_only)."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        key, sep, rest = line.strip().partition(":")
+        check = NUMERIC_FIELDS.get(key)
+        if not sep or check is None or line.lstrip().startswith("-"):
+            continue
+        value = rest.strip()
+        if not value or value.startswith("#"):
+            nxt = next((j for j in lines[i + 1:] if j.strip()), None)
+            if nxt is None or _col(nxt) <= _col(line):
+                continue
+            value = nxt.strip()
+        if not (value.startswith(("#", '"', "'")) or check(value)):
+            return True
+    return False
+
+
 def build_cases() -> list[Case]:
     out: list[Case] = []
     seen: set[str] = set()
@@ -108,6 +155,8 @@ def build_cases() -> list[Case]:
         if text in seen:
             return
         assert cls.split(":", 1)[0] in ("preserve", "change"), cls
+        if cls.startswith("preserve:") and numeric_text_is_bad(text):
+            cls = "change:bad_number"
         seen.add(text)
         out.append(Case(case_id, cls, text))
 

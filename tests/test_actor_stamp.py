@@ -60,7 +60,7 @@ def test_unresolved_actor_is_still_stamped():
 def test_hostile_name_cannot_break_the_note():
     out = stamp_note("note: x", Actor('A "b" (c) # d\ne', "explicit"))
     assert "\n" not in out and has_stamp(out)
-    assert parse_scar_text(Scar(id=1, evidence=[out]).to_text()).evidence == [out]
+    assert parse_scar_text(Scar(id=1, title="T", evidence=[out]).to_text()).evidence == [out]
 
 
 def test_note_safe_blocks_forged_stamp():
@@ -261,7 +261,7 @@ def test_a_note_with_an_issue_ref_survives_a_reparse():
     """' #99' reads as an inline comment; the note, and the stamp at its end,
     must not be cut off the next time the file is read."""
     note = stamp_note("note: orphaned 2026-12-01: module deleted in #99 [x]", ANA)
-    back = parse_scar_text(Scar(id=1, evidence=[note]).to_text()).evidence
+    back = parse_scar_text(Scar(id=1, title="T", evidence=[note]).to_text()).evidence
     assert back == [note] and has_stamp(back[0])
 
 
