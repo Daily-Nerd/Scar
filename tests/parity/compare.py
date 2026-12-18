@@ -19,6 +19,13 @@ class Diff(NamedTuple):
     # An allow-list class a content rule gives THIS diff (never the case): see
     # corpus.dropped_on_rewrite. Empty means the case's own class applies.
     label: str = ""
+    # What the difference is made of, for the scope check: for `parsed` the Scar
+    # fields that differ plus which unreadable names were added or removed, for
+    # `lint` the messages that appear on one side only. Empty for other aspects.
+    parts: tuple = ()
+    # For `parsed`: every field of the new observation, not only its difference
+    # from the base case (the scope check needs the value a field holds).
+    full: Any = None
 
 
 REFUSAL = "EXC:UnreadableValue"
@@ -52,6 +59,25 @@ def stale(cases, loaded) -> list[str]:
     return problems
 
 
+_MISSING = object()
+
+
+def _parsed_parts(old, new) -> tuple:
+    """Fields that differ between two stored `parsed` values (each is the diff
+    against its own base, so a missing key means "same as the base"; the base
+    case itself must match, so both bases agree). Plus `unreadable_fields:name`
+    for every name added or removed. A non-dict (ParseError) differs wholesale."""
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return ("<parse>",)
+    parts = []
+    for k in sorted(set(old) | set(new)):
+        if old.get(k, _MISSING) != new.get(k, _MISSING):
+            parts.append(k)
+    on, nn = set(old.get("unreadable_fields", [])), set(new.get("unreadable_fields", []))
+    parts += [f"unreadable_fields:{n}" for n in sorted(on ^ nn)]
+    return tuple(parts)
+
+
 def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
     """Every aspect of every case where `current` differs from the snapshot.
     `parsed` is compared as a diff against the base case, on the snapshot's
@@ -63,6 +89,8 @@ def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
     for c in cases:
         old, new = snap[c.case_id], current[c.case_id]
         new_parsed = new["parsed"]
+        full = ({k: v for k, v in new_parsed.items() if k in fields}
+                if isinstance(new_parsed, dict) else None)
         if isinstance(new_parsed, dict):
             # the base case is stored whole, every other case as its diff
             # against the base (observe.parsed_diff is the one definition)
@@ -80,16 +108,64 @@ def diff(cases, loaded, current: dict[str, dict]) -> list[Diff]:
             "rewrite": (old["rewrite"], new["rewrite"]),
         }
         label = corpus.DROPPED_ON_REWRITE if corpus.dropped_on_rewrite(old) else ""
-        out += [Diff(c.case_id, a, o, n, label if a == "rewrite" else "")
-                for a, (o, n) in pairs.items()
-                if o != n and not (a == "rewrite" and rewrite_ok)]
+        for a, (o, n) in pairs.items():
+            if o == n or (a == "rewrite" and rewrite_ok):
+                continue
+            if a == "parsed":
+                parts = _parsed_parts(o, n)
+            elif a == "lint":
+                parts = tuple(sorted(set(o) ^ set(n)))
+            else:
+                parts = ()
+            out.append(Diff(c.case_id, a, o, n, label if a == "rewrite" else "", parts,
+                            full if a == "parsed" else None))
     return out
+
+
+def scope_problems(d: Diff, case) -> list[str]:
+    """Why a diff of a `change:*` case is wider than its construction says.
+    Targets are the Scar fields the case's mutation aims at (corpus); the
+    dependence of each aspect on a target field is the documented one
+    (corpus.RECORDED_FIELDS, FIRING_FIELDS, LINT_WORDS). A diff carrying the
+    content-rule label (dropped_on_rewrite) is judged by that rule instead."""
+    if d.label or not case.cls.startswith("change:"):
+        return []
+    t = set(case.targets)
+    why = f"{d.case_id} [{case.cls}] {d.aspect} outside targets {sorted(t)}"
+    if d.aspect == "parsed":
+        stray = [p for p in d.parts if p != "unreadable_fields"
+                 and not p.startswith("unreadable_fields:") and p not in t]
+        stray += [p for p in d.parts if p.startswith("unreadable_fields:")
+                  and p.split(":", 1)[1] not in t]
+        # a target that changed must have been recorded unreadable (SPEC contract:
+        # a present key with nothing readable is recorded, never read as a value),
+        # and a plain-text one then holds the empty value
+        old_unreadable = set(d.old.get("unreadable_fields", [])) if isinstance(d.old, dict) else set()
+        new_unreadable = set(d.new.get("unreadable_fields", [])) if isinstance(d.new, dict) else set()
+        for f in (p for p in d.parts if p in t):
+            if f not in new_unreadable and f not in old_unreadable:
+                stray.append(f"{f} changed but is not recorded unreadable")
+        for f in new_unreadable & t & set(corpus.EMPTY_TEXT_FIELDS):
+            held = (d.full or {}).get(f)
+            if f not in old_unreadable and held not in ("", None):
+                stray.append(f"{f} unreadable but holds {held!r}")
+        return [f"{why}: {stray}"] if stray else []
+    if d.aspect == "hash":
+        return [] if t & set(corpus.RECORDED_FIELDS) else [why]
+    if d.aspect == "fires":
+        return [] if t & set(corpus.FIRING_FIELDS) else [why]
+    if d.aspect == "lint":
+        words = [w.lower() for f in t for w in corpus.lint_words(f)]
+        stray = [m for m in d.parts if not any(w in m.lower() for w in words)]
+        return [f"{why}: {stray}"] if stray else []
+    return []  # rewrite: refused or not, any target field is enough
 
 
 def check(diffs, allow, cases) -> list[str]:
     """Problems with a diff set under an allow-list ([] means it passes)."""
     problems = []
     classes = {c.case_id: c.cls for c in cases}
+    by_id = {c.case_id: c for c in cases}
     preserve = sorted({c.cls for c in cases if c.cls.startswith("preserve:")})
     used = [False] * len(allow)
     for i, (glob, _aspect, reason) in enumerate(allow):
@@ -107,6 +183,8 @@ def check(diffs, allow, cases) -> list[str]:
         if not match:
             problems.append(f"diff not allowed: {d.case_id} [{cls}] {d.aspect}: "
                             f"{d.old!r} -> {d.new!r}")
+        else:
+            problems += scope_problems(d, by_id[d.case_id])
     for i, (glob, aspect, _r) in enumerate(allow):
         if not used[i]:
             problems.append(f"allow entry unused: ({glob!r}, {aspect!r})")

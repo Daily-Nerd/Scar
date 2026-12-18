@@ -4,6 +4,7 @@ The snapshot was produced by the PyPI wheel, never by this checkout (see
 tests/parity/snapshot.py). Every observable aspect of every corpus case must
 equal the snapshot unless an allow-list entry names the diff and a reason.
 """
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -47,20 +48,58 @@ def test_corpus_is_deterministic(cases):
     assert "base" in ids
 
 
-def test_numeric_field_with_non_numeric_text_is_never_preserve(cases):
-    """#532 finding 6: the labeler, not the case, decides. `id:` over `CONT`
-    is a malformed number whatever the indentation."""
-    assert corpus.numeric_text_is_bad("id:\n    CONT\n")
-    assert corpus.numeric_text_is_bad("confidence:\u00a0high\n")
-    assert corpus.numeric_text_is_bad("expires:\n  review_after_firings: -1\n")
-    assert not corpus.numeric_text_is_bad("id: 7\nconfidence: 0.8\n")
-    assert not corpus.numeric_text_is_bad("confidence:\n  0.5\n")  # numeric continuation
-    assert not corpus.numeric_text_is_bad("id:\nstatus: active\n")  # empty, not malformed
-    assert not corpus.numeric_text_is_bad("id: # x\n")  # comment_only, another class
-    bad = [c.case_id for c in cases
-           if c.cls.startswith("preserve:") and corpus.numeric_text_is_bad(c.text)]
-    assert bad == []
-    assert any(c.case_id == "id:empty:c_sp4" and c.cls == "change:bad_number" for c in cases)
+def test_corpus_labels_do_not_come_from_the_reader(cases, loaded):
+    """The corpus is stdlib only and never imports `scar`, so no label can be
+    computed by the code under test; every case carries the fields it aims at."""
+    import re
+
+    src = (Path(__file__).resolve().parent / "parity" / "corpus.py").read_text(encoding="utf-8")
+    assert not re.search(r"^\s*(from|import)\s+scar\b", src, re.MULTILINE)
+    fields = set(loaded["header"]["fields"])
+    for c in cases:
+        if c.cls.startswith("change:"):
+            assert c.targets and set(c.targets) <= fields, c.case_id
+        else:
+            assert c.targets == (), c.case_id
+
+
+def test_number_field_with_text_that_is_not_a_number_is_never_preserve(cases):
+    """#532 finding 6: a number key over `CONT` or `high` is a malformed number
+    whatever the indentation, a rule of the corpus and not of the reader."""
+    by_id = {c.case_id: c for c in cases}
+    for name in corpus.NUMERIC:
+        assert by_id[f"{name}:empty:c_sp4"].cls == "change:bad_number"
+        assert by_id[f"{name}:nbspv:c_none"].cls == "change:bad_number"
+        assert by_id[f"{name}:empty:c_none"].cls == "change:empty_key"
+        assert by_id[f"{name}:valplus_sp4"].cls == "preserve:valplus"
+    assert by_id["confidence_empty_then_deeper"].cls == "preserve:continuation"  # `0.5`
+
+
+def test_continuation_table_is_total_and_hand_written(cases):
+    for kind in ("c0", "d2", "i2"):
+        for cn in ("c_none", "c_sp4", "c_sp1", "c_sp2", "c_tab", "c_mixed",
+                   "c_blank_sp4", "c_blank_ws", "c_same"):
+            assert corpus.CONT_OUTCOME[(kind, cn)] in ("empty", "continuation")
+    # the rule, spot-checked against YAML: deeper than the key line, tab = 8
+    assert corpus.CONT_OUTCOME[("c0", "c_sp1")] == "continuation"
+    assert corpus.CONT_OUTCOME[("d2", "c_sp2")] == "empty"
+    assert corpus.CONT_OUTCOME[("d2", "c_tab")] == "continuation"
+    assert corpus.CONT_OUTCOME[("c0", "c_same")] == "empty"
+
+
+def test_comment_strip_set_is_what_the_release_did(cases, loaded):
+    """STRIPS_COMMENT is a fact about 0.40.0, re-derived here from the snapshot:
+    a key whose `value  # x` case has no `# x` left in what it read strips the
+    note; title, pattern and command keep it."""
+    derived = {n for n, _ in corpus.BASE if n not in corpus.CONTAINERS
+               and "# x" not in json.dumps(loaded["cases"][f"{n}:trail_cmt"]["parsed"])}
+    assert derived == set(corpus.STRIPS_COMMENT), sorted(derived ^ set(corpus.STRIPS_COMMENT))
+    assert {"title", "pattern", "command"}.isdisjoint(derived)
+    # `key: # x` is empty only for a scalar that strips the note (owner ruling)
+    for n in derived - set(corpus.LIST_NAMES):
+        assert corpus.comment_only_class(n) == "change:comment_only"
+    for n in ("title", "pattern", "command") + corpus.LIST_NAMES:
+        assert corpus.comment_only_class(n) == "preserve:comment_data"
 
 
 def test_rewrite_rule_exception_may_become_a_refusal():
@@ -167,3 +206,78 @@ def test_harness_catches_a_changed_reader(cases, loaded, monkeypatch):
     assert diffs, "the harness did not notice a changed reader"
     assert any(d.aspect == "parsed" for d in diffs)
     assert compare.check(diffs, [], subset), "unallowed diffs must fail the check"
+
+
+@pytest.fixture(scope="module")
+def baseline(cases, loaded, current):
+    return compare.check(compare.diff(cases, loaded, current), allow.ALLOW, cases)
+
+
+def _problems_with(cases, loaded, patch=None):
+    """compare.check over the whole corpus, optionally with `patch(model)` applied."""
+    from scar import model
+
+    real = model.parse_scar_text
+    try:
+        if patch is not None:
+            model.parse_scar_text = patch(real)
+        with tempfile.TemporaryDirectory() as tmp:
+            got = observe.observe_all(cases, loaded["header"]["fields"], Path(tmp))
+    finally:
+        model.parse_scar_text = real
+    return compare.check(compare.diff(cases, loaded, got), allow.ALLOW, cases)
+
+
+def test_teeth_dropping_a_list_item_when_a_field_is_unreadable_fails(cases, loaded, baseline):
+    """The reviewer's injected regression: whenever any field is unreadable, the
+    last item of every list is dropped. Every class involved is allow-listed for
+    `parsed`, so only the per-case target scope can see it."""
+    def patch(real):
+        def parse(text):
+            scar = real(text)
+            if scar.unreadable_fields:
+                for name in ("path_anchors", "pattern_anchors", "symbol_anchors",
+                             "command_anchors", "evidence"):
+                    if getattr(scar, name):
+                        setattr(scar, name, getattr(scar, name)[:-1])
+            return scar
+        return parse
+
+    base = set(baseline)
+    injected = [p for p in _problems_with(cases, loaded, patch) if p not in base]
+    assert injected, "the harness did not notice a dropped list item"
+    assert any("outside targets" in p for p in injected), injected[:3]
+
+
+def test_teeth_a_wrong_field_changing_inside_a_change_case_fails(cases, loaded, baseline):
+    """A change case may change only its own target. Make another field change
+    whenever something is unreadable: the case's class allows `parsed` diffs, so
+    only the scope check can fail it."""
+    def patch(real):
+        def parse(text):
+            scar = real(text)
+            if scar.unreadable_fields:
+                scar.revives_if = "injected"
+                scar.confidence = 0.99
+            return scar
+        return parse
+
+    base = set(baseline)
+    injected = [p for p in _problems_with(cases, loaded, patch) if p not in base]
+    assert any("outside targets" in p and "confidence" in p for p in injected), injected[:3]
+
+
+def test_a_change_case_cannot_hold_a_default_or_the_next_line(cases, loaded, baseline):
+    """An unreadable plain-text field holds the empty value: a reader that fills
+    it with a default fails even though the class allows a `parsed` diff."""
+    def patch(real):
+        def parse(text):
+            scar = real(text)
+            if "severity" in scar.unreadable_fields:
+                scar.severity = "medium"
+            return scar
+        return parse
+
+    base = set(baseline)
+    injected = [p for p in _problems_with(cases, loaded, patch) if p not in base]
+    assert any("severity unreadable but holds" in p for p in injected), injected[:3]
