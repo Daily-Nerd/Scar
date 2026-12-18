@@ -64,6 +64,8 @@ scar skill install               # same detection, for the scar-authoring skill
 scar hook status                 # every host with the channel that serves it (settings, plugin, none)
 ```
 
+To answer from one repo's store while your working directory is elsewhere, put `--root` before the subcommand: `scar --root DIR check src/auth/`. It pins `DIR/.scars`, never searches upward, and refuses paths that resolve outside `DIR`. `scar check src/auth/ --overlap` also reports scars anchored inside a directory. Details are in SPEC section 9.14.
+
 `scar skill install` writes the scar-authoring skill, which teaches an agent to draft good candidates, to a native path for Claude Code, Codex, Cursor, opencode, or Windsurf. Claude Code is the one confirmed to load it; the others follow vendor documentation and are unverified. The [per-host table](https://daily-nerd.github.io/Scar/docs/agents#where-scar-skill-install-writes) says which is which.
 
 **Claude Code users:** the marketplace plugin ships the hooks and the scar-authoring skill together. `scar hook install` and `scar skill install` see the plugin and skip Claude unless you pass `--runtime claude --force`.
