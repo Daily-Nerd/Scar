@@ -10,8 +10,8 @@ old location alike.
 
 Phased move, nothing is copied or renamed: the bytes stay in the legacy folder
 (``~/.claude/scar-state``) for every version, and ``~/.scar/state`` is a symlink
-to it. An older CLI writing through the legacy path and a newer one writing
-through the link therefore write the same files. TODO(#538): the physical move
+to it. An older CLI and a newer one (which writes to the real folder and shows
+the link as its name) therefore write the same files. TODO(#538): the physical move
 happens once, in the release that drops support for older CLIs.
 """
 
@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import enum
 import os
-import secrets
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -96,9 +95,18 @@ def _ensure_link(legacy: Path, link: Path) -> Resolution:
     except OSError as exc:
         return Resolution(legacy, Status.HOME_BLOCKED, f"cannot create {link.parent}: {exc}")
     try:
-        st = os.lstat(link)
+        os.lstat(link)
     except FileNotFoundError:
         return _make_link(legacy, link)
+    except OSError as exc:
+        return Resolution(legacy, Status.HOME_BLOCKED, f"cannot read {link}: {exc}")
+    return _classify(legacy, link)
+
+
+def _classify(legacy: Path, link: Path) -> Resolution:
+    """What is at ``~/.scar/state`` when it is not the cheap exact match."""
+    try:
+        st = os.lstat(link)
     except OSError as exc:
         return Resolution(legacy, Status.HOME_BLOCKED, f"cannot read {link}: {exc}")
     if stat.S_ISLNK(st.st_mode):
@@ -114,26 +122,25 @@ def _ensure_link(legacy: Path, link: Path) -> Resolution:
 
 
 def _make_link(legacy: Path, link: Path) -> Resolution:
-    """Build the link under a temp name inside ``~/.scar`` and rename it over
-    the final name, so ``~/.scar/state`` is never missing-then-partial."""
-    tmp = link.parent / f".state-link-{os.getpid()}-{secrets.token_hex(4)}"
+    """One ``symlink`` onto the final name: atomic, so ``~/.scar/state`` is never
+    missing-then-partial, and it fails rather than overwrite anything that
+    appeared since the check. Whatever won the race is classified, not replaced."""
     try:
-        os.symlink(legacy, tmp, target_is_directory=True)
+        os.symlink(legacy, link, target_is_directory=True)
+    except FileExistsError:
+        return _classify(legacy, link)
     except (OSError, NotImplementedError) as exc:
         return Resolution(legacy, Status.NO_SYMLINK, f"cannot create a symlink: {exc}")
-    try:
-        os.replace(tmp, link)
-    except OSError as exc:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        return Resolution(legacy, Status.OCCUPIED, f"cannot place {link}: {exc}")
     return Resolution(link, Status.LINKED)
 
 
 def state_dir() -> Path:
-    return resolve().path
+    """The folder writers use. While ``~/.scar/state`` is linked that is the real
+    folder behind it, not the link: ``~/.scar/state`` is the name doctor and the
+    docs show, and a writer's ``mkdir(parents=True)`` through a dangling link
+    would fail where the real path just recreates the folder."""
+    res = resolve()
+    return legacy_state_dir() if res.status is Status.LINKED else res.path
 
 
 _STEPS = {

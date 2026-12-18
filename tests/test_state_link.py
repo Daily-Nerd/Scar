@@ -51,29 +51,80 @@ def test_state_dir_writes_land_in_the_legacy_folder(home):
     assert (_legacy(home) / "firing-log.jsonl").read_text() == "{}\n"
 
 
-def test_the_link_is_made_by_replacing_a_temp_link_never_in_place(home, monkeypatch):
-    """No instant where ~/.scar/state is missing or partial: the link is built
-    under another name inside ~/.scar, then renamed over the final name."""
-    real_symlink, real_replace = os.symlink, os.replace
-    seen = {}
+def test_the_link_is_made_in_one_atomic_symlink_call(home, monkeypatch):
+    """symlink() onto the final name is atomic: ~/.scar/state is never missing
+    then partial, and it refuses to overwrite anything already there."""
+    real = os.symlink
+    calls = []
 
     def symlink(src, dst, *a, **k):
-        assert Path(dst) != _new(home), "link created in place"
-        seen["tmp"] = Path(dst)
-        return real_symlink(src, dst, *a, **k)
-
-    def replace(src, dst):
-        assert Path(src) == seen["tmp"] and Path(dst) == _new(home)
-        assert os.path.islink(src) and os.readlink(src) == str(_legacy(home))
-        assert not os.path.lexists(dst)
-        seen["replaced"] = True
-        return real_replace(src, dst)
+        calls.append((Path(src), Path(dst)))
+        return real(src, dst, *a, **k)
 
     monkeypatch.setattr(os, "symlink", symlink)
-    monkeypatch.setattr(os, "replace", replace)
     assert state.resolve().status is state.Status.LINKED
-    assert seen["replaced"]
+    assert calls == [(_legacy(home), _new(home))]
     assert sorted(p.name for p in (home / ".scar").iterdir()) == ["state"]
+
+
+def test_a_foreign_link_planted_just_before_creation_is_never_overwritten(home, tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    real = os.symlink
+
+    def plant_then_symlink(src, dst, *a, **k):
+        real(elsewhere, dst)  # lands between the lstat and our symlink
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "symlink", plant_then_symlink)
+    res = state.resolve()
+    assert res.status is state.Status.FOREIGN_LINK
+    assert res.path == _legacy(home)
+    assert os.readlink(_new(home)) == str(elsewhere)
+
+
+def test_our_own_link_planted_just_before_creation_counts_as_linked(home, monkeypatch):
+    real = os.symlink
+
+    def racer_first(src, dst, *a, **k):
+        real(src, dst)  # another process won with the same link
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "symlink", racer_first)
+    assert state.resolve().status is state.Status.LINKED
+
+
+def test_a_real_folder_planted_just_before_creation_is_left_alone(home, monkeypatch):
+    real = os.symlink
+
+    def plant_dir(src, dst, *a, **k):
+        os.mkdir(dst)
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "symlink", plant_dir)
+    assert state.resolve().status is state.Status.OCCUPIED
+    assert os.path.isdir(_new(home)) and not os.path.islink(_new(home))
+
+
+def test_writes_survive_the_legacy_folder_being_deleted_by_hand(home):
+    """state_dir() hands writers the real folder, so their mkdir(parents)
+    recreates it; the link, a name only, points at it again."""
+    import shutil
+
+    d = state.state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(_legacy(home))
+    assert not _new(home).exists()  # dangling
+    d = state.state_dir()
+    d.mkdir(parents=True, exist_ok=True)  # what every writer does first
+    (d / "firing-log.jsonl").write_text("row\n")
+    assert (_new(home) / "firing-log.jsonl").read_text() == "row\n"
+    assert state.resolve().status is state.Status.LINKED
+
+
+def test_state_dir_is_the_real_folder_while_resolve_names_the_link(home):
+    assert state.resolve().path == _new(home)
+    assert state.state_dir() == _legacy(home)
 
 
 def test_an_existing_correct_link_is_accepted_as_is(home):
@@ -106,7 +157,9 @@ def test_steady_state_is_one_lstat_and_one_readlink_and_writes_nothing(home, mon
         monkeypatch.setattr(os, name, forbidden)
     for _ in range(1000):
         assert state.resolve().status is state.Status.LINKED
-    assert calls == {"lstat": 1000, "readlink": 1000}
+    for _ in range(1000):
+        assert state.state_dir() == _legacy(home)
+    assert calls == {"lstat": 2000, "readlink": 2000}
 
 
 def test_override_makes_no_filesystem_call_and_creates_no_link(home, tmp_path, monkeypatch):
