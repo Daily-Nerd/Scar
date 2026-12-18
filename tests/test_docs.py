@@ -1199,3 +1199,47 @@ def test_root_and_overlap_docs_have_no_em_dash_or_attribution():
     for path in (ROOT / "SPEC.md", ROOT / "README.md", SITE / "docs" / "quickstart.md"):
         text = _spec_section_9_14() if path.name == "SPEC.md" else path.read_text(encoding="utf-8")
         assert "\u2014" not in text, path
+
+
+# --- #538: Scar's state has its own name, the bytes have not moved ------------
+
+
+def _text(*parts):
+    return (ROOT.joinpath(*parts)).read_text(encoding="utf-8")
+
+
+def _agents_state_section():
+    text = _text("website", "docs", "agents.md")
+    assert "## Where Scar keeps its state" in text
+    return text.split("## Where Scar keeps its state", 1)[1].split("\n## ", 1)[0]
+
+
+def test_the_state_link_is_documented_where_users_look():
+    agents = _agents_state_section()
+    for needle in ("~/.scar/state", "~/.claude/scar-state", "SCAR_STATE_DIR",
+                   "symlink", "older"):
+        assert needle in agents, needle
+    spec = _text("SPEC.md")
+    for needle in ("~/.scar/state", "~/.claude/scar-state", "SCAR_STATE_DIR", "symlink"):
+        assert needle in spec, needle
+
+
+def test_the_docs_name_every_case_where_scar_writes_to_the_old_folder_directly():
+    agents = _agents_state_section()
+    for needle in ("a file", "real folder", "somewhere else", "symlinks"):
+        assert needle in agents, needle
+
+
+def test_the_state_docs_do_not_overclaim_a_move_that_did_not_happen():
+    for text in (_text("SPEC.md"), _agents_state_section()):
+        assert "Nothing is copied" not in text
+        assert "no firing is lost" not in text
+        assert "Before 0.41" not in text
+        assert "renames that folder" not in text
+
+
+def test_the_ci_comment_and_source_docstrings_name_the_new_path():
+    assert "real ~/.scar/state firing log" in _text(".github", "workflows", "ci.yml")
+    stale = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "src").rglob("*.py"))
+             if p.name != "state.py" and "claude/scar-state" in p.read_text(encoding="utf-8")]
+    assert stale == []

@@ -39,7 +39,7 @@ jobs:
 
       # HOME is redirected so any test that escapes the autouse isolation
       # fixture (tests/conftest.py) fails loudly here instead of silently
-      # writing into a real ~/.claude/scar-state firing log. 92 of 105 records
+      # writing into a real ~/.scar/state firing log. 92 of 105 records
       # were once pytest artifacts — see website/docs/methodology.md (#228).
       # Coverage is collected across BOTH legs and combined (--cov-append),
       # not just the richer one: the no-symbols run is the only place the

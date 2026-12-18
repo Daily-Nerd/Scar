@@ -39,6 +39,28 @@ With no `--runtime` and no terminal to ask on, `scar hook install` and
 `scar skill install` refuse to choose among several hosts: they write nothing,
 print the commands to run, and exit `2`. Finding nothing to install exits `0`.
 
+## Where Scar keeps its state
+
+Machine state (the firing log, hook failure log, drafter markers, Cascade
+block-once state) is named `~/.scar/state/`, not a folder inside any agent's
+config. Set `SCAR_STATE_DIR` to use another folder; it wins over everything
+else and Scar makes no filesystem call to resolve it.
+
+`~/.scar/state` is a symlink. The bytes still live in `~/.claude/scar-state`,
+where older versions keep writing, so an older Scar and a newer one share the
+same files. They will move once, in a later release that drops support for
+older CLIs. Until then, remove the link, not its contents, if you delete it by
+hand: `rm -rf ~/.claude/scar-state/` with a trailing slash empties the real
+folder.
+
+When Scar cannot make the link it writes to `~/.claude/scar-state` directly and
+touches nothing else. That happens when `~/.scar` is a file or cannot be
+created, when symlinks are unsupported (on Windows, turn on Developer Mode),
+when `~/.scar/state` already exists as a real folder or file, and when it is a
+link to somewhere else (Scar never writes through that). A command you run
+yourself prints the reason once on stderr, hooks never print, and
+`scar agent doctor` always shows a `state:` line.
+
 ## Claude Code (reference integration)
 
 **Recommended: install the plugin** from the marketplace: hooks and the scar-authoring skill arrive together.
