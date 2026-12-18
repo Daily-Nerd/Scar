@@ -140,12 +140,13 @@ def scope_problems(d: Diff, case) -> list[str]:
         stray = [p for p in d.parts if p != "unreadable_fields"
                  and not p.startswith("unreadable_fields:") and p not in t]
         stray += [p for p in d.parts if p.startswith("unreadable_fields:")
-                  and p.split(":", 1)[1] not in t]
+                  and corpus.UNREADABLE_OF.get(p.split(":", 1)[1], p.split(":", 1)[1]) not in t]
         # a target that changed must have been recorded unreadable (SPEC contract:
         # a present key with nothing readable is recorded, never read as a value),
         # and a plain-text one then holds the empty value
-        old_unreadable = set(d.old.get("unreadable_fields", [])) if isinstance(d.old, dict) else set()
-        new_unreadable = set(d.new.get("unreadable_fields", [])) if isinstance(d.new, dict) else set()
+        alias = lambda names: {corpus.UNREADABLE_OF.get(n, n) for n in names}  # noqa: E731
+        old_unreadable = alias(d.old.get("unreadable_fields", [])) if isinstance(d.old, dict) else set()
+        new_unreadable = alias(d.new.get("unreadable_fields", [])) if isinstance(d.new, dict) else set()
         for f in (p for p in d.parts if p in t):
             if f not in new_unreadable and f not in old_unreadable:
                 stray.append(f"{f} changed but is not recorded unreadable")

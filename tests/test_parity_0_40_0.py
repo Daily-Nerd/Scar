@@ -132,6 +132,20 @@ def test_fail_closed_invariants_hold_for_every_case(cases, loaded, current):
     assert compare.invariant_problems(cases, loaded, current) == []
 
 
+def test_every_change_case_actually_differs_from_the_release(cases, loaded, current):
+    """A `change:*` case is a promise that the branch reads it differently. If
+    the fix is reverted the case reads as 0.40.0 again, the diff list loses it
+    and every other test here stays green: so each one must show a diff, and on
+    an aspect its own construction can explain (a rewrite-only change carries
+    the content-rule label, anything else is judged by its target fields)."""
+    diffs = compare.diff(cases, loaded, current)
+    by_case: dict = {}
+    for d in diffs:
+        by_case.setdefault(d.case_id, []).append(d)
+    silent = [c.case_id for c in cases if c.cls.startswith("change:") and c.case_id not in by_case]
+    assert silent == [], f"{len(silent)} change cases read exactly as 0.40.0: {silent[:8]}"
+
+
 def test_preserve_classes_have_zero_diffs(cases, loaded, current):
     """A preserve class reads, lints, fires and hashes exactly as 0.40.0. The one
     exception is a rewrite that used to succeed with an unreadable value dropped

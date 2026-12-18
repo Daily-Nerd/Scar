@@ -168,6 +168,10 @@ LINT_WORDS = {
 }
 
 
+# An unreadable name that is a second reason for a field, mapped to the field.
+UNREADABLE_OF = {"authors_empty": "authors", "amends_duplicate": "amends"}  # model.UNREADABLE_OF + 1
+
+
 def lint_words(field: str) -> tuple:
     return (field,) + LINT_WORDS.get(field, ())
 
@@ -522,11 +526,20 @@ def build_cases() -> list[Case]:
           ("status", "status: '#s'"), ("review_after", "  review_after: '#2027'"),
           ("title", 'title: " T "'), ("title", "title: '#T'"), ("title", "title: \"'x'\"")]
     for i, (name, line) in enumerate(wq):
+        if name == "title" and line != 'title: " T "':
+            # a title is always written in one quote pair, as released: nothing changes
+            add(f"writer_quotes:{i}:{name}", "preserve:written_as_released", render(swap(name, [line])))
+            continue
         add(f"writer_quotes:{i}:{name}", "change:writer_quotes", render(swap(name, [line])), T(name))
     for name, line in (("path", '  - path: " a.py"'), ("path", '  - path: "a b # c"'),
                        ("symbol", '  - symbol: "x # y"'), ("symbol", "  - symbol: ' s'"),
                        ("commit", '  - commit: " abc"'), ("note", '  - note: " x"'),
                        ("note", "  - note: 'a'")):
+        if line == "  - note: 'a'":
+            # the one value written bare, as released (it read as `a` and was written `a`)
+            add(f"writer_quotes:{name}:{line.strip()}", "preserve:written_as_released",
+                render(swap(name, [line])))
+            continue
         add(f"writer_quotes:{name}:{line.strip()}", "change:writer_quotes",
             render(swap(name, [line])), T(name))
 
@@ -596,9 +609,9 @@ def build_cases() -> list[Case]:
         render(swap("status", ["amends: 3", "status: candidate"])))
     for v in ("3", "0", "-1", "abc", "", "3.5", "[3]"):
         for st in ("active", "candidate"):
-            cls = "change:empty_key" if v == "" else "preserve:amends"
-            add(f"amends_{st}:{v}", cls, render(swap("status", [f"amends: {v}", f"status: {st}"])),
-                ("amends", "amends_raw") if v == "" else ())
+            # an empty `amends:` was already unreadable in 0.40.0 (#528): preserved
+            add(f"amends_{st}:{v}", "preserve:amends",
+                render(swap("status", [f"amends: {v}", f"status: {st}"])))
     add("amends_base_only_active", "preserve:amends",
         render(swap("status", ["amends_base: u" + "A" * 46, "status: active"])))
     add("amends_on_active", "preserve:amends", render(swap("status", ["status: active", "amends: 3"])))
@@ -654,7 +667,12 @@ def build_cases() -> list[Case]:
 
     # --- scalars: values and shapes ---
     for v in ("abc", "-1", "3.5", "1e3"):
-        add(f"id_bad:{v}", "change:bad_number", render(swap("id", [f"id: {v}"])), T("id"))
+        if v == "-1":
+            # 0.40.0 and this reader both take -1 for an id: the malformed-number
+            # follow-up (#532 M4) owns it, so it is pinned as preserved here
+            add(f"id_bad:{v}", "preserve:negative_number", render(swap("id", [f"id: {v}"])))
+        else:
+            add(f"id_bad:{v}", "change:bad_number", render(swap("id", [f"id: {v}"])), T("id"))
         add(f"rafirings_bad:{v}", "change:bad_number",
             render(swap("review_after_firings", [f"  review_after_firings: {v}"])),
             T("review_after_firings"))
