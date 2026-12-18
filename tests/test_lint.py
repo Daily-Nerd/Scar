@@ -898,3 +898,65 @@ def test_preseed_warnings_promoted_by_and_from_still_fire():
         "status: amendment", "status: amendment\npromoted_by: mara\npromoted_from: x")
     msgs = " ".join(f.message for f in lint_text(text))
     assert "carries promoted_by" in msgs and "carries promoted_from" in msgs
+
+
+# --- #532: an unreadable field is one error from READ_RULES, nothing derived ---
+
+def _lint_errors(text):
+    return [f.message for f in lint_text(text, today="2026-12-17") if f.level == "error"]
+
+
+def test_empty_status_single_error():
+    errs = _lint_errors(GOOD.replace("status: active", "status:"))
+    assert len(errs) == 1 and errs[0].startswith("status is present but"), errs
+
+
+@pytest.mark.parametrize("key,old,new,derived", [
+    ("title", "title: The 7s sleep is intentional", "title:", "missing title"),
+    ("severity", "severity: high", "severity:", "invalid severity"),
+    ("type", "type: fence", "type:", "unknown type"),
+])
+def test_unreadable_field_suppresses_its_derived_check(key, old, new, derived):
+    errs = _lint_errors(GOOD.replace(old, new))
+    assert [e for e in errs if derived in e] == [], errs
+    assert len([e for e in errs if e.startswith(f"{key} is present but")]) == 1, errs
+
+
+def test_absent_title_still_says_missing():
+    errs = _lint_errors(GOOD.replace("title: The 7s sleep is intentional\n", ""))
+    assert any("missing title" in e for e in errs)
+
+
+def test_lint_message_comes_from_read_rules():
+    from scar.model import READ_RULES
+
+    errs = _lint_errors(GOOD.replace("authors: [mara]", "authors: [unterminated"))
+    assert READ_RULES["authors"].message.format(name="authors") in errs
+
+
+def test_blocked_scar_gets_no_derived_firing_findings():
+    text = GOOD.replace("status: active", "review_after: 2020-01-01\nstatus: active")
+    text = text.replace("review_after: 2020-01-01", "expires:\n  review_after: 2020-01-01")
+    assert any("review_after" in f.message for f in lint_text(text, today="2026-12-17"))
+    blocked = text.replace("anchors:\n  - path: payments/retry.py",
+                           "anchors:\n  - path: payments/retry.py\n  - path: ''")
+    msgs = [f.message for f in lint_text(blocked, today="2026-12-17")]
+    assert not any("review_after" in m for m in msgs), msgs
+    assert any(m.startswith("path_anchors is present but") for m in msgs)
+
+
+UPGRADE_GROUPS = {
+    "1 empty scalar": ("severity: high", "severity:"),
+    "2 quoted empty": ("severity: high", 'severity: ""'),
+    "3 comment only": ("confidence: 0.9", "confidence: # note"),
+    "4 empty list item": ("  - commit: abc1234", "  - commit:"),
+    "5 malformed number": ("confidence: 0.9", "confidence: abc"),
+    "6 empty act": ("status: active", "promotion_act:\nstatus: active"),
+}
+
+
+@pytest.mark.parametrize("group", sorted(UPGRADE_GROUPS))
+def test_upgrade_note_shapes_are_lint_errors(group):
+    old, new = UPGRADE_GROUPS[group]
+    assert old in GOOD
+    assert any("present but" in e for e in _lint_errors(GOOD.replace(old, new))), group

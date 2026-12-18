@@ -41,8 +41,20 @@ def test_nobody_resolves_to_the_empty_actor():
 def test_stamp_plain_and_quoted_notes():
     assert stamp_note("note: active 2026-12-01: why", ANA) == \
         "note: active 2026-12-01: why (by Ana, explicit)"
-    assert stamp_note('note: "reanchored 2026-12-01: path a -> b (tier: high)"', ANA) == \
-        'note: "reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)"'
+    # evidence is held in value form: the stamp is appended, nothing is quoted
+    assert stamp_note("note: reanchored 2026-12-01: path a -> b (tier: high)", ANA) == \
+        "note: reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)"
+
+
+def test_a_value_that_only_looks_stamped_inside_quotes_has_no_stamp():
+    """A hand-written value `"x (by A, explicit)"` (its quotes are part of the
+    value) is not a stamp: only text that ends in the stamp is, and a quote
+    after it is not the closing quote of a note we built."""
+    assert not has_stamp('note: "x (by A, explicit)"')
+    out = stamp_note('note: "x (by A, explicit)"', ANA)
+    assert out == 'note: "x (by A, explicit)" (by Ana, explicit)' and has_stamp(out)
+    back = parse_scar_text(Scar(id=1, title="T", evidence=[out]).to_text()).evidence
+    assert back == [out]
 
 
 def test_stamp_is_detectable_and_the_real_actor_is_always_last():
@@ -60,7 +72,7 @@ def test_unresolved_actor_is_still_stamped():
 def test_hostile_name_cannot_break_the_note():
     out = stamp_note("note: x", Actor('A "b" (c) # d\ne', "explicit"))
     assert "\n" not in out and has_stamp(out)
-    assert parse_scar_text(Scar(id=1, evidence=[out]).to_text()).evidence == [out]
+    assert parse_scar_text(Scar(id=1, title="T", evidence=[out]).to_text()).evidence == [out]
 
 
 def test_note_safe_blocks_forged_stamp():
@@ -261,7 +273,7 @@ def test_a_note_with_an_issue_ref_survives_a_reparse():
     """' #99' reads as an inline comment; the note, and the stamp at its end,
     must not be cut off the next time the file is read."""
     note = stamp_note("note: orphaned 2026-12-01: module deleted in #99 [x]", ANA)
-    back = parse_scar_text(Scar(id=1, evidence=[note]).to_text()).evidence
+    back = parse_scar_text(Scar(id=1, title="T", evidence=[note]).to_text()).evidence
     assert back == [note] and has_stamp(back[0])
 
 

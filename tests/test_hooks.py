@@ -1057,3 +1057,26 @@ def test_precheck_command_header_names_the_pre_cap_total_when_top_k_cut(
     assert main(["hook", "precheck-command"]) == 0
     ctx = out_json(capsys)["hookSpecificOutput"]["additionalContext"]
     assert "3 of 5 matched shown" in ctx
+
+
+def test_session_notice_names_blocked(repo, monkeypatch, capsys):
+    """#532: a scar held back by an unreadable field is named, with the files
+    that cannot parse, so the knowledge it carried is not lost silently."""
+    (repo / ".scars" / "0002-blocked.fence.md").write_text(
+        FENCE.replace("id: 1", "id: 2").replace("severity: critical", "severity:"))
+    feed(monkeypatch, {"cwd": str(repo)})
+    assert main(["hook", "session-notice"]) == 0
+    ctx = out_json(capsys)["hookSpecificOutput"]["additionalContext"]
+    assert "1 active" in ctx
+    assert "0002-blocked.fence.md" in ctx and "can never fire" in ctx
+
+
+def test_precheck_does_not_inject_a_blocked_scar(repo, monkeypatch, capsys):
+    (repo / ".scars" / "0001-vendor.fence.md").write_text(
+        FENCE.replace("severity: critical", "severity:"))
+    feed(monkeypatch, {"tool_input": {"file_path": str(repo / "payments" / "retry.py"),
+                                      "new_string": "time.sleep(3)"}})
+    assert main(["hook", "precheck"]) == 0
+    ctx = out_json(capsys)["hookSpecificOutput"]["additionalContext"]
+    assert "Sleep is 7s" not in ctx
+    assert "0001-vendor.fence.md" in ctx and "NEVER fire" in ctx

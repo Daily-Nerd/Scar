@@ -342,7 +342,7 @@ def test_format_reanchor_note_path_anchor():
         date="2026-09-02", anchor_kind="path",
         old="src/old.py", new="src/new.py", confidence="high")
     assert note == (
-        'note: "reanchored 2026-09-02: path src/old.py -> src/new.py (tier: high)"')
+        "note: reanchored 2026-09-02: path src/old.py -> src/new.py (tier: high)")
 
 
 def test_format_reanchor_note_symbol_anchor_uses_kind_word():
@@ -352,5 +352,5 @@ def test_format_reanchor_note_symbol_anchor_uses_kind_word():
         date="2026-09-02", anchor_kind="symbol",
         old="old_helper", new="src/pkg/mod.py::new_helper", confidence="high")
     assert note == (
-        'note: "reanchored 2026-09-02: symbol old_helper -> '
-        'src/pkg/mod.py::new_helper (tier: high)"')
+        "note: reanchored 2026-09-02: symbol old_helper -> "
+        "src/pkg/mod.py::new_helper (tier: high)")

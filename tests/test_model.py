@@ -144,12 +144,13 @@ def test_promoted_by_source_is_none_when_absent():
     assert s.promoted_by_source is None
 
 
-def test_promoted_by_source_not_written_without_promoted_by():
-    """The field only ever means something next to a promoted_by value; a
-    Scar with a source but no reviewer name must not write it."""
-    from scar.model import Scar
+def test_promoted_by_source_is_written_as_read_even_without_promoted_by():
+    """The writer is the exact inverse of the reader (#532): a source with no
+    reviewer name reads back as it was, so it is written, never dropped. No
+    command sets one without the other (an unresolved actor has no source)."""
+    from scar.model import Scar, parse_scar_text
     s = Scar(title="t", path_anchors=["src/"], promoted_by_source="explicit")
-    assert "promoted_by_source" not in s.to_text()
+    assert parse_scar_text(s.to_text()).promoted_by_source == "explicit"
 
 
 def test_symbol_anchor_parses_and_roundtrips():

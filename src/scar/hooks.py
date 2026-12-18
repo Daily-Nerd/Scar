@@ -900,7 +900,8 @@ def _session_notice_payload(payload: dict, verify_claude_hook: bool = True) -> i
     store = ScarStore.discover(cwd)
     if store is None:
         return 0
-    active, broken, cands = store.active(), store.broken(), store.pending_candidates()
+    active = [(f, s) for f, s in store.active() if s.fires]
+    broken, cands = store.broken(), store.pending_candidates()
     state = (f"{len(active)} active scar(s)" if active
              else "0 scars yet, the convention is live, be the first to record one")
     amending = len(store.pending_amendments())

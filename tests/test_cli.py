@@ -2409,8 +2409,8 @@ def test_reanchor_apply_rewrites_exactly_one_line(tmp_path, monkeypatch, capsys)
     diffs = [(b, a) for b, a in zip(before_lines, after_lines) if b != a]
     assert diffs[0] == ("  - path: src/old_module.py", "  - path: src/new_module.py")
     assert "status: active" in after  # no status flip
-    note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high) (by t, git-config)"')
+    note = ('  - note: reanchored 2026-09-02: path src/old_module.py -> '
+            'src/new_module.py (tier: high) (by t, git-config)')
     assert note in after
     assert "  - commit: abc1234" in after  # existing evidence entry kept
 
@@ -2449,8 +2449,8 @@ def test_reanchor_apply_multi_anchor_partial(tmp_path, monkeypatch, capsys):
     diffs = [(b, a) for b, a in zip(before_lines, after_lines) if b != a]
     assert diffs[0] == ("  - path: src/old_module.py", "  - path: src/new_module.py")
     assert "  - path: src/gone.py" in after_lines  # untouched, no candidate found
-    note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high) (by t, git-config)"')
+    note = ('  - note: reanchored 2026-09-02: path src/old_module.py -> '
+            'src/new_module.py (tier: high) (by t, git-config)')
     assert note in after
 
 
@@ -2517,8 +2517,8 @@ def test_reanchor_apply_note_uses_symbol_anchor_kind_word(tmp_path, monkeypatch,
 
     after = f.read_text()
     assert "  - symbol: src/mod.py::new_helper" in after
-    note = ('  - note: "reanchored 2026-09-02: symbol old_helper -> '
-            'src/mod.py::new_helper (tier: high) (by t, git-config)"')
+    note = ('  - note: reanchored 2026-09-02: symbol old_helper -> '
+            'src/mod.py::new_helper (tier: high) (by t, git-config)')
     assert note in after
 
 
@@ -2556,8 +2556,8 @@ def test_reanchor_apply_note_created_when_scar_has_no_evidence_block(tmp_path, m
     assert main(["reanchor", "--apply", "--id", "35"]) == 0
     after = f.read_text()
     assert "evidence:" in after
-    note = ('  - note: "reanchored 2026-09-02: path src/old_module.py -> '
-            'src/new_module.py (tier: high) (by t, git-config)"')
+    note = ('  - note: reanchored 2026-09-02: path src/old_module.py -> '
+            'src/new_module.py (tier: high) (by t, git-config)')
     assert note in after
 
 
@@ -5162,3 +5162,77 @@ def test_harvest_write_existing_skip_line_keeps_its_indent(harvest_write_repo, c
     assert main(["harvest", str(harvest_write_repo), "--write", "2"]) == 0
     again = [ln for ln in capsys.readouterr().out.splitlines() if "already exist" in ln]
     assert again and all(ln.startswith("  skipped ") for ln in again)
+
+
+# --- #532: a scar with an unreadable field a person vouched for is held back --
+
+def _blocked_active(id: int, title: str = "Blocked cache scar") -> str:
+    return _active_scar(id, title).replace("  - path: src/\n", '  - path: ""\n  - path: src/\n')
+
+
+def test_inject_skips_blocked_and_warns(repo, capsys):
+    init_scars(repo)
+    (repo / ".scars" / "0001-a.deadend.md").write_text(_active_scar(1, "Good scar"))
+    (repo / ".scars" / "0002-b.deadend.md").write_text(_blocked_active(2))
+    capsys.readouterr()
+    assert main(["inject", "--path", "src/thing.py", "--content", ""]) == 0
+    ctx = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "Good scar" in ctx
+    assert "Blocked cache scar" not in ctx
+    assert "0002-b.deadend.md" in ctx and "NEVER fire" in ctx
+
+
+def test_status_counts_a_blocked_scar_as_broken_not_active(repo, capsys):
+    init_scars(repo)
+    (repo / ".scars" / "0001-a.deadend.md").write_text(_active_scar(1, "Good scar"))
+    (repo / ".scars" / "0002-b.deadend.md").write_text(_blocked_active(2))
+    capsys.readouterr()
+    assert main(["status", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [s["id"] for s in data["active"]] == [1]
+    assert data["broken"] == ["0002-b.deadend.md"]
+
+
+def test_lint_blocked_scar_gets_no_liveness_warnings(repo, capsys):
+    """#532: a scar held back by an unreadable field does not fire, so the
+    liveness checks (violation can never arm, breadth) are not run on it; the
+    unreadable error is the one finding."""
+    _shape_repo(repo)
+    (repo / ".scars" / "0001-gone.fence.md").write_text(_shape_scar(
+        [("path", "nowhere/"), ("path", "")], violation="bad_call"))
+    rc, data = _shape_lint(repo, capsys)
+    assert rc == 1
+    assert _shape_msgs(data, CANNOT_ARM) == []
+    assert _shape_msgs(data, "path_anchors is present but")
+
+
+def test_lint_blocked_scar_gets_no_breadth_warning(repo, capsys):
+    """#532: the breadth check (a path anchor that matches 25% or more of 20+
+    tracked files) is a liveness question, so it asks `fires` like the rest. The
+    same anchor on a readable scar warns, so the blocked scar's silence is the
+    unreadable field and not an anchor that was never broad."""
+    _shape_repo(repo, fillers=24)
+    (repo / ".scars" / "0001-wide.fence.md").write_text(_shape_scar([("path", "pkg/")]))
+    rc, data = _shape_lint(repo, capsys)
+    assert _shape_msgs(data, "path anchor 'pkg/' matches")  # healthy: warned
+    (repo / ".scars" / "0001-wide.fence.md").write_text(_shape_scar(
+        [("path", "pkg/"), ("path", "")]))
+    rc, data = _shape_lint(repo, capsys)
+    assert rc == 1
+    assert _shape_msgs(data, "path_anchors is present but")
+    assert _shape_msgs(data, "path anchor 'pkg/' matches") == []
+
+
+def test_lint_blocked_scar_gets_no_pattern_breadth_warning(repo, capsys):
+    """#532: the same for the pattern check, which counts a file by path or by
+    content."""
+    _shape_repo(repo, fillers=24)
+    (repo / ".scars" / "0001-wide.fence.md").write_text(_shape_scar([("pattern", "x = 1")]))
+    rc, data = _shape_lint(repo, capsys)
+    assert _shape_msgs(data, "pattern anchor 'x = 1' matches")  # healthy: warned
+    (repo / ".scars" / "0001-wide.fence.md").write_text(_shape_scar(
+        [("pattern", "x = 1"), ("path", "")]))
+    rc, data = _shape_lint(repo, capsys)
+    assert rc == 1
+    assert _shape_msgs(data, "path_anchors is present but")
+    assert _shape_msgs(data, "pattern anchor 'x = 1' matches") == []

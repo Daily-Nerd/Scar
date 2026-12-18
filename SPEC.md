@@ -72,6 +72,38 @@ amends_base: u...         # fingerprint of that scar's amendable fields when the
 
 Every field except the body is written on one line. The writer refuses a value that holds `\n` or `\r` (`title`, `authors`, an anchor, an evidence entry, `status`, and the rest) with an error that names the field, rather than escape it: a line break in a bare value would start a new key on the next read. An archived amendment whose `amends` could not be read keeps the raw text it was read with, so archiving does not turn an unreadable key into a missing one.
 
+### Reading the frontmatter
+
+A key the file does not contain is an absent key: the field takes its default. A key that is in the file but has no readable value is **present but unreadable**, and the reader never turns that into a default or into another line. The two are different facts, and only the first may be defaulted.
+
+A value is unreadable when it is:
+
+- empty (`title:` with nothing after the colon);
+- quoted-empty (`""` or `''`), as a scalar or as a list item, and a quoted blank `promotion_act:` or `promotion_receipt:`;
+- comment-only (`key: # note`), the YAML reading, for a scalar field that strips an inline note, and a deeper line below it does not rescue it: a comment is no value, so which line holds the value is a guess (`title`, `pattern`, `command`, `violation`, `revives_if` and `condition` keep a value that starts with `#` as data, as they always did);
+- only blanks once unquoted (`title: " "`), for every field the writer writes bare; the fields it writes quoted (`pattern`, `command`, `violation`, `revives_if`, `condition`) keep a blank regex or phrase, which reads back as written;
+- a malformed number: `id`, `review_after_firings` (a non-negative integer) or `confidence` (a float) that does not parse;
+- an empty column-0 `promotion_act:` or `promotion_receipt:`. These two are the text of its own line, nothing else: only spaces and tabs are trimmed around it, a no-break space or form feed stays part of the value, and a deeper line below is not a continuation (the key is empty);
+- a list item with nothing after its key (`- path:`, `- pattern:`, `- symbol:`, `- command:`, `- note:`, `- commit:`, `- pr:`, `- issue:`, `- incident:`, `- url:`). The item is dropped, valid siblings stay readable, and the list is named unreadable.
+
+**List items and `#`.** A list item or evidence value that starts with `#` is data, as it always was: `- issue: #42`, `- pr: #12` and `- note: #42 was the cause` keep their `#`, and a `#` after whitespace later in the value still starts an unquoted note.
+
+**A lone CR.** A scar file is read with its line ends translated, so a lone carriage return ends a line like `\n` does. `severity:<CR>high` is therefore an empty `severity:` followed by a line of its own, and is reported and held back like the same text with `\n`; it is not read as the value `high`.
+
+**Empty `authors:`.** `authors:` with nothing after it (as the last line, or followed only by blank lines) is a key with no readable value, reported like every other one; a rewrite refuses it rather than drop the provenance it stood for. `authors: []` is an empty list and stays valid.
+
+**Continuation.** A value may sit on the line after its key only when that line is indented deeper than the key (a list item is measured at its dash, tabs count as 8 columns), and only the first continuation line is the value. A next line at the same or a lower indent is its own key, never the value of the empty one above it. Blank lines between key and value are skipped, as before. A list dash on its own line, with its list key on a deeper line below (`-` then `    path: src/a.py`), is one entry, the same as `- path: src/a.py`.
+
+**Two readings.** Three shapes mean two things at once, and the reader takes neither: it records the fields they could feed as unreadable (so they fail closed, as above) instead of picking one. A dash alone on its line followed by a list key that is not deeper (`-` then `  path: src/a.py` at the dash's column or lower): the key is the entry's, as the old reader took it, or a sibling of the list; the list is unreadable. A dash alone followed by a deeper scalar key (`-` then `    status: archived`): the key is the entry's by YAML, and the old reader also read it as the scalar; the scalar and the anchors or evidence block around the dash are unreadable, never a default and never a firing change. A `- key:` item with nothing after it whose next deeper line is another item (`- path:` then `    - path: b.py`): the list is unreadable. A dash alone before anything else is an empty entry and starts nothing.
+
+**What an unreadable field does.** Every field has one entry in `READ_RULES` (`model.py`) that says whether it blocks firing, how the writer treats it and what lint says. `scar lint` reports each unreadable field as one error, and suppresses the derived message for it (no "invalid status ''" beside "status is present but empty").
+
+Firing fails closed on the fields a person vouched for. A scar with an unreadable `id`, `type`, `title`, `severity`, `promoted_from`, any anchor list (`path`, `pattern`, `symbol`, `command`) or `status` does not fire, whatever its status says, and is listed as broken wherever broken scars are listed (`scar status`, `scar lint`, the session warning, `scar_query`). An unreadable `confidence` holds the 0.5 rank fallback and every other field is only an error: the scar still fires. One function decides firing for every surface (`Scar.fires`, the status policy plus this rule). The one exception is the amend eligibility check, which asks the status policy alone: a challenged scar can be amended, and `scar amend` refuses a target with an unreadable field before it writes anything, naming each one.
+
+**The writer is the boundary.** `to_text` and signing refuse a scar that has an unreadable field, or no `type`, `title`, `severity` or `status`, with an error that names each field and ends "Nothing was written". So `challenge`, `archive`, `reactivate`, `promote`, an amendment merge and signing exit 1 with no traceback and no change to the file (an empty `status:` is named as an unreadable `status`, not as a lifecycle transition), `orphan --fix-renames` and `reanchor --apply` report the refusal per scar and continue, and no unreadable value is ever written back as a default, dropped, or signed. The one exception is `amends`, which an archived amendment carries back as the raw text it was read with (#528). Duplicate scalar keys are unchanged: the first one counts.
+
+**The writer is the exact inverse of the reader.** One rule covers every single-line field: `to_text` writes a value bare only when that bare text reads back as the same value, and it asks the reader itself rather than keeping a list of characters. A value that does not is written in one pair of double quotes when that reads back as the same value, and refused when no spelling does. A value that starts with `#`, has an outer space, carries a trailing `  # note`, or is wrapped in quotes of its own is therefore written quoted, so a rewrite never changes what a field says (`promoted_by: '#sec-team'` survives `scar challenge`). A `promoted_by_source` with no `promoted_by` is written as it was read. Evidence is held as the value, with its quote pair removed, and the stamped notes commands append are built on the value, so an entry whose value is wrapped in quotes of its own (`note: '"a" and "b"'`) is written like any other field and reads back as itself. A property test pins `parse(to_text(s)) == s` over the whole parity corpus and a seeded fuzz of values.
+
 ### Type semantics
 
 - **`deadend`**: protects against *re-attempting an approach*. Primary anchor is often a `pattern` (the approach reappearing anywhere), not a location.
@@ -171,11 +203,11 @@ store). `reanchor --apply` rewrites anchors and never changes a status.
 
 ```
 note: challenged 2026-12-01: vendor fixed it (by Ana, explicit)
-note: "reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)"
+note: reanchored 2026-12-01: path a -> b (tier: high) (by Ana, explicit)
 ```
 
-The stamp is `(by <name>, <source>)`, last in the note, inside the closing
-quote of a quoted note. The name is resolved the way `scar promote` resolves
+The stamp is `(by <name>, <source>)`, last in the note's value. A quote after it
+is part of the value, never a stamp's closing quote. The name is resolved the way `scar promote` resolves
 `promoted_by`: `--reviewer` if given (source `explicit`), else `git config
 user.name` (source `git-config-interactive` when stdin is a terminal,
 `git-config` otherwise, the same two values as `promoted_by_source`). With
