@@ -1243,3 +1243,21 @@ def test_the_ci_comment_and_source_docstrings_name_the_new_path():
     stale = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "src").rglob("*.py"))
              if p.name != "state.py" and "claude/scar-state" in p.read_text(encoding="utf-8")]
     assert stale == []
+
+
+def test_the_state_docs_warn_with_the_link_name_and_say_how_to_remove_it():
+    for text in (_text("SPEC.md"), _agents_state_section()):
+        assert "rm -rf ~/.claude/scar-state/" not in text
+    agents = _agents_state_section()
+    assert "rm -rf ~/.scar/state/" in agents
+    assert "rm ~/.scar/state" in agents
+    assert "no trailing slash" in agents or "without a trailing slash" in agents
+
+
+def test_the_state_docs_describe_the_fresh_machine_rule():
+    agents = _agents_state_section()
+    for needle in ("~/.claude does not exist", "real folder", "older"):
+        assert needle in agents, needle
+    assert "never creates" in agents
+    spec = _text("SPEC.md")
+    assert "~/.claude does not exist" in spec

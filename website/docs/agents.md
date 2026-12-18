@@ -46,12 +46,21 @@ block-once state) is named `~/.scar/state/`, not a folder inside any agent's
 config. Set `SCAR_STATE_DIR` to use another folder; it wins over everything
 else and Scar makes no filesystem call to resolve it.
 
-`~/.scar/state` is a symlink. The bytes still live in `~/.claude/scar-state`,
-where older versions keep writing, so an older Scar and a newer one share the
-same files. They will move once, in a later release that drops support for
-older CLIs. Until then, remove the link, not its contents, if you delete it by
-hand: `rm -rf ~/.claude/scar-state/` with a trailing slash empties the real
-folder.
+When `~/.claude` exists, `~/.scar/state` is a symlink. The bytes still live in
+`~/.claude/scar-state`, where older versions keep writing, so an older Scar and
+a newer one share the same files. They will move once, in a later release that
+drops support for older CLIs. Until then, be careful deleting it by hand:
+`rm -rf ~/.scar/state/` with a trailing slash follows the link and deletes the
+whole history folder behind it. To remove only the link, run
+`rm ~/.scar/state` with no trailing slash.
+
+When ~/.claude does not exist (a machine with no Claude Code), `~/.scar/state`
+is a real folder from the first run, marked as Scar's own so later runs keep
+using it. Scar never creates `~/.claude` or anything inside it. If an older
+Scar later creates `~/.claude/scar-state` and writes there, the newer one keeps
+using `~/.scar/state`, never merges or moves the two, and `scar agent doctor`
+reports the rows an older CLI is writing elsewhere. Doctor also reports a link
+whose target is a file or not writable as `unusable`, with the steps to fix it.
 
 When Scar cannot make the link it writes to `~/.claude/scar-state` directly and
 touches nothing else. That happens when `~/.scar` is a file or cannot be

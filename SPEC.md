@@ -305,10 +305,12 @@ what it may rely on and what may move under it.
   They have changed shape and will again. Consume the CLI, not the store.
 - **Where machine state lives.** Scar's code, `scar agent doctor` and these docs
   name it `~/.scar/state/`, or the folder named by `SCAR_STATE_DIR`, which wins
-  and makes no filesystem call. `~/.scar/state` is a symlink to
-  `~/.claude/scar-state`, where the bytes still live, so an older Scar and a
-  newer one write the same files. The bytes move once, in a later release that
-  drops support for older CLIs. When the link cannot be made (`~/.scar` is a
+  and makes no filesystem call. When `~/.claude` exists,
+  `~/.scar/state` is a symlink to `~/.claude/scar-state`, where the bytes still
+  live, so an older Scar and a newer one write the same files. The bytes move
+  once, in a later release that drops support for older CLIs. When
+  ~/.claude does not exist, `~/.scar/state` is a real folder Scar made and
+  marked, and nothing under `~/.claude` is ever created. When the link cannot be made (`~/.scar` is a
   file or unwritable, symlinks are unsupported, `~/.scar/state` already exists
   as a real folder, or it is a link pointing somewhere else) Scar writes to
   `~/.claude/scar-state` directly, never through a foreign link, moves and
