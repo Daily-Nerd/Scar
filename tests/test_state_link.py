@@ -27,6 +27,7 @@ def home(tmp_path, monkeypatch):
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
     monkeypatch.delenv("SCAR_STATE_DIR", raising=False)
+    (h / ".claude").mkdir()  # an installed Claude Code: the link scheme applies
     return h
 
 
@@ -38,16 +39,17 @@ def _legacy(h):
     return h / ".claude" / "scar-state"
 
 
-def test_resolve_creates_the_legacy_folder_and_a_link_to_it(home):
+def test_resolve_makes_a_link_to_the_legacy_folder(home):
     res = state.resolve()
     assert res.status is state.Status.LINKED
     assert res.path == _new(home)
-    assert _legacy(home).is_dir() and not _legacy(home).is_symlink()
     assert os.readlink(_new(home)) == str(_legacy(home))
 
 
 def test_state_dir_writes_land_in_the_legacy_folder(home):
-    (state.state_dir() / "firing-log.jsonl").write_text("{}\n")
+    d = state.state_dir()
+    d.mkdir(parents=True, exist_ok=True)  # what every writer does first
+    (d / "firing-log.jsonl").write_text("{}\n")
     assert (_legacy(home) / "firing-log.jsonl").read_text() == "{}\n"
 
 
@@ -172,7 +174,8 @@ def test_override_makes_no_filesystem_call_and_creates_no_link(home, tmp_path, m
         monkeypatch.setattr(os, name, forbidden)
     assert state.resolve().status is state.Status.OVERRIDE
     monkeypatch.undo()
-    assert list(home.iterdir()) == []
+    assert [p.name for p in home.iterdir()] == [".claude"]
+    assert list((home / ".claude").iterdir()) == []
 
 
 # --- every way the link cannot be made: legacy folder, nothing split, no raise
@@ -191,7 +194,7 @@ def test_fallback_when_scar_home_is_a_file(home):
     (home / ".scar").write_text("not a folder")
     _fell_back(home, state.Status.HOME_BLOCKED)
     assert (home / ".scar").read_text() == "not a folder"
-    assert _legacy(home).is_dir()
+    assert not _legacy(home).exists()
 
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs permission bits")
@@ -238,14 +241,15 @@ def test_a_link_pointing_elsewhere_is_never_followed_for_writes(home, tmp_path):
     os.symlink(elsewhere, _new(home))
     res = _fell_back(home, state.Status.FOREIGN_LINK)
     assert str(elsewhere) in res.detail
-    (state.state_dir() / "firing-log.jsonl").write_text("row\n")
+    d = state.state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "firing-log.jsonl").write_text("row\n")
     assert list(elsewhere.iterdir()) == []
     assert os.readlink(_new(home)) == str(elsewhere)
     assert (_legacy(home) / "firing-log.jsonl").read_text() == "row\n"
 
 
 def test_fallback_when_the_legacy_path_is_a_file(home):
-    _legacy(home).parent.mkdir(parents=True)
     _legacy(home).write_text("file")
     res = state.resolve()
     assert res.status is state.Status.LEGACY_BLOCKED
@@ -366,3 +370,191 @@ def test_every_row_lands_exactly_once_while_the_link_is_made(home, seed):
     assert set(ids) == expected
     assert (new / "firing-log.jsonl").read_text() == (legacy / "firing-log.jsonl").read_text()
     assert sorted(p.name for p in (home / ".scar").iterdir()) == ["state"]
+
+
+# --- review fixes (#538): resolving never creates a host's folder -------------
+# `home` (above) has ~/.claude, the link scheme; `fresh` has no ~/.claude.
+
+
+@pytest.fixture
+def fresh(tmp_path, monkeypatch):
+    h = tmp_path / "freshhome"
+    h.mkdir()
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.delenv("SCAR_STATE_DIR", raising=False)
+    return h
+
+
+def _scar_cli(fresh, tmp_path, *argv, cwd=None):
+    """Run the real CLI in a child with HOME = a temp dir and nothing ambient."""
+    import subprocess
+    import sys
+
+    nobin = tmp_path / "nobin"
+    nobin.mkdir(exist_ok=True)
+    env = {"HOME": str(fresh), "PATH": str(nobin), "LANG": "C.UTF-8",
+           "CODEX_HOME": str(fresh / ".codex")}
+    return subprocess.run(
+        [sys.executable, "-c", "import sys; from scar.cli import main; sys.exit(main(sys.argv[1:]))", *argv],
+        env=env, cwd=cwd or tmp_path, capture_output=True, text=True, timeout=120)
+
+
+def test_resolve_never_creates_a_host_folder(home):
+    """A link to a legacy folder that does not exist yet is fine: writers
+    mkdir the real path when they write."""
+    res = state.resolve()
+    assert res.status is state.Status.LINKED
+    assert not _legacy(home).exists()
+    assert os.readlink(_new(home)) == str(_legacy(home))
+
+
+def test_a_dangling_link_still_resolves_and_a_writer_makes_the_folder(home):
+    state.resolve()
+    d = state.state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "firing-log.jsonl").write_text("row\n")
+    assert (_new(home) / "firing-log.jsonl").read_text() == "row\n"
+
+
+def test_fresh_machine_gets_a_real_state_folder_and_no_claude_folder(fresh):
+    res = state.resolve()
+    assert res.status is state.Status.OWN_HOME
+    assert res.path == _new(fresh) and state.state_dir() == _new(fresh)
+    assert _new(fresh).is_dir() and not _new(fresh).is_symlink()
+    assert not (fresh / ".claude").exists()
+
+
+def test_the_real_home_is_kept_on_later_runs(fresh):
+    state.resolve()
+    (state.state_dir() / "firing-log.jsonl").write_text("a\n")
+    for _ in range(3):
+        assert state.resolve().status is state.Status.OWN_HOME
+    assert (_new(fresh) / "firing-log.jsonl").read_text() == "a\n"
+    assert not (fresh / ".claude").exists()
+
+
+def test_a_claude_folder_appearing_later_does_not_move_a_scar_made_home(fresh):
+    state.resolve()
+    (_legacy(fresh)).mkdir(parents=True)
+    res = state.resolve()
+    assert res.status is state.Status.OWN_HOME and res.path == _new(fresh)
+    assert not _new(fresh).is_symlink()
+
+
+def test_doctor_reports_rows_an_older_cli_wrote_elsewhere(fresh):
+    state.resolve()
+    _legacy(fresh).mkdir(parents=True)
+    (_legacy(fresh) / "firing-log.jsonl").write_text("old\n")
+    text = "\n".join(state.describe())
+    assert str(_legacy(fresh)) in text and "older" in text
+    assert (_legacy(fresh) / "firing-log.jsonl").read_text() == "old\n"  # never merged or moved
+
+
+def test_a_real_state_folder_without_the_marker_is_not_ours(fresh):
+    _new(fresh).mkdir(parents=True)
+    assert state.resolve().status is state.Status.OCCUPIED
+
+
+def test_the_real_home_is_made_atomically_with_its_marker(fresh):
+    state.resolve()
+    assert sorted(p.name for p in (fresh / ".scar").iterdir()) == ["state"]
+    assert (_new(fresh) / state.HOME_MARKER).exists()
+
+
+def test_legacy_blocked_is_read_not_created(home):
+    _legacy(home).write_text("file")
+    res = state.resolve()
+    assert res.status is state.Status.LEGACY_BLOCKED
+    assert _legacy(home).read_text() == "file"
+    assert not os.path.lexists(_new(home))
+
+
+def test_doctor_flags_a_linked_target_that_is_a_file(home):
+    state.resolve()
+    _legacy(home).write_text("file")
+    text = "\n".join(state.describe())
+    assert "unusable" in text
+
+
+def test_doctor_accepts_a_linked_target_that_is_absent(home):
+    state.resolve()
+    assert "unusable" not in "\n".join(state.describe())
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs permission bits")
+def test_doctor_flags_an_unwritable_linked_target(home):
+    state.resolve()
+    _legacy(home).mkdir()
+    _legacy(home).chmod(0o500)
+    try:
+        assert "unusable" in "\n".join(state.describe())
+    finally:
+        _legacy(home).chmod(0o700)
+
+
+@pytest.mark.parametrize("argv", [("hook", "status"), ("check", "nothing.py")])
+def test_a_human_command_on_a_fresh_home_never_creates_claude(fresh, tmp_path, argv):
+    proc = _scar_cli(fresh, tmp_path, *argv)
+    assert not (fresh / ".claude").exists(), proc.stderr
+    assert _new(fresh).is_dir() and not _new(fresh).is_symlink()
+
+
+def test_a_hook_write_on_a_fresh_home_never_creates_claude(fresh):
+    from scar import hooks
+
+    hooks.record_hook_failure("pre-tool", RuntimeError("boom"))
+    assert not (fresh / ".claude").exists()
+    assert (_new(fresh) / "hook-failures.jsonl").exists()
+
+
+def test_fresh_home_does_not_detect_claude(fresh, tmp_path):
+    from scar import hosts
+
+    state.resolve()
+    found = hosts.detect_hosts(fresh, None, path_env=str(tmp_path))
+    assert [h.name for h in found if h.present] == []
+
+
+def test_codex_only_home_installs_codex_as_the_only_host(fresh, tmp_path):
+    (fresh / ".codex").mkdir()
+    proc = _scar_cli(fresh, tmp_path, "hook", "install")
+    assert "only unserved host detected" in proc.stdout, proc.stdout + proc.stderr
+    assert "codex" in proc.stdout
+    assert not (fresh / ".claude").exists()
+
+
+def test_skill_install_detection_is_unaffected_by_state(fresh, tmp_path):
+    from scar import hosts
+
+    state.resolve()
+    (fresh / ".codex").mkdir()
+    found = hosts.detect_hosts(fresh, None, kind="skill", path_env=str(tmp_path))
+    assert [h.name for h in found if h.present] == ["codex"]
+
+
+def _fresh_resolver(go, out):
+    go.wait()
+    out.put(state.resolve().status.value)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs fork")
+@pytest.mark.parametrize("round_", range(10))
+def test_racing_first_runs_on_a_fresh_home_all_agree(fresh, round_):
+    ctx = mp.get_context("fork")
+    go, out = ctx.Event(), ctx.Queue()
+    procs = [ctx.Process(target=_fresh_resolver, args=(go, out)) for _ in range(8)]
+    for p in procs:
+        p.start()
+    go.set()
+    for p in procs:
+        p.join(30)
+    assert [p.exitcode for p in procs] == [0] * 8
+    assert {out.get(timeout=5) for _ in procs} == {"own-home"}
+    assert sorted(p.name for p in (fresh / ".scar").iterdir()) == ["state"]
+    assert not (fresh / ".claude").exists()
+
+
+def test_a_notice_for_a_blocked_legacy_path_is_still_shown(home):
+    _legacy(home).write_text("file")
+    assert state.notice() is not None
+    assert state.notice() is not None  # cannot be recorded, so said again

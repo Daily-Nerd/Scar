@@ -8,9 +8,12 @@ Stdlib only and cheap: this is on the hook hot path. The home directory is read
 from ``Path.home()`` at call time, one private ``_home()`` for the new and the
 old location alike.
 
-Phased move, nothing is copied or renamed: the bytes stay in the legacy folder
-(``~/.claude/scar-state``) for every version, and ``~/.scar/state`` is a symlink
-to it. An older CLI and a newer one (which writes to the real folder and shows
+Phased move, nothing is copied or renamed: when ``~/.claude`` exists the bytes
+stay in the legacy folder (``~/.claude/scar-state``) for every version, and
+``~/.scar/state`` is a symlink to it. When ``~/.claude`` does not exist,
+``~/.scar/state`` is a real folder from day one, marked so later runs keep it,
+and nothing under ``~/.claude`` is ever created here: resolving creates nothing
+that belongs to a host. An older CLI and a newer one (which writes to the real folder and shows
 the link as its name) therefore write the same files. TODO(#538): the physical move
 happens once, in the release that drops support for older CLIs.
 """
@@ -25,6 +28,7 @@ from pathlib import Path
 
 OVERRIDE_ENV = "SCAR_STATE_DIR"
 NOTICE_MARKER = "state-link-notice"
+HOME_MARKER = ".scar-home"  # inside a real ~/.scar/state that Scar made itself
 
 
 def _home() -> Path:
@@ -49,11 +53,12 @@ def link_path() -> Path:
 class Status(enum.Enum):
     OVERRIDE = "override"              # SCAR_STATE_DIR is set; nothing else is looked at
     LINKED = "linked"                  # ~/.scar/state -> the legacy folder
+    OWN_HOME = "own-home"              # real ~/.scar/state Scar made (no ~/.claude existed)
     HOME_BLOCKED = "home-blocked"      # ~/.scar is a file, or cannot be created
     NO_SYMLINK = "no-symlink"          # the platform or the account refuses symlinks
     OCCUPIED = "occupied"              # ~/.scar/state already exists as a real folder or file
     FOREIGN_LINK = "foreign-link"      # ~/.scar/state links somewhere else
-    LEGACY_BLOCKED = "legacy-blocked"  # the legacy folder cannot be created
+    LEGACY_BLOCKED = "legacy-blocked"  # the legacy path is in the way (a file, or unreadable)
 
 
 @dataclass(frozen=True)
@@ -86,29 +91,67 @@ def resolve() -> Resolution:
 
 
 def _ensure_link(legacy: Path, link: Path) -> Resolution:
+    """The slow path. Reads before it writes, and creates nothing that belongs
+    to a host: ``~/.claude`` and the legacy folder are never made here (a link
+    to a legacy folder that does not exist yet is fine, writers make it)."""
     try:
-        legacy.mkdir(parents=True, exist_ok=True)
+        st = os.lstat(link)
+    except FileNotFoundError:
+        return _create(legacy, link)
     except OSError as exc:
-        return Resolution(legacy, Status.LEGACY_BLOCKED, f"cannot create {legacy}: {exc}")
+        return Resolution(legacy, Status.HOME_BLOCKED, f"cannot read {link}: {exc}")
+    return _classify(legacy, link, st)
+
+
+def _create(legacy: Path, link: Path) -> Resolution:
+    """Nothing at ``~/.scar/state`` yet. With no ``~/.claude`` there is no older
+    CLI to share files with, so Scar owns a real folder from day one."""
+    if not os.path.lexists(legacy.parent):
+        return _make_home(legacy, link)
+    try:
+        os.lstat(legacy)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        return Resolution(legacy, Status.LEGACY_BLOCKED, f"cannot read {legacy}: {exc}")
+    else:
+        if not os.path.isdir(legacy):
+            return Resolution(legacy, Status.LEGACY_BLOCKED,
+                              f"{legacy} exists and is not a folder")
     try:
         link.parent.mkdir(exist_ok=True)
     except OSError as exc:
         return Resolution(legacy, Status.HOME_BLOCKED, f"cannot create {link.parent}: {exc}")
+    return _make_link(legacy, link)
+
+
+def _make_home(legacy: Path, link: Path) -> Resolution:
+    """Build the real folder with its marker beside it, then one ``rename`` onto
+    the final name: a concurrent run sees no folder or a complete one, never an
+    unmarked one it would mistake for somebody else's."""
+    import shutil
+    import tempfile
+
     try:
-        os.lstat(link)
-    except FileNotFoundError:
-        return _make_link(legacy, link)
+        link.parent.mkdir(exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=".state-", dir=link.parent))
     except OSError as exc:
-        return Resolution(legacy, Status.HOME_BLOCKED, f"cannot read {link}: {exc}")
-    return _classify(legacy, link)
+        return Resolution(legacy, Status.HOME_BLOCKED, f"cannot create {link.parent}: {exc}")
+    try:
+        (tmp / HOME_MARKER).write_text("scar-made state folder: no ~/.claude existed\n")
+        os.rename(tmp, link)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)  # lost the race, or cannot write
+        try:
+            st = os.lstat(link)
+        except OSError as exc:
+            return Resolution(legacy, Status.HOME_BLOCKED, f"cannot create {link}: {exc}")
+        return _classify(legacy, link, st)
+    return Resolution(link, Status.OWN_HOME)
 
 
-def _classify(legacy: Path, link: Path) -> Resolution:
+def _classify(legacy: Path, link: Path, st: os.stat_result) -> Resolution:
     """What is at ``~/.scar/state`` when it is not the cheap exact match."""
-    try:
-        st = os.lstat(link)
-    except OSError as exc:
-        return Resolution(legacy, Status.HOME_BLOCKED, f"cannot read {link}: {exc}")
     if stat.S_ISLNK(st.st_mode):
         try:
             target = os.readlink(link)
@@ -117,6 +160,8 @@ def _classify(legacy: Path, link: Path) -> Resolution:
         if os.path.realpath(link) == os.path.realpath(legacy):
             return Resolution(link, Status.LINKED)
         return Resolution(legacy, Status.FOREIGN_LINK, f"{link} points to {target}")
+    if stat.S_ISDIR(st.st_mode) and os.path.exists(link / HOME_MARKER):
+        return Resolution(link, Status.OWN_HOME)
     kind = "folder" if stat.S_ISDIR(st.st_mode) else "file"
     return Resolution(legacy, Status.OCCUPIED, f"{link} already exists as a real {kind}")
 
@@ -128,7 +173,10 @@ def _make_link(legacy: Path, link: Path) -> Resolution:
     try:
         os.symlink(legacy, link, target_is_directory=True)
     except FileExistsError:
-        return _classify(legacy, link)
+        try:
+            return _classify(legacy, link, os.lstat(link))
+        except OSError as exc:
+            return Resolution(legacy, Status.HOME_BLOCKED, f"cannot read {link}: {exc}")
     except (OSError, NotImplementedError) as exc:
         return Resolution(legacy, Status.NO_SYMLINK, f"cannot create a symlink: {exc}")
     return Resolution(link, Status.LINKED)
@@ -170,12 +218,52 @@ _STEPS = {
 _NOTICE = set(_STEPS)
 
 
+def _unusable(path: Path) -> str:
+    """Why writers could not use ``path``, or "". Absent is fine: writers make it.
+    Doctor only, never the hot path."""
+    if not os.path.lexists(path):
+        return ""
+    if not os.path.isdir(path):
+        return f"{path} is not a folder"
+    if not os.access(path, os.W_OK | os.X_OK):
+        return f"{path} is not writable"
+    return ""
+
+
+def _unusable_lines(why: str) -> list[str]:
+    return [f"state: unusable: {why}",
+            f"state: {_UNUSABLE_STEPS}"]
+
+
+_UNUSABLE_STEPS = (
+    "Hooks cannot record anything until that is fixed. Make it a folder you can "
+    "write to (move a file out of the way, or fix its permissions), or set "
+    "SCAR_STATE_DIR to a folder you choose.")
+
+
 def describe(res: Resolution | None = None) -> list[str]:
     """Doctor lines: where state lives and why, whichever way it went (scar #20:
     a health line that only reports success is blind to the failures)."""
     res = res or resolve()
     if res.status is Status.LINKED:
-        return [f"state: {res.path} -> {legacy_state_dir()} (linked)"]
+        lines = [f"state: {res.path} -> {legacy_state_dir()} (linked)"]
+        why = _unusable(legacy_state_dir())
+        return lines + (_unusable_lines(why) if why else [])
+    if res.status is Status.OWN_HOME:
+        lines = [f"state: {res.path} (real folder, made by Scar: no ~/.claude existed)"]
+        why = _unusable(res.path)
+        lines += _unusable_lines(why) if why else []
+        legacy = legacy_state_dir()
+        try:
+            stray = sorted(p.name for p in legacy.iterdir()) if legacy.is_dir() else []
+        except OSError:
+            stray = []
+        if stray:
+            lines.append(
+                f"state: an older Scar CLI is writing to {legacy} ({len(stray)} entries). "
+                f"Scar does not merge or move them; upgrade that CLI, or set "
+                f"SCAR_STATE_DIR on both to share one folder.")
+        return lines
     if res.status is Status.OVERRIDE:
         return [f"state: {res.path} (override)"]
     return [f"state: {res.path} (fallback: {res.status.value}, {res.detail})",
@@ -190,12 +278,19 @@ def notice(res: Resolution | None = None) -> str | None:
     if res.status not in _NOTICE:
         return None
     try:
-        fd = os.open(res.path / NOTICE_MARKER, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
-        return None
+        # Resolving creates nothing; this is a human command recording that it
+        # spoke, in the folder a writer would make on its first write anyway.
+        res.path.mkdir(parents=True, exist_ok=True)
     except OSError:
-        pass  # cannot record it: say it again rather than never
+        pass  # a file in the way: cannot record it, so say it again
     else:
-        os.close(fd)
+        try:
+            fd = os.open(res.path / NOTICE_MARKER, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            return None
+        except OSError:
+            pass  # cannot record it: say it again rather than never
+        else:
+            os.close(fd)
     return (f"scar: state is written to {res.path}, not through ~/.scar/state "
             f"({res.status.value}).\n  {_STEPS[res.status]}")

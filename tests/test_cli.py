@@ -5248,6 +5248,7 @@ def linking_home(repo, tmp_path_factory, monkeypatch):
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("SCAR_STATE_DIR", raising=False)
+    (home / ".claude").mkdir()  # an installed Claude Code: the link scheme applies
     return home
 
 
