@@ -457,6 +457,10 @@ class PreparedAmendment:
     diff: list[str]
 
 
+class RootRefused(Exception):
+    """`--root` cannot answer; the message says why, in one line (#535)."""
+
+
 @dataclass
 class ScarStore:
     root: Path        # repo root
@@ -475,18 +479,46 @@ class ScarStore:
 
     @staticmethod
     def resolve_root(raw: str | Path) -> Path:
-        """The one spelling of a pinned root: expanded and resolved, so a
-        symlinked root and the folder it points at are the same root."""
-        return Path(raw).expanduser().resolve()
+        """The one spelling of a pinned root, and the one validation of it:
+        expanded and resolved, so a symlinked root and the folder it points at
+        are the same root. A value that names nothing usable (empty, blank,
+        an unknown `~user`, a NUL byte) raises RootRefused, because the empty
+        string would otherwise resolve to the cwd (#535)."""
+        text = str(raw)
+        if not text.strip():
+            raise RootRefused("--root is empty (it needs a directory that holds .scars/)")
+        try:
+            return Path(text).expanduser().resolve()
+        except (RuntimeError, ValueError, OSError) as exc:
+            # RuntimeError: unknown ~user or a symlink loop; ValueError: NUL.
+            raise RootRefused(f"--root {text!r} cannot be resolved ({exc})") from exc
 
     @classmethod
-    def pinned(cls, root: str | Path) -> "ScarStore | None":
-        """The store at exactly `<root>/.scars`, or None. Never searches: a
-        parent's store is not an answer for a root that has none (#535)."""
+    def pinned(cls, root: str | Path) -> "ScarStore":
+        """The store at exactly `<root>/.scars`. Never searches (a parent's
+        store is not an answer for a root that has none) and never returns
+        None: every way the root cannot answer is a RootRefused naming why,
+        including a store directory or scar file that resolves outside it
+        (#535)."""
         r = cls.resolve_root(root)
-        if not (r / ".scars").is_dir():
-            return None
-        return cls(root=r, scars_dir=r / ".scars")
+        scars = r / ".scars"
+        if not scars.is_dir():
+            raise RootRefused(f"no .scars/ directory at {r} "
+                              "(--root pins the store and never searches)")
+        real = scars.resolve()
+        if not real.is_relative_to(r):
+            raise RootRefused(f"store directory {scars} resolves to {real}, "
+                              f"outside --root {r}")
+        for entry in [real / "candidates", *sorted(real.glob("*.md")),
+                      *sorted((real / "candidates").glob("*.md"))]:
+            try:
+                target = entry.resolve()
+            except (OSError, RuntimeError) as exc:
+                raise RootRefused(f"store entry {entry} cannot be resolved ({exc})") from exc
+            if not target.is_relative_to(real):
+                raise RootRefused(f"store entry {entry} resolves to {target}, "
+                                  f"outside the store {real}")
+        return cls(root=r, scars_dir=scars)
 
     def contain(self, raw: str | Path) -> str | None:
         """`raw` as a posix path relative to the root (`.` for the root), or

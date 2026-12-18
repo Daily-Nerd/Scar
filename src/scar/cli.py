@@ -59,7 +59,7 @@ from .render import injection_context, label_line, rule_line
 from .renames import (anchor_rewrites_text, apply_anchor_rewrites, apply_rename_fix,
                       rename_rewrites)
 from .actor import Actor, resolve_actor
-from .store import (CandidateNotRemoved, OutsideCandidates, PreparedAmendment, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
+from .store import (CandidateNotRemoved, OutsideCandidates, PreparedAmendment, RootRefused, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
                     check_active_rewrite, init_scars, read_scar, read_scar_text, sanitize_signal_text,
                     slugify)
 from .violation_evidence import is_violation_summary
@@ -107,22 +107,24 @@ def _store_for(args) -> ScarStore | None:
 
 
 def _no_store_message(args) -> str:
-    root = getattr(args, "root", None)
-    if root is None:
-        return NO_STORE_MESSAGE
-    return (f"no .scars/ directory at {ScarStore.resolve_root(root)} "
-            "(--root pins the store and never searches)")
+    """Only an unpinned lookup can find no store: `--root` raises RootRefused
+    from ScarStore.pinned, which says why (#535)."""
+    return NO_STORE_MESSAGE
 
 
 def _outside_root(args, store: ScarStore, raws) -> str | None:
     """Under `--root`, the refusal for the first path that resolves outside
-    it, else None. Without `--root` there is no root to be outside of."""
+    it or cannot be resolved at all (a NUL byte, a loop), else None. Without
+    `--root` there is no root to be outside of."""
     if getattr(args, "root", None) is None:
         return None
     for raw in raws:
+        try:
+            target = (store.root / raw).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return f"path {raw!r} cannot be resolved, refused under --root {store.root}"
         if store.contain(raw) is None:
-            return (f"path {raw} resolves to {(store.root / raw).resolve()}, "
-                    f"outside --root {store.root}")
+            return f"path {raw} resolves to {target}, outside --root {store.root}"
     return None
 
 
@@ -2519,8 +2521,7 @@ def _cmd_brief(args) -> int:
     (scar #8: never rich on a machine path), so no rendering layer here."""
     store = _store_for(args)
     if store is None:
-        print("no .scars/ directory found" if getattr(args, "root", None) is None
-              else _no_store_message(args), file=sys.stderr)
+        print("no .scars/ directory found", file=sys.stderr)
         return 1
     outside = _outside_root(args, store, args.paths)
     if outside is not None:
@@ -3708,10 +3709,7 @@ def _cmd_inject(args) -> int:
     """Machine mode for hooks: JSON additionalContext or silence."""
     store = _store_for(args)
     pinned = getattr(args, "root", None) is not None
-    if store is None:
-        if pinned:  # a person pinned a store that is not there: say so
-            print(_no_store_message(args), file=sys.stderr)
-            return 1
+    if store is None:  # unpinned only: a pinned root raises RootRefused
         return 0  # hooks must never fail the edit
     outside = _outside_root(args, store, [args.path] if args.path else [])
     if outside is not None:
@@ -4373,6 +4371,15 @@ def resolve_channel(args) -> str:
     return Channel.HUMAN.value
 
 
+class _SingleRoot(argparse.Action):
+    """`--root` once: a second one would silently pick a store for the caller."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error("--root was given more than once; it pins exactly one store")
+        setattr(namespace, self.dest, values)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the fully-wired argparse parser.
 
@@ -4429,7 +4436,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"scar {_scar_version()}")
     # Only before the subcommand (like `git -C`): argparse rejects it anywhere
     # else with exit 2, so a misplaced --root is never silently dropped.
-    parser.add_argument("--root", metavar="DIR", default=None,
+    parser.add_argument("--root", metavar="DIR", default=None, action=_SingleRoot,
                         help="answer from exactly DIR/.scars: never searched for, "
                              "never the cwd, and a path outside DIR is refused "
                              "(commands that cannot honor it exit 2)")
@@ -4730,6 +4737,13 @@ def main(argv: list[str] | None = None) -> int:
     output.bind(resolve_channel(args))
     try:
         return args.func(args)
+    except RootRefused as exc:
+        # The one place a bad --root becomes a refusal, whichever command
+        # reached it: never a traceback, never another store (#535).
+        if args.channel is Channel.MACHINE:  # stdout is a prompt block or hook JSON
+            print(str(exc), file=sys.stderr)
+            return 1
+        return _refuse(args, str(exc))
     finally:
         output.bind(None)
 

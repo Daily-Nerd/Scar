@@ -311,3 +311,93 @@ def test_inject_diff_target_inside_answers(world, capsys):
     assert rc == 0
     ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
     assert "Scar in A" in ctx and "Scar in work" not in ctx
+
+
+# --- review round: --root fails closed, never traces back, never the cwd ---
+
+BAD_ROOTS = ["", "   ", "~nosuchuser_scar_535", "A\0B"]
+
+
+@pytest.mark.parametrize("raw", BAD_ROOTS, ids=["empty", "blank", "unknown-user", "nul"])
+def test_unusable_root_refused_json(world, capsys, raw):
+    rc, out, _ = run(capsys, "--root", raw, "check", "src/x.py", "--json")
+    assert rc == 1
+    assert "Scar in work" not in out
+    assert refusal(out)
+
+
+@pytest.mark.parametrize("raw", BAD_ROOTS, ids=["empty", "blank", "unknown-user", "nul"])
+@pytest.mark.parametrize("cmd", [["brief", "--paths", "src/x.py"], ["inject", "--path", "src/x.py"]])
+def test_unusable_root_refused_on_stderr(world, capsys, raw, cmd):
+    rc, out, err = run(capsys, "--root", raw, *cmd)
+    assert rc == 1 and out == "" and err.strip()
+    assert "Traceback" not in err
+
+
+def test_empty_root_is_never_the_cwd(world, capsys):
+    rc, out, _ = run(capsys, "--root", "", "status", "--json")
+    assert rc == 1 and "Scar in work" not in out
+
+
+@pytest.mark.parametrize("target", ["+++ b/src/a\0.py"], ids=["nul-target"])
+@pytest.mark.parametrize("cmd", ["check", "inject"])
+def test_nul_diff_target_refused_not_traceback(world, capsys, cmd, target):
+    diff = f"--- a/src/a.py\n{target}\n@@ -0,0 +1 @@\n+print(1)\n"
+    argv = ["--root", str(world.a), cmd, "--diff", diff]
+    if cmd == "check":
+        argv.append("--json")
+    rc, out, err = run(capsys, *argv)
+    assert rc == 1 and "Traceback" not in err
+    assert "outside --root" in (out + err) or "cannot be resolved" in (out + err)
+
+
+def test_nul_path_input_refused_not_traceback(world, capsys):
+    rc, out, _ = run(capsys, "--root", str(world.a), "check", "src/a\0.py", "--json")
+    assert rc == 1 and refusal(out)
+
+
+def test_symlinked_store_dir_refused(world, capsys):
+    c = world.tmp / "C"
+    c.mkdir()
+    os.symlink(world.b / ".scars", c / ".scars")
+    rc, out, _ = run(capsys, "--root", str(c), "check", "src/x.py", "--json")
+    assert rc == 1
+    msg = refusal(out)
+    assert ".scars" in msg and "outside" in msg
+    assert "Scar in B" not in out
+
+
+def test_scar_file_symlinked_to_another_store_refused(world, capsys):
+    os.symlink(world.b / ".scars" / "0001-s1.deadend.md", world.a / ".scars" / "0002-link.deadend.md")
+    rc, out, _ = run(capsys, "--root", str(world.a), "check", "src/x.py", "--json")
+    assert rc == 1
+    assert "0002-link.deadend.md" in refusal(out)
+    assert "Scar in B" not in out
+
+
+def test_candidate_symlinked_out_refused(world, capsys):
+    os.symlink(world.b / ".scars" / "0001-s1.deadend.md", world.a / ".scars" / "candidates" / "x.md")
+    rc, out, _ = run(capsys, "--root", str(world.a), "status", "--json")
+    assert rc == 1 and "x.md" in refusal(out)
+
+
+def test_scar_file_symlink_inside_store_is_allowed(world, capsys):
+    os.symlink(world.a / ".scars" / "0001-s1.deadend.md", world.a / ".scars" / "0002-alias.deadend.md")
+    rc, _out, _ = run(capsys, "--root", str(world.a), "check", "src/x.py", "--json")
+    assert rc == 0
+
+
+def test_without_root_symlinked_store_unchanged(world, capsys, monkeypatch):
+    c = world.tmp / "C"
+    (c / ".git").mkdir(parents=True)
+    os.symlink(world.b / ".scars", c / ".scars")
+    monkeypatch.chdir(c)
+    rc, out, _ = run(capsys, "check", "src/x.py", "--json")
+    assert rc == 0 and titles(out) == ["Scar in B"]
+
+
+def test_repeated_root_refused_by_parser(world, capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--root", str(world.a), "--root", str(world.b), "check", "x.py"])
+    assert e.value.code == 2
+    assert "--root" in capsys.readouterr().err

@@ -77,3 +77,67 @@ def test_require_store_takes_no_path():
            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
            and n.func.id == "_require_store" and (len(n.args) != 1 or n.keywords)]
     assert bad == [], f"_require_store called with more than args at lines {bad}"
+
+
+# --- direct constructions and the pinned-root helpers (#535 review) ---
+
+# (file, enclosing function) -> why it may build a ScarStore by hand, or call
+# `.pinned` / `.resolve_root`. Anything else must go through `_store_for`, so a
+# store cannot be chosen, or a root validated, anywhere but its owner.
+CONSTRUCT_ALLOWED: dict[tuple[str, str], str] = {
+    ("store.py", "init_scars"): "creates the layout of a store that does not exist yet",
+    ("cli.py", "_cmd_init"): "init seeds the store it has just created in the cwd",
+    ("cli.py", "_harvest_write"): "harvest writes candidates into the repo it mined, not a pinned store",
+}
+PINNED_ALLOWED: dict[tuple[str, str], str] = {
+    ("cli.py", "_store_for"): "the one place an invocation's store is chosen",
+    ("store.py", "pinned"): "the validation of the root lives with the store it guards",
+}
+
+
+def _uses(tree: ast.AST):
+    """(kind, enclosing function, line): `ScarStore(...)` as 'construct',
+    `.pinned(` and `.resolve_root(` as 'pinned'."""
+    found = []
+
+    def walk(node, enclosing):
+        for child in ast.iter_child_nodes(node):
+            name = enclosing
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = child.name
+            if isinstance(child, ast.Call):
+                f = child.func
+                if isinstance(f, ast.Name) and f.id == "ScarStore":
+                    found.append(("construct", enclosing, child.lineno))
+                elif isinstance(f, ast.Attribute) and f.attr in {"pinned", "resolve_root"}:
+                    found.append(("pinned", enclosing, child.lineno))
+            walk(child, name)
+
+    walk(tree, "<module>")
+    return found
+
+
+def _collect(kind: str):
+    out = {}
+    for path in sorted(SRC.glob("*.py")):
+        for k, fn, line in _uses(ast.parse(path.read_text(encoding="utf-8"))):
+            if k == kind:
+                out.setdefault((path.name, fn), []).append(line)
+    return out
+
+
+def test_direct_store_construction_only_at_listed_sites():
+    stray = {site: lines for site, lines in _collect("construct").items()
+             if site not in CONSTRUCT_ALLOWED}
+    assert stray == {}, f"ScarStore(...) built outside the allowlist: {stray}"
+    assert all(CONSTRUCT_ALLOWED.values()), "every allowed site states its reason"
+    unused = set(CONSTRUCT_ALLOWED) - set(_collect("construct"))
+    assert unused == set(), f"stale allowlist entries: {unused}"
+
+
+def test_pinned_and_resolve_root_only_at_listed_sites():
+    stray = {site: lines for site, lines in _collect("pinned").items()
+             if site not in PINNED_ALLOWED}
+    assert stray == {}, f".pinned/.resolve_root called outside the allowlist: {stray}"
+    unused = set(PINNED_ALLOWED) - set(_collect("pinned"))
+    assert unused == set(), f"stale allowlist entries: {unused}"
