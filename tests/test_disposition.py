@@ -194,15 +194,16 @@ def test_a_held_out_match_is_in_no_render_list():
 def test_row_fields_equal_what_the_golden_rows_carry(golden, ms, channel, shown_ids, step_row):
     row = GOLDEN[golden]["rows"][step_row]
     got = row_fields(dispose(ms, channel, already_shown=shown(*shown_ids)))
-    assert got == {"scar_ids": row["scar_ids"], "demoted_ids": row["demoted_ids"],
+    assert got == {"demoted_ids": row["demoted_ids"],
                    "demotion_reasons": row["demotion_reasons"]}
 
 
-def test_row_fields_never_carry_a_held_out_or_surface_only_id():
-    ds = [Disposition(m(1), HELD_OUT, None, "held_out"),
-          Disposition(m(3, PATH_ONLY), SURFACE_ONLY, None, None),
-          Disposition(m(4), FULL, None, None)]
-    assert row_fields(ds) == {"scar_ids": [4], "demoted_ids": [], "demotion_reasons": {}}
+def test_row_fields_only_report_what_was_demoted():
+    ds = [Disposition(m(1), HELD_OUT, "cooldown", "held_out"),
+          Disposition(m(3, PATH_ONLY), SURFACE_ONLY, "path-only", None),
+          Disposition(m(4), FULL, None, None),
+          Disposition(m(5, PATH_ONLY), DEMOTED, "path-only", None)]
+    assert row_fields(ds) == {"demoted_ids": [5], "demotion_reasons": {"5": "path-only"}}
 
 
 def test_row_fields_skip_a_scar_without_an_id_in_the_reasons():
@@ -215,7 +216,7 @@ def test_unblock_turns_every_block_into_surface_only():
     ds = dispose([m(1), m(3, PATH_ONLY)], "windsurf")
     out = unblock(ds)
     assert kinds(out) == [(1, SURFACE_ONLY, None), (3, SURFACE_ONLY, None)]
-    assert row_fields(out)["scar_ids"] == []
+    assert render_inputs(out, 2).block == []
     golden = GOLDEN["windsurf_write_remember_failure"]
     assert golden["rows"] == []
     assert "scar [#1]" in golden["steps"][0]["stdout"]

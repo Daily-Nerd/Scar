@@ -851,12 +851,13 @@ def precheck() -> int:
                                 demoted=shown.demoted,
                                 matched_total=shown.visible_total)
     hits = [m.scar for m in matches]
+    fields = row_fields(decided)
     if context:
         _emit("PreToolUse", context)
     if hits or _zero_hit_logging():
         _log_firing(store, target, hits,
-                    demoted_ids=row_fields(decided)["demoted_ids"],
-                    demotion_reasons=row_fields(decided)["demotion_reasons"],
+                    demoted_ids=fields["demoted_ids"],
+                    demotion_reasons=fields["demotion_reasons"],
                     matched=census,
                     matched_by=_matched_by_of(matches),
                     signals=CallSignals.from_payload(payload),
@@ -895,9 +896,10 @@ def _precheck_command_payload(payload: dict,
                                 matched_total=shown.visible_total)
     if context:
         _emit("PreToolUse", context)
+    fields = row_fields(decided)
     _log_firing(store, command, [m.scar for m in matches],
-                demoted_ids=row_fields(decided)["demoted_ids"], runtime=runtime,
-                demotion_reasons=row_fields(decided)["demotion_reasons"],
+                demoted_ids=fields["demoted_ids"], runtime=runtime,
+                demotion_reasons=fields["demotion_reasons"],
                 matched=census,
                 matched_by=_matched_by_of(matches),
                 # Both keys, as on the edit path. This call used to pass

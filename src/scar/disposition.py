@@ -118,14 +118,14 @@ def render_inputs(dispositions: list[Disposition],
 
 
 def row_fields(dispositions: list[Disposition]) -> dict:
-    """The firing-row fields this decision owns: `scar_ids` (shown to the
-    agent: full, demoted, block), `demoted_ids`, `demotion_reasons` keyed by
-    str(id). Surface-only and held-out matches are never in the row; a scar
-    with no id cannot be counted by stats and stays out of the reasons."""
-    seen = [x for x in dispositions if x.kind in (FULL, DEMOTED, BLOCK)]
-    demoted = [x for x in seen if x.kind == DEMOTED]
+    """The firing-row fields this decision owns: `demoted_ids` and
+    `demotion_reasons` keyed by str(id). Only a `demoted` disposition counts;
+    a scar with no id cannot be counted by stats and stays out of the reasons.
+    `scar_ids` is not here: every caller already holds its own match list, and
+    nothing needs the owner to repeat it (slice 2 adds it back when held-out
+    matches must be kept out of it)."""
+    demoted = [x for x in dispositions if x.kind == DEMOTED]
     return {
-        "scar_ids": [x.match.scar.id for x in seen],
         "demoted_ids": [x.match.scar.id for x in demoted],
         "demotion_reasons": {str(x.match.scar.id): x.reason
                              for x in demoted if x.match.scar.id is not None},
