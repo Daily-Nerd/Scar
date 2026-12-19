@@ -2,7 +2,9 @@
 
 Expectations are read off the batch A goldens (tests/fixtures/golden/
 disposition.json), which captured what each host does on unmodified main.
-Nothing here is wired to a call site yet: this pins the owner in isolation.
+The call sites now route through this module; tests/test_disposition_golden.py
+pins their output and tests/test_disposition_census.py pins the single owner.
+This file pins the owner in isolation.
 """
 
 import json
