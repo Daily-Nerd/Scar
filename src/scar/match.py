@@ -8,6 +8,8 @@ code is the strongest signal) > path prefix (2.0) > pattern on the path (1.5).
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -86,6 +88,17 @@ class ScarMatch:
 # symbol, the edit does not mention it) only prove file proximity: they
 # render as one-line hints, not full bodies (precision engine).
 CONTENT_SIGNALS = frozenset({"content_pattern", "symbol", "command"})
+
+
+def anchor_fingerprint(scar: Scar) -> str:
+    """12 hex of sha256 over a scar's canonical anchors (#536): every anchor
+    kind, each list sorted, so reordering keeps the identity and any real edit
+    changes it. Candidate activity is keyed on it, so narrowing an anchor
+    starts a fresh count instead of inheriting urgency from the old one."""
+    canon = {"path": sorted(scar.path_anchors), "pattern": sorted(scar.pattern_anchors),
+             "symbol": sorted(scar.symbol_anchors), "command": sorted(scar.command_anchors)}
+    blob = json.dumps(canon, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 
 def has_content_signal(match: ScarMatch) -> bool:

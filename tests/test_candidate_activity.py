@@ -122,3 +122,141 @@ def test_firing_log_does_not_import_hooks():
     imported = [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
     imported += [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
     assert not [m for m in imported if "hooks" in m]
+
+
+# ---------------------------------------------------------------------------
+# Path follows the state link (R5)
+# ---------------------------------------------------------------------------
+
+
+def test_candidate_activity_path_follows_the_state_link(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("SCAR_STATE_DIR", raising=False)
+    assert append_candidate_activity(_row()) is True
+    legacy = home / ".claude" / "scar-state" / "candidate-activity.jsonl"
+    assert legacy.exists()
+    # readable through the ~/.scar/state name
+    assert (home / ".scar" / "state" / "candidate-activity.jsonl").read_text() == \
+        legacy.read_text()
+
+
+# ---------------------------------------------------------------------------
+# Config key (R9)
+# ---------------------------------------------------------------------------
+
+
+def _cfg(tmp_path, body):
+    from scar import config
+    (tmp_path / "config.json").write_text(body)
+    return config.load(tmp_path)
+
+
+def test_candidate_review_after_firings_defaults_to_ten(tmp_path):
+    from scar import config
+    assert config.load(tmp_path).candidate_review_after_firings == 10
+    assert _cfg(tmp_path, "{}").candidate_review_after_firings == 10
+
+
+def test_candidate_review_after_firings_reads_a_whole_number_and_zero(tmp_path):
+    assert _cfg(tmp_path, '{"candidate_review_after_firings": 3}'
+                ).candidate_review_after_firings == 3
+    assert _cfg(tmp_path, '{"candidate_review_after_firings": 0}'
+                ).candidate_review_after_firings == 0
+
+
+@pytest.mark.parametrize("bad", ["true", "false", "-1", "2.5", '"10"', "null", "[]"])
+def test_candidate_review_after_firings_rejects_everything_else(tmp_path, bad):
+    from scar.config import ConfigError
+    with pytest.raises(ConfigError, match="candidate_review_after_firings"):
+        _cfg(tmp_path, '{"candidate_review_after_firings": %s}' % bad)
+
+
+def test_an_older_key_set_is_ignored_by_the_new_reader(tmp_path):
+    assert _cfg(tmp_path, '{"review_after_firings": 7}').candidate_review_after_firings == 10
+
+
+# ---------------------------------------------------------------------------
+# shadow_candidates (R1, R3)
+# ---------------------------------------------------------------------------
+
+
+def _store(tmp_path):
+    from scar.store import ScarStore, init_scars
+    init_scars(tmp_path)
+    store = ScarStore(tmp_path, tmp_path / ".scars")
+    store.ensure_candidates_dir()
+    return store
+
+
+def _cand(store, name, *, status="candidate", anchors="  - path: src/x.py\n", extra=""):
+    text = ("---\ntype: fence\ntitle: T\nseverity: low\nconfidence: 0.5\n"
+            "created: 2026-12-18\nauthors: [claude-code]\n"
+            f"anchors:\n{anchors}{extra}status: {status}\n---\n\nBody.\n")
+    (store.candidates_dir / name).write_text(text)
+
+
+def test_shadow_candidates_keeps_a_plain_candidate(tmp_path):
+    store = _store(tmp_path)
+    _cand(store, "a.md")
+    assert [p.name for p, _ in store.shadow_candidates()] == ["a.md"]
+
+
+def test_shadow_candidates_excludes_amendments_archived_unparseable(tmp_path):
+    store = _store(tmp_path)
+    _cand(store, "ok.md")
+    _cand(store, "amend.md", status="amendment", extra="amends: 1\n")
+    _cand(store, "arch.md", status="archived")
+    (store.candidates_dir / "junk.md").write_text("no frontmatter")
+    assert [p.name for p, _ in store.shadow_candidates()] == ["ok.md"]
+
+
+def test_shadow_candidates_excludes_a_blocked_candidate(tmp_path):
+    store = _store(tmp_path)
+    _cand(store, "ok.md")
+    _cand(store, "blocked.md", anchors="  - path:\n")
+    names = [p.name for p, _ in store.shadow_candidates()]
+    assert "blocked.md" not in names and "ok.md" in names
+
+
+def test_shadow_candidates_excludes_uncompilable_and_redos_patterns(tmp_path):
+    store = _store(tmp_path)
+    _cand(store, "ok.md", anchors="  - pattern: 'foo+'\n")
+    _cand(store, "bad.md", anchors="  - pattern: '('\n")
+    _cand(store, "redos.md", anchors="  - pattern: '(a+)+$'\n")
+    _cand(store, "mixed.md", anchors="  - path: src/x.py\n  - pattern: '(a+)+$'\n")
+    assert [p.name for p, _ in store.shadow_candidates()] == ["ok.md"]
+
+
+def test_shadow_candidates_on_a_store_with_no_candidates_dir(tmp_path):
+    from scar.store import ScarStore
+    (tmp_path / ".scars").mkdir()
+    assert ScarStore(tmp_path, tmp_path / ".scars").shadow_candidates() == []
+
+
+# ---------------------------------------------------------------------------
+# anchor_fingerprint
+# ---------------------------------------------------------------------------
+
+
+def _scar(**kw):
+    from scar.model import Scar
+    return Scar(**kw)
+
+
+def test_anchor_fingerprint_is_twelve_hex_and_stable():
+    from scar.match import anchor_fingerprint
+    fp = anchor_fingerprint(_scar(path_anchors=["src/x.py"]))
+    assert len(fp) == 12 and int(fp, 16) >= 0
+    assert fp == anchor_fingerprint(_scar(path_anchors=["src/x.py"], title="other"))
+
+
+def test_anchor_fingerprint_changes_with_anchors_not_their_order():
+    from scar.match import anchor_fingerprint
+    a = anchor_fingerprint(_scar(path_anchors=["a", "b"]))
+    assert a == anchor_fingerprint(_scar(path_anchors=["b", "a"]))
+    assert a != anchor_fingerprint(_scar(path_anchors=["a"]))
+    assert a != anchor_fingerprint(_scar(pattern_anchors=["a", "b"]))
+    assert anchor_fingerprint(_scar(command_anchors=["git push"])) != \
+        anchor_fingerprint(_scar(symbol_anchors=["git push"]))
