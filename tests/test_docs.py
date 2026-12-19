@@ -1296,3 +1296,18 @@ def test_agents_doc_lists_the_candidate_activity_state_file():
     text = (ROOT / "website" / "docs" / "agents.md").read_text(encoding="utf-8")
     assert "candidate-activity.jsonl" in text
     assert "never shown to an agent" in text
+
+
+# --- #547: the session key is documented where the row fields are -------------
+
+def test_spec_documents_the_session_key_contract():
+    from scar.hooks import SESSION_KEY_DOMAIN, SESSION_KEY_KEY
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    section = " ".join(spec.split("### 9.6 ", 1)[1].split("\n### ", 1)[0].split())
+    assert f"`{SESSION_KEY_KEY}`" in section
+    # The preimage prefix is a published contract: a consumer recomputes the key
+    # from it, so the doc must name the one the code uses.
+    assert SESSION_KEY_DOMAIN.rstrip(b"\0").decode() in section
+    for needle in ("never written", "no secret salt", "is listed in `absent_keys`",
+                   "trajectory_id"):
+        assert needle in section, f"SPEC 9.6 does not say: {needle}"

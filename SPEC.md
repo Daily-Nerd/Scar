@@ -511,14 +511,28 @@ from the values.
 
 Omission alone cannot say *why* a key is missing, so every firing row also
 carries `absent_keys`: the per-call keys the writer looked for and the host did
-not supply on this call (`edit_id`, `context_bytes`; a verdict row declares only
-`edit_id`). It is always written, `[]` when nothing is absent. A key listed
+not supply on this call (`edit_id`, `context_bytes`, `session_key`, in that
+order; a verdict row never declares `context_bytes`). It is always written, `[]` when nothing is absent. A key listed
 there is a fact about the host. A key missing from a row that has no
 `absent_keys` at all means the row predates the field, the same rule as `armed_ids`.
 Windsurf's payload carries no per-call id and no transcript path (its
 `execution_id` is one agent turn, which can make several edits), so its rows
 list both. Those rows count as `verdicts_unplaceable` and
 `firings_context_unknown`, never as joined.
+
+`session_key` says which conversation a call belongs to, so firings and
+verdicts can be joined per session. It is the lowercase hex sha256 (64
+characters) of `scar-session-v1`, a NUL byte, the runtime name (`claude-code`,
+`codex` or `windsurf`), another NUL byte and the host's raw id, encoded as
+UTF-8. The raw id is `session_id` for Claude Code and Codex and `trajectory_id`
+for Windsurf. The prefix is fixed and public and there is no secret salt: the
+key is a join column, not a secret, and anyone who holds the raw id can
+recompute it. The raw id is never written to the firing log. Only a non-empty
+string counts as an id; otherwise the key is omitted and `session_key` is
+listed in `absent_keys`. It is never `null`, never the hash of an empty string
+and never the hash of a placeholder. A row with neither the key nor the
+`absent_keys` entry predates the field. A different preimage would need a new
+prefix, so equal keys always mean equal inputs.
 
 Every row writer requires this declaration. An adapter for a new host cannot
 write a row without stating what its host supplies, so a forgotten key can no
