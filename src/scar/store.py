@@ -16,7 +16,7 @@ from pathlib import Path
 from . import config
 from .actor import Actor, has_stamp, lifecycle_note, note_safe, stamp_note
 from .atomic import atomic_write_text
-from .lint import AmendmentVerdict, _is_redos_prone, amendment_verdict, lint_text
+from .lint import AmendmentVerdict, amendment_verdict, lint_text
 from .model import (AMENDABLE, AMENDMENT_STATUS, LIFECYCLE_TRANSITIONS, PROMOTE_ONLY, TYPES, ParseError,
                     Scar, UnreadableValue, parse_scar_text, policy, unsignable_reason)
 from .record import (amendable_hash, amendment_diff, apply_amendment, record_hash,
@@ -102,17 +102,6 @@ def active_slug(stem: str, scar_type: str) -> str:
     return slug
 
 SKIP_NAMES = {"readme.md", "template.md"}
-
-
-def _safe_pattern(pattern: str) -> bool:
-    """A pattern anchor that compiles and that lint would not reject as
-    ReDoS-prone: the only kind a candidate may have run against real input."""
-    try:
-        re.compile(pattern, re.IGNORECASE)
-    except re.error:
-        return False
-    return not _is_redos_prone(pattern)
-
 
 # The lifecycle table (#377, #442) is LIFECYCLE in model.py: lint reads it
 # too, and lint cannot import the store, which imports lint.
@@ -680,11 +669,10 @@ class ScarStore:
     def shadow_candidates(self) -> list[tuple[Path, Scar]]:
         """The pending candidates a hook may MEASURE against (#536): parsed,
         status exactly `candidate` (never an amendment or archived), nothing
-        blocking, and every pattern anchor compiles and is not ReDoS-prone.
-        Candidates are local, unvetted files that CI never linted, and the
-        matcher bounds input length, not backtracking (landmine #11), so an
-        unvetted regex must never reach search(). Shaped like `firing()` so
-        the same matcher takes it."""
+        blocking. Lifecycle only: whether a candidate's regexes may RUN is the
+        matcher's question (match.runnable_scar), because candidates are local
+        files CI never linted (landmine #11). Shaped like `firing()` so the
+        same matcher takes it."""
         out = []
         for path in self.candidates():
             try:
@@ -692,8 +680,6 @@ class ScarStore:
             except (ParseError, OSError):
                 continue
             if scar.status != "candidate" or scar.blocked_by:
-                continue
-            if not all(_safe_pattern(p) for p in scar.pattern_anchors):
                 continue
             out.append((path, scar))
         return out

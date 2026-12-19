@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .lint import _is_redos_prone
 from .model import Scar
 from .store import ScarStore
 from .violation_evidence import summarize_match
@@ -132,6 +133,35 @@ def _compile_anchor(pattern: str) -> re.Pattern[str] | None:
         return re.compile(pattern, re.IGNORECASE)
     except re.error:
         return None
+
+
+def runnable_scar(scar: Scar) -> bool:
+    """May every regex this scar carries run against real input? The ONE
+    owner of that rule: each pattern and command anchor must compile through
+    ``_compile_anchor`` (same flags the matcher uses) and not be one lint
+    rejects as ReDoS-prone. The hot path matches only linted active scars;
+    a pending candidate is an unvetted local file, so anything measuring it
+    must ask here first (landmine #11, #536)."""
+    return all(_runnable_anchor(p) for p in (*scar.pattern_anchors, *scar.command_anchors))
+
+
+@functools.lru_cache(maxsize=1024)
+def _runnable_anchor(pattern: str) -> bool:
+    return _compile_anchor(pattern) is not None and not _is_redos_prone(pattern)
+
+
+def shadow_match_target(shadow: list, root: Path, rel_path: str,
+                        new_content: str) -> list[ScarMatch]:
+    """``_match_target`` over pending candidates, the same matcher an active
+    scar gets, minus any candidate with an unrunnable regex. No top-k: any
+    match would have fired."""
+    return _match_target([(p, s) for p, s in shadow if runnable_scar(s)],
+                         root, rel_path, new_content)
+
+
+def shadow_match_command(store: ScarStore, command: str, shadow: list) -> list[ScarMatch]:
+    """``_rank_command`` over pending candidates, runnable ones only."""
+    return _rank_command(store, command, [(p, s) for p, s in shadow if runnable_scar(s)])
 
 
 def _pattern_anchor_matches(pattern: str, text: str,

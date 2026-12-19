@@ -220,13 +220,70 @@ def test_shadow_candidates_excludes_a_blocked_candidate(tmp_path):
     assert "blocked.md" not in names and "ok.md" in names
 
 
-def test_shadow_candidates_excludes_uncompilable_and_redos_patterns(tmp_path):
+def test_shadow_candidates_leaves_pattern_vetting_to_the_matcher(tmp_path):
+    """The store filters by lifecycle only. Whether a pattern may run is the
+    matcher's question (match.runnable_scar), so a bad pattern is still listed."""
     store = _store(tmp_path)
-    _cand(store, "ok.md", anchors="  - pattern: 'foo+'\n")
-    _cand(store, "bad.md", anchors="  - pattern: '('\n")
     _cand(store, "redos.md", anchors="  - pattern: '(a+)+$'\n")
-    _cand(store, "mixed.md", anchors="  - path: src/x.py\n  - pattern: '(a+)+$'\n")
-    assert [p.name for p, _ in store.shadow_candidates()] == ["ok.md"]
+    assert [p.name for p, _ in store.shadow_candidates()] == ["redos.md"]
+
+
+# ---------------------------------------------------------------------------
+# Matcher-side shadow path: an unvetted regex never reaches search() (R3)
+# ---------------------------------------------------------------------------
+
+
+def _load(store, name):
+    return next((p, s) for p, s in store.shadow_candidates() if p.name == name)
+
+
+@pytest.mark.parametrize("anchors", [
+    "  - pattern: '(a+)+$'\n",
+    "  - pattern: '('\n",
+    "  - path: src/x.py\n  - pattern: '(a+)+$'\n",
+    "  - path: src/x.py\n  - command: '(a+)+$'\n",
+    "  - command: '('\n",
+])
+def test_runnable_scar_refuses_uncompilable_and_redos_anchors(tmp_path, anchors):
+    from scar.match import runnable_scar
+    store = _store(tmp_path)
+    _cand(store, "c.md", anchors=anchors)
+    assert runnable_scar(_load(store, "c.md")[1]) is False
+
+
+@pytest.mark.parametrize("anchors", [
+    "  - pattern: 'foo+'\n", "  - path: src/x.py\n", "  - command: 'git push'\n"])
+def test_runnable_scar_accepts_plain_anchors(tmp_path, anchors):
+    from scar.match import runnable_scar
+    store = _store(tmp_path)
+    _cand(store, "c.md", anchors=anchors)
+    assert runnable_scar(_load(store, "c.md")[1]) is True
+
+
+def test_shadow_matchers_never_search_an_unrunnable_pattern(tmp_path, monkeypatch):
+    from scar import match
+    store = _store(tmp_path)
+    _cand(store, "redos.md", anchors="  - pattern: '(a+)+$'\n  - command: '(b+)+$'\n")
+    _cand(store, "ok.md", anchors="  - path: src/x.py\n")
+    shadow = store.shadow_candidates()
+
+    def boom(pattern, text, limit=match.MAX_ANCHOR_SCAN):
+        raise AssertionError(f"search() reached for {pattern!r}")
+    monkeypatch.setattr(match, "_pattern_anchor_matches", boom)
+    hits = match.shadow_match_target(shadow, tmp_path, "src/x.py", "a" * 40 + "!")
+    assert [m.source.name for m in hits] == ["ok.md"]
+    assert match.shadow_match_command(store, "b" * 40 + "!", shadow) == []
+
+
+def test_shadow_match_target_uses_the_active_matcher(tmp_path):
+    """Same matcher: an identical active scar and candidate match the same."""
+    from scar import match
+    store = _store(tmp_path)
+    _cand(store, "c.md", anchors="  - path: src/\n  - pattern: 'TODO'\n")
+    cand = store.shadow_candidates()
+    for rel, content in (("src/x.py", "TODO"), ("src/x.py", ""), ("docs/a.md", "TODO")):
+        assert [m.matched_by for m in match.shadow_match_target(cand, tmp_path, rel, content)] \
+            == [m.matched_by for m in match._match_target(cand, tmp_path, rel, content)]
 
 
 def test_shadow_candidates_on_a_store_with_no_candidates_dir(tmp_path):
