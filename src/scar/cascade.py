@@ -40,6 +40,8 @@ from .hooks import (
     _extract_edit_content,
     _log_firing,
     _log_violation_firing,
+    is_session_bucket,
+    record_hook_failure,
     record_candidate_matches,
     _matched_by_of,
     CASCADE_SHAPE,
@@ -89,16 +91,33 @@ def fire_state_path() -> Path:
 def _load_fire_state() -> dict[str, float]:
     """Recorded fires that have not expired. Best-effort: a missing, corrupt,
     or unreadable file reads as empty, worst case a scar blocks once more
-    than it strictly had to, never a crash."""
+    than it strictly had to, never a crash.
+
+    Keys are `<bucket>|<scar id>|<target>` with the bucket from
+    `CallSignals.bucket()`. An entry filed under anything else was written
+    before #547 under the raw `trajectory_id` (or the literal "unknown"). This
+    module owns the file, so it removes those itself: they are not returned
+    and, if there were any, the file is rewritten without them on this call.
+    They would have been rewritten away within the TTL anyway; this is the
+    difference between "leaves with the next block" and "is gone now"."""
+    path = fire_state_path()
     try:
-        raw = json.loads(fire_state_path().read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(raw, dict):
         return {}
     cutoff = time.time() - FIRE_TTL_SECONDS
-    return {k: v for k, v in raw.items()
-            if isinstance(k, str) and isinstance(v, (int, float)) and v >= cutoff}
+    filed = {k: v for k, v in raw.items()
+             if isinstance(k, str) and is_session_bucket(k.split("|", 1)[0])}
+    if len(filed) != len(raw):
+        try:
+            atomic_write_text(path, json.dumps(
+                {k: v for k, v in filed.items() if isinstance(v, (int, float))}))
+        except Exception as exc:
+            record_hook_failure("fire-state-migration", exc)
+    return {k: v for k, v in filed.items()
+            if isinstance(v, (int, float)) and v >= cutoff}
 
 
 def _remember_fired(keys: list[str]) -> bool:

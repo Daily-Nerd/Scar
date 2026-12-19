@@ -142,3 +142,50 @@ def test_a_migration_failure_is_recorded_and_changes_nothing_else(
                 hooks.hook_failures_path().read_text().splitlines()]
     assert [f["hook"] for f in failures] == ["drafter-migration"]
     assert not (tmp_path / "state" / hooks.DRAFTER_MIGRATED).exists()
+
+
+# --- Windsurf's block-once memory (cascade-fire-state.json) -----------------
+
+def _fire_file(tmp_path):
+    return tmp_path / "state" / "cascade-fire-state.json"
+
+
+def test_fire_state_drops_keys_that_are_not_filed_under_a_session_bucket(
+        repo, tmp_path):
+    import time
+
+    from scar import cascade
+    now = time.time()
+    _fire_file(tmp_path).write_text(json.dumps({
+        f"{RAW}|1|/t": now, "unknown|1|/t": now, "garbage": now,
+        f"{KEY}|1|/t": now, f"{hooks.NO_SESSION_BUCKET}|2|/t": now}))
+    kept = cascade._load_fire_state()
+    assert set(kept) == {f"{KEY}|1|/t", f"{hooks.NO_SESSION_BUCKET}|2|/t"}
+    # the file itself is cleaned on the same call, not at the next block
+    assert set(json.loads(_fire_file(tmp_path).read_text())) == set(kept)
+    assert RAW not in _fire_file(tmp_path).read_text()
+
+
+def test_fire_state_that_needs_no_cleaning_is_not_rewritten(repo, tmp_path, monkeypatch):
+    import time
+
+    from scar import cascade
+    _fire_file(tmp_path).write_text(json.dumps({f"{KEY}|1|/t": time.time()}))
+    writes = []
+    monkeypatch.setattr(cascade, "atomic_write_text", lambda *a, **k: writes.append(a))
+    cascade._load_fire_state()
+    assert writes == []
+
+
+def test_a_failed_cleanup_of_fire_state_still_returns_the_good_keys(
+        repo, tmp_path, monkeypatch):
+    import time
+
+    from scar import cascade
+    _fire_file(tmp_path).write_text(json.dumps(
+        {f"{RAW}|1|/t": time.time(), f"{KEY}|1|/t": time.time()}))
+
+    def boom(*a, **k):
+        raise OSError("read-only")
+    monkeypatch.setattr(cascade, "atomic_write_text", boom)
+    assert set(cascade._load_fire_state()) == {f"{KEY}|1|/t"}
