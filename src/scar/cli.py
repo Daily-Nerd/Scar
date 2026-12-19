@@ -458,6 +458,7 @@ def _status_report(data: dict) -> _Report:
                      f"{s['review_after']} \u2014 re-verify, then update the date or archive")
     for r in data["firing_review"]:
         lines.append(f"  REVIEW DUE [{r['type']} {output.label(r['id'], r['file'])}] {r['reason']}")
+    lines.extend(_candidate_lines(data.get("candidate_activity", [])))
     lines.append(f"  {c['orphan_detected']} orphan-detected (firing, anchors gone), "
                  f"{c['orphaned']} orphaned (persisted), "
                  f"{c['partial_rot']} partial-rot (firing, \u22651 anchor dead)")
@@ -538,6 +539,7 @@ def _lint_report(data: dict) -> _Report:
     # even though the scar is otherwise healthy.
     for r in data["firing_review"]:
         lines.append(f"WARNING firing-review: scar {output.label(r['scar_id'], r['file'])} \u2014 {r['reason']}")
+    lines.extend(line.lstrip() for line in _candidate_lines(data.get("candidate_activity", [])))
     if data["shallow_clone"]:
         lines.append("note: shallow clone \u2014 evidence-reachability check skipped "
                      "(actions/checkout defaults to depth 1; use fetch-depth: 0)")
@@ -771,6 +773,50 @@ def _firing_reviews(store):
         return []
 
 
+def _candidate_activity(store, ctx, breadth_by_file: dict | None = None) -> list[dict]:
+    """Per pending candidate, how often the shared matcher matched it on this
+    machine (#536), for `status`, `lint` and the review queue. Reads the
+    candidate-activity log through its one reader, which never raises: a
+    missing or unreadable log reads as zeros, i.e. "no data here", and the
+    entries are still listed. An unreadable config.json gives a null
+    threshold (lint reports the config error itself). `breadth_by_file`
+    reuses what lint already measured."""
+    from .firing_log import candidate_activity_path, read_candidate_activity
+    from .match import anchor_breadth
+    from .review import candidate_activity
+    try:
+        cfg = config.load(store.scars_dir)
+    except config.ConfigError:
+        cfg = None
+
+    def breadth_of(scar, rel):
+        found = (breadth_by_file[rel] if breadth_by_file is not None and rel in breadth_by_file
+                 else anchor_breadth(scar, ctx, rel))
+        return None if found is None else [b._asdict() for b in found]
+
+    return candidate_activity(store, read_candidate_activity(candidate_activity_path()),
+                              store.pending_candidates(), cfg, breadth_of)
+
+
+def _candidate_lines(entries: list[dict]) -> list[str]:
+    """One plain line per candidate with matches. The count is shared-matcher
+    matches on any runtime, never a firing, and says so by its name."""
+    lines = []
+    for e in entries:
+        if not e["matched"]:
+            continue
+        line = (f"  candidate {e['file'].removeprefix('candidates/')}: matched "
+                f"{e['matched']} times (first {(e['first_seen'] or '')[:10]}, "
+                f"last {(e['last_seen'] or '')[:10]})")
+        if e["over_threshold"]:
+            line += f", threshold {e['threshold']}: promote or archive"
+        if e["breadth"]:
+            widest = max(e["breadth"], key=lambda b: b["share"])
+            line += f"; broadest anchor covers {widest['share']:.0%} of tracked files"
+        lines.append(line)
+    return lines
+
+
 def _review_due(store) -> list[tuple[Path, Scar]]:
     """Firing scars whose review_after date has passed. The one definition
     shared by `status` and `lint` so the two JSON surfaces cannot disagree."""
@@ -865,7 +911,11 @@ def _review_queue_markdown(store, data: dict) -> str:
         add(rd["file"], f"review_after {rd['review_after']} passed", cmd,
             " or bump review_after")
 
-    if not states and not data["failed_files"]:
+    # Pending candidates that the shared matcher keeps matching (#536): over
+    # their threshold only, and never a threshold of 0 (off). The count is read
+    # from this machine's log, so the rows are empty in CI by construction.
+    cand_rows = [e for e in data.get("candidate_activity", []) if e["over_threshold"]]
+    if not states and not data["failed_files"] and not cand_rows:
         return ""
     lines = []
     # Files with lint errors (unparseable, or parseable but failing an error
@@ -895,8 +945,19 @@ def _review_queue_markdown(store, data: dict) -> str:
             _md_code(c.replace("<path>", where)) + tail for c, tail in cmds[file])
         lines.append(f"- [ ] {who} {title_md} {where_md}: "
                      f"{'; '.join(states[file])}. Suggested: {cmd}")
+    for e in sorted(cand_rows, key=lambda e: e["file"]):
+        name = e["file"].removeprefix("candidates/")
+        row = (f"- [ ] candidate {_md_code(name)}: matched {e['matched']} times "
+               f"(first {(e['first_seen'] or '')[:10]}, last {(e['last_seen'] or '')[:10]})")
+        if e["breadth"]:
+            widest = max(e["breadth"], key=lambda b: b["share"])
+            row += f"; broadest anchor covers {widest['share']:.0%} of tracked files"
+        promote = _md_code("scar promote " + name)
+        archive = _md_code("scar archive " + name + ' --reason "..."')
+        lines.append(f"{row}. Suggested: {promote}; {archive}")
     tail = ["", "Firing-log signals (firing review, never fired) are not included: "
-                "the firing log is machine-local and empty in CI."]
+                "the firing log is machine-local and empty in CI. Candidate match "
+                "counts come from this machine's log and are empty in CI."]
     # GitHub rejects issue bodies over 65536 characters. Scar owns the cap so
     # no consumer has to: drop trailing rows and say how many were omitted.
     def omit_line(n: int) -> list[str]:
@@ -1122,27 +1183,29 @@ def _cmd_lint(args) -> int:
     # Floor: below ~20 tracked files a single file already exceeds 5%, so the
     # share is quantization noise, not breadth signal (the predicted
     # small-repo instability). Skip the check entirely rather than warn on it.
-    if ctx is not None and len(ctx.tracked_paths) >= 20:
-        from .match import _path_anchor_matches
-        n_tracked = len(ctx.tracked_paths)
+    # The measure is match.anchor_breadth (shared with status and the review
+    # queue); it also covers pending candidates, so a broad draft is flagged
+    # before it is promoted. Measured once here, reported at the two places
+    # below that the findings have always appeared.
+    from .match import BROAD_SHARE, anchor_breadth
+    breadth_by_file: dict[str, list | None] = {}
+    if ctx is not None:
         for rel, parsed in parsed_files:
-            if not parsed.fires:
-                continue
-            for anchor in parsed.path_anchors:
-                covered = sum(1 for p in ctx.tracked_paths
-                              if _path_anchor_matches(anchor, p))
-                share = covered / n_tracked
-                if share >= 0.25:
-                    findings_by_file.append((rel, [Finding(
-                        "warning", f"path anchor '{anchor}' matches "
-                        f"{share:.0%} of tracked files ({covered}/{n_tracked}): "
-                        "too broad to discriminate; narrow it to the "
-                        "files the scar actually protects")]))
+            if parsed.fires or parsed.status == "candidate":
+                breadth_by_file[rel] = anchor_breadth(parsed, ctx, rel)
+    for rel, parsed in parsed_files:
+        for b in breadth_by_file.get(rel) or []:
+            if b.kind == "path" and b.share >= BROAD_SHARE:
+                findings_by_file.append((rel, [Finding(
+                    "warning", f"path anchor '{b.anchor}' matches "
+                    f"{b.share:.0%} of tracked files ({b.covered}/{b.tracked}): "
+                    "too broad to discriminate; narrow it to the "
+                    "files the scar actually protects")]))
 
     # Three dead shapes (#325), all warnings: each is sometimes deliberate,
     # and an error would block promotion on a judgment call.
     if ctx is not None:
-        from .match import _anchor_signal, _pattern_anchor_matches
+        from .match import _anchor_signal
         from .orphan import _path_anchor_live, _pattern_anchor_live
 
         # A violation that can never arm. The matcher arms a violation only
@@ -1198,33 +1261,17 @@ def _cmd_lint(args) -> int:
                         "to nothing never fires)")]))
 
         # Broad pattern anchors: the path-breadth rule above, applied to the
-        # pattern anchors it ignores. A pattern is matched against the path
-        # AND the content of the file being edited, so it counts a file when
-        # either matches. Anchors combine with OR, so a broad pattern beside
-        # a narrow path anchor narrows nothing. Same floor and line as the
-        # path check, same self-exclusion as _pattern_anchor_live, and the
-        # whole body is scanned (limit=None) for the reason given there.
-        n_tracked = len(ctx.tracked_paths)
-        if n_tracked >= 20:
-            for rel, parsed in parsed_files:
-                if not parsed.fires:
-                    continue
-                for pattern in parsed.pattern_anchors:
-                    covered = sum(
-                        1 for p in ctx.tracked_paths
-                        if p != rel and (
-                            _pattern_anchor_matches(pattern, p)
-                            or (ctx.file_contents.get(p) and
-                                _pattern_anchor_matches(
-                                    pattern, ctx.file_contents[p],
-                                    limit=None))))
-                    share = covered / n_tracked
-                    if share >= 0.25:
-                        findings_by_file.append((rel, [Finding(
-                            "warning", f"pattern anchor '{pattern}' matches "
-                            f"{share:.0%} of tracked files ({covered}/{n_tracked}) "
-                            "by path or content; too broad to discriminate, "
-                            "narrow it to what the scar actually guards")]))
+        # pattern anchors it ignores (see match.anchor_breadth for how a
+        # pattern is counted). Anchors combine with OR, so a broad pattern
+        # beside a narrow path anchor narrows nothing.
+        for rel, parsed in parsed_files:
+            for b in breadth_by_file.get(rel) or []:
+                if b.kind == "pattern" and b.share >= BROAD_SHARE:
+                    findings_by_file.append((rel, [Finding(
+                        "warning", f"pattern anchor '{b.anchor}' matches "
+                        f"{b.share:.0%} of tracked files ({b.covered}/{b.tracked}) "
+                        "by path or content; too broad to discriminate, "
+                        "narrow it to what the scar actually guards")]))
 
     # Firing-count review (#274): a scar that keeps firing without being
     # revised. Advisory like every other lifecycle signal here, only the
@@ -1271,6 +1318,7 @@ def _cmd_lint(args) -> int:
         "failed_files": sorted(failed_files),
         "review_due": _review_due_json(store, review_due),
         "amendments": amendments,
+        "candidate_activity": _candidate_activity(store, ctx, breadth_by_file),
     }
     if getattr(args, "verify_promotion", False):
         from .verify import verify_store
@@ -1328,6 +1376,7 @@ def _cmd_status(args) -> int:
         partial = detect_partial_rot(store, ctx, repo=store.root)
     persisted = [(f, s) for f, s in store.parsed() if s.status == "orphaned"]
     reviews = _firing_reviews(store)
+    activity = _candidate_activity(store, ctx)
 
     data = {
         "scars_dir": str(store.scars_dir),
@@ -1355,6 +1404,10 @@ def _cmd_status(args) -> int:
         "partial_rot": [{"scar_id": pr.scar_id, "file": pr.file,
                          "reason": _partial_rot_reason(pr)} for pr in partial],
         "broken": [b.name for b in broken],
+        # Additive (#536): shared-matcher matches per pending candidate on THIS
+        # machine, never a firing count and never the firing log's. Local data:
+        # empty on a fresh checkout and in CI.
+        "candidate_activity": activity,
         "counts": {
             "active": len(active),
             "candidates": len(cands),
@@ -1364,6 +1417,8 @@ def _cmd_status(args) -> int:
             "partial_rot": len(partial),
             "broken": len(broken),
             "firing_review": len(reviews),
+            "candidate_activity_over_threshold": sum(
+                1 for e in activity if e["over_threshold"]),
         },
     }
 
@@ -3577,12 +3632,18 @@ def _cmd_gc(args) -> int:
     removed_markers = gc_mod.prune_markers(state_dir, args.days, dry_run=dry_run)
     dropped_firings = gc_mod.truncate_firing_log(
         firing_log_path(), args.max_firings, dry_run=dry_run)
+    from .firing_log import candidate_activity_path
+    dropped_candidate_rows = gc_mod.truncate_firing_log(
+        candidate_activity_path(), args.max_firings, dry_run=dry_run)
     candidates = gc_mod.candidate_ages(store)
     fp_log = gc_mod.fp_log_report(store, fp_log_path(store))
 
     data = {
         "removed_markers": len(removed_markers),
         "dropped_firings": dropped_firings,
+        # The candidate-activity file is capped on its own with the same
+        # --max-firings, so its rows can never evict a firing-log line (#536).
+        "dropped_candidate_rows": dropped_candidate_rows,
         "dry_run": dry_run,
         "candidates": candidates,
         "fp_log": fp_log,
@@ -3597,6 +3658,9 @@ def _cmd_gc(args) -> int:
         output.say(output.fmt(
             "  firing log: {} {} line(s) (kept newest {})",
             fverb, dropped_firings, args.max_firings))
+        output.say(output.fmt(
+            "  candidate activity: {} {} row(s) (kept newest {})",
+            fverb, dropped_candidate_rows, args.max_firings))
         output.say(output.fmt("  {} candidate(s) pending review", len(candidates)))
         for c in candidates:
             output.say(output.fmt("    {}, {}d old{}", c['name'], c['age_days'],

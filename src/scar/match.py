@@ -14,6 +14,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from .lint import _is_redos_prone
 from .model import Scar
@@ -100,6 +101,53 @@ def anchor_fingerprint(scar: Scar) -> str:
              "symbol": sorted(scar.symbol_anchors), "command": sorted(scar.command_anchors)}
     blob = json.dumps(canon, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+
+
+# Below ~20 tracked files a single file already exceeds 5%, so a coverage share
+# is quantization noise, not a breadth signal: not measured, not zero.
+BREADTH_MIN_TRACKED = 20
+# Lint warns when one anchor covers at least this share of tracked files (#189).
+BROAD_SHARE = 0.25
+
+
+class Breadth(NamedTuple):
+    """How much of the tracked tree one path or pattern anchor covers."""
+    anchor: str
+    kind: str            # "path" or "pattern"
+    covered: int
+    tracked: int
+    share: float
+
+
+def anchor_breadth(scar: Scar, ctx, self_rel: str) -> list[Breadth] | None:
+    """Coverage of each path and pattern anchor of `scar` over the tracked
+    files (#189), the ONE measure lint (firing scars and pending candidates),
+    status and the review queue share. None, never [], when it cannot be
+    measured: no repo context, fewer than BREADTH_MIN_TRACKED tracked files,
+    or a regex that may not run (runnable_scar). A path anchor counts every tracked file it matches. A pattern is
+    matched against the path AND the whole content (limit=None, as orphan
+    detection does), excluding the scar's own file so it cannot vouch for
+    itself."""
+    if ctx is None or len(ctx.tracked_paths) < BREADTH_MIN_TRACKED:
+        return None
+    if not runnable_scar(scar):
+        # A pending candidate is unvetted: its regex must not be swept over
+        # whole file bodies any more than over an edit (landmine #11).
+        return None
+    n = len(ctx.tracked_paths)
+    out: list[Breadth] = []
+    for anchor in scar.path_anchors:
+        covered = sum(1 for p in ctx.tracked_paths if _path_anchor_matches(anchor, p))
+        out.append(Breadth(anchor, "path", covered, n, covered / n))
+    for pattern in scar.pattern_anchors:
+        covered = sum(
+            1 for p in ctx.tracked_paths
+            if p != self_rel and (
+                _pattern_anchor_matches(pattern, p)
+                or (ctx.file_contents.get(p) and _pattern_anchor_matches(
+                    pattern, ctx.file_contents[p], limit=None))))
+        out.append(Breadth(pattern, "pattern", covered, n, covered / n))
+    return out
 
 
 def has_content_signal(match: ScarMatch) -> bool:

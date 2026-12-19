@@ -2870,6 +2870,7 @@ def test_gc_json_shape_empty_state(repo, capsys, monkeypatch):
     assert data == {
         "removed_markers": 0,
         "dropped_firings": 0,
+        "dropped_candidate_rows": 0,
         "dry_run": False,
         "candidates": [],
         "fp_log": {"present": False, "size": 0, "lines": 0,
