@@ -154,7 +154,7 @@ def shadow_match_target(shadow: list, root: Path, rel_path: str,
                         new_content: str) -> list[ScarMatch]:
     """``_match_target`` over pending candidates, the same matcher an active
     scar gets, minus any candidate with an unrunnable regex. No top-k: any
-    match would have fired."""
+    match is counted."""
     return _match_target([(p, s) for p, s in shadow if runnable_scar(s)],
                          root, rel_path, new_content)
 

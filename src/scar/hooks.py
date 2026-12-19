@@ -801,7 +801,7 @@ def record_candidate_matches(store: ScarStore, *, runtime: str,
                              signals: CallSignals,
                              targets: list[tuple[Path | str, str]] = (),
                              command: str | None = None) -> None:
-    """Record what the store's pending candidates WOULD have matched (#536).
+    """Record which of the store's pending candidates match this action (#536).
 
     Called by every precheck entry point AFTER the agent-facing output and the
     firing-log write, so it can neither change nor delay what the agent sees.
@@ -811,7 +811,10 @@ def record_candidate_matches(store: ScarStore, *, runtime: str,
     with none of the firing-log keys a reader counts. The candidate's own
     file is never its firing (editing a draft is not it firing, cf. #148).
     The matcher is the active scars' own (``match.shadow_match_*``); a
-    candidate with an unrunnable regex is skipped before any search()."""
+    candidate with an unrunnable regex is skipped before any search().
+    A row means a shared-matcher MATCH on every runtime; it is not a firing
+    (Windsurf logs an active scar only when it blocks), so rows keep their
+    `runtime` for a later per-runtime view."""
     try:
         from .match import anchor_fingerprint, shadow_match_command, shadow_match_target
         shadow = store.shadow_candidates()

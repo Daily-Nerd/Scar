@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 CONFIG_NAME = "config.json"
-DEFAULT_CANDIDATE_REVIEW_AFTER_FIRINGS = 10
+DEFAULT_CANDIDATE_REVIEW_AFTER_MATCHES = 10
 # The shape of record.record_hash: "u" and unpadded base64url of a 34-byte
 # sha256 multihash. A pin of any other shape could never match a record.
 _RECORD_HASH_RE = re.compile(r"u[A-Za-z0-9_-]{46}")
@@ -46,10 +46,10 @@ class Config:
     signed_from: int | None = None
     # Scar id to the record hash it had when signing was turned on.
     pre_signing: dict[int, str] = field(default_factory=dict)
-    # How many would-have-fired rows make a pending candidate worth a review
+    # How many shared-matcher matches make a pending candidate worth a review
     # (#536). 0 turns the review-queue row off. Read at report time only, never
     # by a hook.
-    candidate_review_after_firings: int = DEFAULT_CANDIDATE_REVIEW_AFTER_FIRINGS
+    candidate_review_after_matches: int = DEFAULT_CANDIDATE_REVIEW_AFTER_MATCHES
 
 
 def load(scars_dir: Path) -> Config:
@@ -86,15 +86,15 @@ def load(scars_dir: Path) -> Config:
                 raise ConfigError(f"{CONFIG_NAME}: pre_signing {key} must be a record hash "
                                   "as `scar lint` prints it")
             pre_signing[int(key)] = value
-    candidate_review = DEFAULT_CANDIDATE_REVIEW_AFTER_FIRINGS
-    if "candidate_review_after_firings" in raw:
-        candidate_review = raw["candidate_review_after_firings"]
+    candidate_review = DEFAULT_CANDIDATE_REVIEW_AFTER_MATCHES
+    if "candidate_review_after_matches" in raw:
+        candidate_review = raw["candidate_review_after_matches"]
         # bool is an int in Python; `true` is not a count. 0 is allowed: off.
         if type(candidate_review) is not int or candidate_review < 0:
-            raise ConfigError(f"{CONFIG_NAME}: candidate_review_after_firings must be a "
+            raise ConfigError(f"{CONFIG_NAME}: candidate_review_after_matches must be a "
                               "whole number of 0 or more (0 turns it off)")
     return Config(org=org, signed_from=signed_from, pre_signing=pre_signing,
-                  candidate_review_after_firings=candidate_review)
+                  candidate_review_after_matches=candidate_review)
 
 
 def signing_problem(cfg: Config, next_id: int) -> str | None:

@@ -153,28 +153,30 @@ def _cfg(tmp_path, body):
     return config.load(tmp_path)
 
 
-def test_candidate_review_after_firings_defaults_to_ten(tmp_path):
+def test_candidate_review_after_matches_defaults_to_ten(tmp_path):
     from scar import config
-    assert config.load(tmp_path).candidate_review_after_firings == 10
-    assert _cfg(tmp_path, "{}").candidate_review_after_firings == 10
+    assert config.load(tmp_path).candidate_review_after_matches == 10
+    assert _cfg(tmp_path, "{}").candidate_review_after_matches == 10
 
 
-def test_candidate_review_after_firings_reads_a_whole_number_and_zero(tmp_path):
-    assert _cfg(tmp_path, '{"candidate_review_after_firings": 3}'
-                ).candidate_review_after_firings == 3
-    assert _cfg(tmp_path, '{"candidate_review_after_firings": 0}'
-                ).candidate_review_after_firings == 0
+def test_candidate_review_after_matches_reads_a_whole_number_and_zero(tmp_path):
+    assert _cfg(tmp_path, '{"candidate_review_after_matches": 3}'
+                ).candidate_review_after_matches == 3
+    assert _cfg(tmp_path, '{"candidate_review_after_matches": 0}'
+                ).candidate_review_after_matches == 0
 
 
 @pytest.mark.parametrize("bad", ["true", "false", "-1", "2.5", '"10"', "null", "[]"])
-def test_candidate_review_after_firings_rejects_everything_else(tmp_path, bad):
+def test_candidate_review_after_matches_rejects_everything_else(tmp_path, bad):
     from scar.config import ConfigError
-    with pytest.raises(ConfigError, match="candidate_review_after_firings"):
-        _cfg(tmp_path, '{"candidate_review_after_firings": %s}' % bad)
+    with pytest.raises(ConfigError, match="candidate_review_after_matches"):
+        _cfg(tmp_path, '{"candidate_review_after_matches": %s}' % bad)
 
 
-def test_an_older_key_set_is_ignored_by_the_new_reader(tmp_path):
-    assert _cfg(tmp_path, '{"review_after_firings": 7}').candidate_review_after_firings == 10
+def test_a_sibling_or_pre_rename_key_is_ignored_with_no_alias(tmp_path):
+    assert _cfg(tmp_path, '{"review_after_firings": 7}').candidate_review_after_matches == 10
+    old = "candidate_review_after_" + "firings"
+    assert _cfg(tmp_path, '{"%s": 3}' % old).candidate_review_after_matches == 10
 
 
 # ---------------------------------------------------------------------------
