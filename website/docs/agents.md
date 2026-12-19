@@ -41,10 +41,22 @@ print the commands to run, and exit `2`. Finding nothing to install exits `0`.
 
 ## Where Scar keeps its state
 
-Machine state (the firing log, hook failure log, drafter markers, Cascade
-block-once state) is named `~/.scar/state/`, not a folder inside any agent's
+Machine state (the firing log, the candidate activity log, hook failure log,
+drafter markers, Cascade block-once state) is named `~/.scar/state/`, not a folder inside any agent's
 config. Set `SCAR_STATE_DIR` to use another folder; it wins over everything
 else and Scar makes no filesystem call to resolve it. An empty `SCAR_STATE_DIR` is treated as unset.
+
+`candidate-activity.jsonl` in that folder records when a pending candidate
+matched an edit or command, so a reviewer can tell which drafts are worth
+promoting. It is never shown to an agent: hook output is byte-identical with
+or without pending candidates. `scar status --json` and `scar lint --json`
+report the count as `matched` per candidate. It counts matches by the same
+matcher active scars use, on every runtime, so it is not a firing count
+(Windsurf logs an active scar only when it blocks). The counts are local to
+the machine and empty in CI. When Scar writes no state on a machine the entry
+says `not_measured: "no_state"` instead of a zero. `candidate_review_after_matches`
+in `.scars/config.json` (default 10, `0` turns it off) sets when a candidate
+shows up in `scar lint --review-queue`.
 
 When `~/.claude` exists, `~/.scar/state` is a symlink. The bytes still live in
 `~/.claude/scar-state`, where older versions keep writing, so an older Scar and

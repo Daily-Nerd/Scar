@@ -1276,3 +1276,23 @@ def test_the_state_docs_say_an_empty_override_is_unset_and_count_entries_not_row
     agents = _agents_state_section()
     assert "empty `SCAR_STATE_DIR` is treated as unset" in agents
     assert "entries" in agents and "reports the rows" not in agents
+
+
+# --- #536: candidate activity is documented where consumers look -------------
+
+def test_spec_documents_candidate_activity_contract():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    for needle in ("candidate_activity", "candidate_activity_over_threshold",
+                   "`not_measured`", '"no_state"', "candidate_review_after_matches",
+                   "candidate-activity.jsonl", "dropped_candidate_rows",
+                   "shared-matcher matches on every runtime",
+                   "Windsurf logs only blocks", "empty in CI"):
+        assert needle in spec, needle
+    assert "would have fired" not in spec
+    assert "candidate_review_after_firings" not in spec
+
+
+def test_agents_doc_lists_the_candidate_activity_state_file():
+    text = (ROOT / "website" / "docs" / "agents.md").read_text(encoding="utf-8")
+    assert "candidate-activity.jsonl" in text
+    assert "never shown to an agent" in text
