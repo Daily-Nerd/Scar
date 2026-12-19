@@ -372,9 +372,14 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "scar"
 #   cli.py       init example seed, a log append, candidate write
 #   mcp.py       candidate write (scar_draft)
 #   gc / cascade absent: their atomic replace moved to atomic.py (2 -> 0 each)
+#   draftcheck.py the throttle and last-check marker touches, under state
 #   hooks.py     log appends, and the hook failure record's append (#420); its
-#                size-cap rewrite moved to atomic.py, so 6 -> 4
+#                size-cap rewrite moved to atomic.py, so 6 -> 4; the drafter
+#                marker touch, unseen until #538 taught the census touch(): 5
 #   installer.py hook and settings files
+#   state.py     ~/.scar/state itself (#538): the link (os.symlink), the
+#                scar-made folder's marker and its rename onto the final name,
+#                and the one-time notice marker's exclusive create (os.open)
 # renames.py is absent on purpose: it writes only through the gate. If this
 # test fails, the new write either targets an active scar file, in which case
 # it must go through store.write_active_scar, or it targets something else and
@@ -382,15 +387,27 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "scar"
 ALLOWED_WRITE_SITES = {
     "atomic.py": 2,
     "cli.py": 3,
-    "hooks.py": 4,
+    "draftcheck.py": 2,
+    "hooks.py": 5,
     "installer.py": 8,
     "mcp.py": 1,
+    "state.py": 4,
     "store.py": 5,
 }
 
-_WRITE_ATTRS = {"write_text", "write_bytes"}
+_WRITE_ATTRS = {"write_text", "write_bytes", "touch", "symlink_to", "hardlink_to"}
 _WRITE_FUNCS = {("os", "replace"), ("os", "rename"), ("shutil", "copyfile"),
-                ("shutil", "copy"), ("shutil", "copy2"), ("shutil", "move")}
+                ("shutil", "copy"), ("shutil", "copy2"), ("shutil", "move"),
+                ("os", "symlink"), ("os", "link")}
+_WRITE_FLAGS = {"O_WRONLY", "O_RDWR", "O_CREAT", "O_APPEND", "O_TRUNC"}
+
+
+def _flags_write(call):
+    """os.open(path, flags): a write when any write flag appears in flags."""
+    flags = call.args[1] if len(call.args) >= 2 else next(
+        (kw.value for kw in call.keywords if kw.arg == "flags"), None)
+    return flags is not None and any(
+        isinstance(n, ast.Attribute) and n.attr in _WRITE_FLAGS for n in ast.walk(flags))
 
 
 def _mode_writes(call):
@@ -403,23 +420,30 @@ def _mode_writes(call):
     return isinstance(mode, str) and any(c in mode for c in "wax+")
 
 
+def _count_writes(source):
+    count = 0
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        if isinstance(fn, ast.Attribute):
+            owner = fn.value.id if isinstance(fn.value, ast.Name) else None
+            if fn.attr in _WRITE_ATTRS or (owner, fn.attr) in _WRITE_FUNCS:
+                count += 1
+            elif (owner, fn.attr) == ("os", "open"):
+                count += _flags_write(node)
+            elif fn.attr in ("open", "fdopen") and _mode_writes(
+                    node if owner in ("os",) else _shift(node)):
+                count += 1
+        elif isinstance(fn, ast.Name) and fn.id == "open" and _mode_writes(node):
+            count += 1
+    return count
+
+
 def _write_sites():
     sites = {}
     for path in sorted(SRC.glob("*.py")):
-        count = 0
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(node, ast.Call):
-                continue
-            fn = node.func
-            if isinstance(fn, ast.Attribute):
-                owner = fn.value.id if isinstance(fn.value, ast.Name) else None
-                if fn.attr in _WRITE_ATTRS or (owner, fn.attr) in _WRITE_FUNCS:
-                    count += 1
-                elif fn.attr in ("open", "fdopen") and _mode_writes(
-                        node if owner in ("os",) else _shift(node)):
-                    count += 1
-            elif isinstance(fn, ast.Name) and fn.id == "open" and _mode_writes(node):
-                count += 1
+        count = _count_writes(path.read_text(encoding="utf-8"))
         if count:
             sites[path.name] = count
     return sites
@@ -430,6 +454,33 @@ def _shift(call):
     shifted = ast.Call(func=call.func, args=[ast.Constant(None), *call.args],
                        keywords=call.keywords)
     return shifted
+
+
+@pytest.mark.parametrize("source", [
+    "os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)",
+    "os.open(p, os.O_RDWR)",
+    "os.open(p, flags=os.O_APPEND | os.O_WRONLY)",
+    "os.symlink(a, b)",
+    "p.symlink_to(a)",
+    "os.link(a, b)",
+    "p.hardlink_to(a)",
+    "p.touch()",
+    "marker(d).touch()",
+])
+def test_the_census_sees_every_way_to_create_or_write_a_file(source):
+    """#538: os.open with write flags, links and touch() all put bytes or a
+    name on disk; a census blind to them lets a new writer in unseen."""
+    assert _count_writes(source) == 1
+
+
+@pytest.mark.parametrize("source", [
+    "os.open(p, os.O_RDONLY)",
+    "os.open(p, os.O_RDONLY | os.O_NOFOLLOW)",
+    "open(p)",
+    "p.open()",
+])
+def test_the_census_does_not_count_a_read(source):
+    assert _count_writes(source) == 0
 
 
 def test_no_module_writes_a_file_outside_the_known_sites():
