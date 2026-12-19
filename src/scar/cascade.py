@@ -36,7 +36,7 @@ from pathlib import Path
 from .atomic import atomic_write_text
 from .disposition import BLOCK, SURFACE_ONLY, WINDSURF, dispose, render_inputs, unblock
 from .hooks import (
-    NO_CALL_SIGNALS,
+    CallSignals,
     _extract_edit_content,
     _log_firing,
     _log_violation_firing,
@@ -68,8 +68,8 @@ RUNTIME = "windsurf"
 # two real edits in one turn would be merged into one. There is no transcript
 # path either. Every windsurf row therefore declares both keys absent, which is
 # a host fact and is recorded as one rather than left to look like a row that
-# simply forgot.
-CALL_SIGNALS = NO_CALL_SIGNALS
+# simply forgot. The conversation id IS supplied, and goes into the row only as
+# a hash (`CallSignals.from_cascade`, #547).
 
 # Hours-scale, deliberately longer than a working session: the key is already
 # scoped by trajectory_id, so expiry only bounds the file's growth. A
@@ -145,7 +145,8 @@ def _fire_key(trajectory: str, scar_id: int | None, target: str) -> str:
 
 def _respond(store: ScarStore, trajectory: str, target: str,
              matches: list, census: MatchCensus | None = None,
-             anchor_kind: str | None = None) -> int:
+             anchor_kind: str | None = None, *,
+             signals: CallSignals) -> int:
     """The shared tail of both pre-hooks: decide, render, log, exit.
 
     `anchor_kind` is what tells the two pre-hooks apart on disk (#294). They
@@ -186,7 +187,7 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     # refuse the action. Surface-only matches never reach the log at all
     # (see the comment above), so every windsurf row is block-capable.
     _log_firing(store, target, scars, runtime=RUNTIME, block_capable=True,
-                signals=CALL_SIGNALS,
+                signals=signals,
                 matched=census, anchor_kind=anchor_kind,
                 matched_by=_matched_by_of([x.match for x in decided if x.kind == BLOCK]))
     return BLOCK_EXIT
@@ -205,8 +206,9 @@ def pre_write_code(payload: dict) -> int:
                                                _extract_edit_content(tool_info),
                                                firing=firing)
     rc = _respond(store, _trajectory(payload), target, matches, census,
-                  anchor_kind="edit")
-    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: CALL_SIGNALS,
+                  anchor_kind="edit", signals=CallSignals.from_cascade(payload))
+    record_candidate_matches(store, runtime=RUNTIME,
+                             signals=lambda: CallSignals.from_cascade(payload),
                              targets=[(target, _extract_edit_content(tool_info))])
     return rc
 
@@ -223,8 +225,9 @@ def pre_run_command(payload: dict) -> int:
     firing, _broken = store.scan()
     matches, census = rank_and_census_for_command(store, command, firing=firing)
     rc = _respond(store, _trajectory(payload), command, matches, census,
-                  anchor_kind="command")
-    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: CALL_SIGNALS,
+                  anchor_kind="command", signals=CallSignals.from_cascade(payload))
+    record_candidate_matches(store, runtime=RUNTIME,
+                             signals=lambda: CallSignals.from_cascade(payload),
                              command=command)
     return rc
 
@@ -258,7 +261,7 @@ def post_write_code(payload: dict) -> int:
     # runtime). Silence from this hook must be distinguishable from a clean
     # verdict, and it only can be if a clean run leaves a row behind.
     _log_violation_firing(store, target, violations, runtime=RUNTIME,
-                          signals=CALL_SIGNALS, armed_ids=armed)
+                          signals=CallSignals.from_cascade(payload), armed_ids=armed)
     return 0
 
 

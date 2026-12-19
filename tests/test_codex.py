@@ -1,5 +1,6 @@
 """Native Codex hook payloads and plugin-facing hook commands (#243)."""
 
+import hashlib
 import io
 import json
 
@@ -157,6 +158,9 @@ def test_codex_pretool_injects_once_across_multiple_files(
         # runtime string at read time.
         "block_capable": False,
         "edit_id": "exec-test-1",
+        # #547: the host's session_id, hashed. The raw id is never written.
+        "session_key": hashlib.sha256(
+            b"scar-session-v1\0codex\0session-test").hexdigest(),
         # #310: this payload has no transcript_path, and the row says so
         # rather than leaving the missing context_bytes ambiguous.
         "absent_keys": ["context_bytes"],

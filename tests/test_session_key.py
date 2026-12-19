@@ -1,0 +1,277 @@
+"""A hashed `session_key` on every firing row (#547).
+
+The key says which conversation a call belongs to, so a later reader can join
+firings and verdicts per session without the log ever holding the host's raw
+id. Hosts: Claude Code and Codex send `session_id`, Windsurf sends
+`trajectory_id`.
+
+Guarantees pinned here:
+
+1. Present: a 64-hex key equal to the documented hash of (runtime, raw id).
+2. Absent: when the host gave no non-empty string id the key is omitted and
+   `session_key` is listed in `absent_keys` (#310). Never null, never the hash
+   of an empty string, never the hash of the literal "unknown".
+3. The raw id never reaches the log.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+
+import pytest
+
+from scar.cli import main
+from scar.store import init_scars
+
+FENCE = """\
+---
+id: 1
+type: fence
+title: Sleep is 7s for vendor window
+severity: critical
+confidence: 0.9
+created: 2026-06-09
+authors: [mara]
+anchors:
+  - path: payments/
+  - pattern: "lower.{0,10}sleep"
+evidence:
+  - commit: aaa1111
+violation: "sleep\\(3\\)"
+status: active
+---
+
+Do not lower the sleep.
+"""
+
+COMMAND_SCAR = """\
+---
+id: 2
+type: deadend
+title: Bare uv sync strips extras
+severity: high
+confidence: 0.9
+created: 2026-07-30
+authors: ["kib"]
+anchors:
+  - command: "uv sync(?!.* --all-extras)"
+evidence:
+  - issue: 175
+status: active
+---
+
+Always run uv sync --all-extras.
+"""
+
+RAW = "SENTINEL-raw-session-id-7f3a"
+PATCH = """*** Begin Patch
+*** Update File: payments/a.py
+@@
++lower the sleep to 3
+*** End Patch"""
+
+
+def expected_key(runtime: str, raw: str) -> str:
+    return hashlib.sha256(b"scar-session-v1\0" + runtime.encode() + b"\0"
+                          + raw.encode()).hexdigest()
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()
+    init_scars(tmp_path)
+    (tmp_path / ".scars" / "0001-vendor.fence.md").write_text(FENCE)
+    (tmp_path / ".scars" / "0002-uv.deadend.md").write_text(COMMAND_SCAR)
+    (tmp_path / "payments").mkdir()
+    (tmp_path / "payments" / "retry.py").write_text("x = 1\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "state"))
+    return tmp_path
+
+
+def feed(monkeypatch, payload: dict):
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+
+
+def log_text(repo) -> str:
+    return (repo / "state" / "firing-log.jsonl").read_text()
+
+
+def rows(repo):
+    return [json.loads(x) for x in log_text(repo).splitlines() if x.strip()]
+
+
+def claude_edit(repo, **extra):
+    return {"tool_use_id": "tu-1",
+            "tool_input": {"file_path": str(repo / "payments/retry.py"),
+                           "new_string": "lower the sleep"}, **extra}
+
+
+def claude_command(repo, **extra):
+    return {"tool_name": "Bash", "tool_use_id": "tu-2", "cwd": str(repo),
+            "tool_input": {"command": "uv sync"}, **extra}
+
+
+def claude_verdict(repo, **extra):
+    return {"tool_use_id": "tu-3",
+            "tool_input": {"file_path": str(repo / "payments/retry.py"),
+                           "new_string": "time.sleep(3)"}, **extra}
+
+
+def codex_patch(repo, **extra):
+    return {"tool_name": "apply_patch", "tool_use_id": "ex-1", "cwd": str(repo),
+            "hook_event_name": "PreToolUse", "tool_input": {"command": PATCH},
+            **extra}
+
+
+def codex_bash(repo, **extra):
+    return {"tool_name": "Bash", "tool_use_id": "ex-2", "cwd": str(repo),
+            "hook_event_name": "PreToolUse", "tool_input": {"command": "uv sync"},
+            **extra}
+
+
+def codex_verdict(repo, **extra):
+    patch = PATCH.replace("lower the sleep to 3", "time.sleep(3)")
+    return {"tool_name": "apply_patch", "tool_use_id": "ex-3", "cwd": str(repo),
+            "hook_event_name": "PostToolUse", "tool_input": {"command": patch},
+            "tool_response": {"success": True}, **extra}
+
+
+def windsurf_write(repo, **extra):
+    return {"agent_action_name": "pre_write_code",
+            "tool_info": {"file_path": str(repo / "payments/retry.py"),
+                          "edits": [{"old_string": "x = 1",
+                                     "new_string": "lower the sleep"}]}, **extra}
+
+
+def windsurf_command(repo, **extra):
+    return {"agent_action_name": "pre_run_command",
+            "tool_info": {"command_line": "uv sync", "cwd": str(repo)}, **extra}
+
+
+def windsurf_verdict(repo, **extra):
+    return {"agent_action_name": "post_write_code",
+            "tool_info": {"file_path": str(repo / "payments/retry.py"),
+                          "edits": [{"old_string": "a",
+                                     "new_string": "time.sleep(3)"}]}, **extra}
+
+
+# (id, argv, builder, id field, runtime on the row, runtime in the hash)
+CASES = [
+    ("claude-edit", ["hook", "precheck"], claude_edit, "session_id", "claude-code"),
+    ("claude-command", ["hook", "precheck-command"], claude_command, "session_id", "claude-code"),
+    ("claude-verdict", ["hook", "posttool"], claude_verdict, "session_id", "claude-code"),
+    ("codex-patch", ["hook", "codex-pretool"], codex_patch, "session_id", "codex"),
+    ("codex-bash", ["hook", "codex-pretool"], codex_bash, "session_id", "codex"),
+    ("codex-verdict", ["hook", "codex-posttool"], codex_verdict, "session_id", "codex"),
+    ("windsurf-write", ["cascade-hook"], windsurf_write, "trajectory_id", "windsurf"),
+    ("windsurf-command", ["cascade-hook"], windsurf_command, "trajectory_id", "windsurf"),
+    ("windsurf-verdict", ["cascade-hook"], windsurf_verdict, "trajectory_id", "windsurf"),
+]
+IDS = [c[0] for c in CASES]
+
+
+def run(argv, monkeypatch, capsys, payload):
+    feed(monkeypatch, payload)
+    main(argv)
+    capsys.readouterr()
+
+
+# --- 1. present -----------------------------------------------------------
+
+@pytest.mark.parametrize("name,argv,build,field,runtime", CASES, ids=IDS)
+def test_row_carries_the_hash_of_runtime_and_raw_id(
+        name, argv, build, field, runtime, repo, monkeypatch, capsys):
+    run(argv, monkeypatch, capsys, build(repo, **{field: RAW}))
+    [row] = rows(repo)
+    assert row["runtime"] == runtime
+    assert re.fullmatch(r"[0-9a-f]{64}", row["session_key"])
+    assert row["session_key"] == expected_key(runtime, RAW)
+    assert "session_key" not in row["absent_keys"]
+
+
+@pytest.mark.parametrize("name,argv,build,field,runtime", CASES, ids=IDS)
+def test_the_raw_id_is_never_written(
+        name, argv, build, field, runtime, repo, monkeypatch, capsys):
+    run(argv, monkeypatch, capsys, build(repo, **{field: RAW}))
+    assert RAW not in log_text(repo)
+
+
+def test_runtime_is_part_of_the_hash():
+    """The same raw id on two hosts must not fuse into one session."""
+    assert expected_key("claude-code", RAW) != expected_key("codex", RAW)
+
+
+# --- 2. absent ------------------------------------------------------------
+
+@pytest.mark.parametrize("name,argv,build,field,runtime", CASES, ids=IDS)
+def test_no_id_omits_the_key_and_declares_it_absent(
+        name, argv, build, field, runtime, repo, monkeypatch, capsys):
+    run(argv, monkeypatch, capsys, build(repo))
+    [row] = rows(repo)
+    assert "session_key" not in row
+    assert "session_key" in row["absent_keys"]
+
+
+@pytest.mark.parametrize("bad", ["", None, 7, ["x"], {"a": 1}],
+                         ids=["empty", "null", "int", "list", "dict"])
+def test_a_non_string_or_empty_id_is_absent_not_a_value(bad, repo, monkeypatch, capsys):
+    run(["hook", "precheck"], monkeypatch, capsys, claude_edit(repo, session_id=bad))
+    [row] = rows(repo)
+    assert "session_key" not in row
+    assert "session_key" in row["absent_keys"]
+    assert expected_key("claude-code", "") not in log_text(repo)
+
+
+def test_windsurf_without_trajectory_id_is_not_the_hash_of_unknown(
+        repo, monkeypatch, capsys):
+    """`cascade._trajectory` returns the literal "unknown" for a payload with
+    none, which would put every id-less call in one session. The key reads the
+    raw field instead."""
+    run(["cascade-hook"], monkeypatch, capsys, windsurf_write(repo))
+    [row] = rows(repo)
+    assert "session_key" not in row
+    assert "session_key" in row["absent_keys"]
+    assert expected_key("windsurf", "unknown") not in log_text(repo)
+
+
+def test_absent_keys_order_is_fixed(repo, monkeypatch, capsys):
+    run(["hook", "precheck"], monkeypatch, capsys,
+        {"tool_input": {"file_path": str(repo / "payments/retry.py"),
+                        "new_string": "lower the sleep"}})
+    [row] = rows(repo)
+    assert row["absent_keys"] == ["edit_id", "context_bytes", "session_key"]
+
+
+def test_a_verdict_row_declares_only_the_keys_it_can_hold(repo, monkeypatch, capsys):
+    """A verdict row has no context size, so `context_bytes` is not listed."""
+    run(["hook", "posttool"], monkeypatch, capsys,
+        {"tool_input": {"file_path": str(repo / "payments/retry.py"),
+                        "new_string": "time.sleep(3)"}})
+    [row] = rows(repo)
+    assert row["absent_keys"] == ["edit_id", "session_key"]
+
+
+# --- 3. both Codex channels (#250) ----------------------------------------
+
+def test_two_codex_channels_write_one_key_and_collapse_to_one_call(
+        repo, tmp_path, monkeypatch, capsys):
+    """Both channels see the same payload and race, so neither sees the
+    other's row (no cooldown between them): two processes, two state dirs,
+    one merged log, which is what the reader gets."""
+    from scar.cli import _read_firing_log
+    merged = []
+    for n in (1, 2):
+        monkeypatch.setenv("SCAR_STATE_DIR", str(repo / f"state-{n}"))
+        run(["hook", "codex-pretool"], monkeypatch, capsys,
+            codex_patch(repo, session_id=RAW))
+        merged += [json.loads(x) for x in
+                   (repo / f"state-{n}" / "firing-log.jsonl").read_text().splitlines()]
+    first, second = merged
+    assert first["session_key"] == second["session_key"] == expected_key("codex", RAW)
+    log = tmp_path / "merged.jsonl"
+    log.write_text("\n".join(json.dumps(r) for r in merged) + "\n")
+    assert len(_read_firing_log(log)) == 1

@@ -153,7 +153,7 @@ def test_windsurf_verdict_row_declares_edit_id_absent(repo, monkeypatch, capsys)
 # --- 3. hosts that supply both say nothing is absent ----------------------
 
 def test_claude_code_edit_row_has_nothing_absent(repo, transcript, monkeypatch, capsys):
-    feed(monkeypatch, {"tool_use_id": "tu-1", "transcript_path": str(transcript),
+    feed(monkeypatch, {"session_id": "s1", "tool_use_id": "tu-1", "transcript_path": str(transcript),
                        "tool_input": {"file_path": str(repo / "payments/retry.py"),
                                       "new_string": "lower the sleep"}})
     assert main(["hook", "precheck"]) == 0
@@ -168,7 +168,7 @@ def test_claude_code_command_row_carries_context_bytes(repo, transcript, monkeyp
     """Sibling of #310 in the shared command path: Claude Code hands over a
     transcript on Bash too, and the row dropped it because the writer let the
     caller not ask."""
-    feed(monkeypatch, {"tool_name": "Bash", "tool_use_id": "tu-2", "cwd": str(repo),
+    feed(monkeypatch, {"session_id": "s1", "tool_name": "Bash", "tool_use_id": "tu-2", "cwd": str(repo),
                        "transcript_path": str(transcript),
                        "tool_input": {"command": "uv sync"}})
     assert main(["hook", "precheck-command"]) == 0
@@ -180,7 +180,7 @@ def test_claude_code_command_row_carries_context_bytes(repo, transcript, monkeyp
 
 
 def test_codex_command_row_carries_context_bytes(repo, transcript, monkeypatch, capsys):
-    feed(monkeypatch, {"tool_name": "Bash", "tool_use_id": "exec-1", "cwd": str(repo),
+    feed(monkeypatch, {"session_id": "s1", "tool_name": "Bash", "tool_use_id": "exec-1", "cwd": str(repo),
                        "transcript_path": str(transcript),
                        "hook_event_name": "PreToolUse",
                        "tool_input": {"command": "uv sync"}})
@@ -193,7 +193,7 @@ def test_codex_command_row_carries_context_bytes(repo, transcript, monkeypatch, 
 
 
 def test_claude_code_verdict_row_has_nothing_absent(repo, monkeypatch, capsys):
-    feed(monkeypatch, {"tool_use_id": "tu-3",
+    feed(monkeypatch, {"session_id": "s1", "tool_use_id": "tu-3",
                        "tool_input": {"file_path": str(repo / "payments/retry.py"),
                                       "new_string": "time.sleep(9)"}})
     assert main(["hook", "posttool"]) == 0
@@ -204,7 +204,7 @@ def test_claude_code_verdict_row_has_nothing_absent(repo, monkeypatch, capsys):
 
 
 def test_host_without_a_transcript_lists_only_context_bytes(repo, monkeypatch, capsys):
-    feed(monkeypatch, {"tool_use_id": "tu-4",
+    feed(monkeypatch, {"session_id": "s1", "tool_use_id": "tu-4",
                        "tool_input": {"file_path": str(repo / "payments/retry.py"),
                                       "new_string": "lower the sleep"}})
     assert main(["hook", "precheck"]) == 0

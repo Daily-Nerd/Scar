@@ -92,11 +92,38 @@ def _context_bytes(payload: dict) -> int | None:
 # #266 convention). Order is fixed so equal declarations compare equal.
 ABSENT_KEYS_KEY = "absent_keys"
 
+# Which conversation a call belongs to (#547), as a hash. The host's raw id
+# (Claude Code and Codex `session_id`, Windsurf `trajectory_id`) is never
+# written: it names a transcript on the user's machine. The prefix is fixed and
+# public and there is no secret salt, on purpose (owner ruling 2026-12-19): the
+# key is a join column, not a secret, and anyone holding the raw id can
+# recompute it. `runtime` is in the preimage so a Claude id and a Codex id that
+# happen to collide never fuse into one session; both Codex channels (#250) use
+# the same runtime and so agree. A new preimage needs a new prefix, never a
+# silent edit of this one.
+SESSION_KEY_KEY = "session_key"
+SESSION_KEY_DOMAIN = b"scar-session-v1\0"
+
+
+def hash_session_key(runtime: str, raw: object) -> str | None:
+    """sha256 of the domain, the runtime and the host's raw id, as 64 hex, or
+    None when the host gave no usable id. Only a non-empty `str` is an id: an
+    empty string hashes like any other and would put every id-less call in one
+    session, so it is absence, not a value. Never raises (hot path, #91)."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    # "surrogatepass" so a lone surrogate in a JSON string hashes instead of
+    # raising: nothing here can throw, so nothing here needs a catch-all.
+    return hashlib.sha256(SESSION_KEY_DOMAIN + runtime.encode("utf-8")
+                          + b"\0" + raw.encode("utf-8", "surrogatepass")
+                          ).hexdigest()
+
 
 @dataclass(frozen=True)
 class CallSignals:
-    """What the host told us about ONE call: its correlation id and the size
-    of its transcript. Every firing-row writer requires one (#310).
+    """What the host told us about ONE call: its correlation id, the size of
+    its transcript and a hash of its session id. Every firing-row writer
+    requires one (#310).
 
     The requirement is the point. These used to be optional writer kwargs
     defaulting to "absent", so the Windsurf adapter never passed them and the
@@ -111,27 +138,45 @@ class CallSignals:
 
     edit_id: str | None
     context_bytes: int | None
+    session_key: str | None
 
     @classmethod
-    def from_payload(cls, payload: dict) -> "CallSignals":
+    def from_payload(cls, payload: dict, runtime: str) -> "CallSignals":
         """Claude Code and Codex: `tool_use_id` is per call, `transcript_path`
-        is the host's transcript. Never raises (hot path, #91)."""
+        is the host's transcript, `session_id` is the conversation. `runtime`
+        has no default: it is part of the session key's preimage, and a caller
+        that forgets it would silently hash into the wrong namespace. Never
+        raises (hot path, #91)."""
         edit_id = payload.get("tool_use_id")
         return cls(edit_id=edit_id if isinstance(edit_id, str) and edit_id else None,
-                   context_bytes=_context_bytes(payload))
+                   context_bytes=_context_bytes(payload),
+                   session_key=hash_session_key(runtime, payload.get("session_id")))
+
+    @classmethod
+    def from_cascade(cls, payload: dict) -> "CallSignals":
+        """Windsurf: no per-call id and no transcript (see cascade.py), only
+        `trajectory_id` for the conversation. Reads the RAW field, never
+        `cascade._trajectory`, which returns the literal "unknown" for a
+        payload without one and would put every id-less call in one session.
+        Never raises (hot path, #91)."""
+        return cls(edit_id=None, context_bytes=None,
+                   session_key=hash_session_key("windsurf", payload.get("trajectory_id")))
 
     def absent(self, *, with_context: bool = True) -> list[str]:
-        """The keys this call could not fill, in a fixed order. A verdict row
-        records no context size at all, so it declares only `edit_id`."""
+        """The keys this call could not fill, in a fixed order (`edit_id`,
+        `context_bytes`, `session_key`). A verdict row records no context size
+        at all, so it never declares that one."""
         out = [] if self.edit_id else ["edit_id"]
         if with_context and self.context_bytes is None:
             out.append(CONTEXT_BYTES_KEY)
+        if self.session_key is None:
+            out.append(SESSION_KEY_KEY)
         return out
 
 
 # A host that supplies no per-call id and no transcript path. Named, not
 # defaulted, so using it is a decision someone made and a reviewer can see.
-NO_CALL_SIGNALS = CallSignals(edit_id=None, context_bytes=None)
+NO_CALL_SIGNALS = CallSignals(edit_id=None, context_bytes=None, session_key=None)
 
 
 def repo_key(repo: Path) -> str:
@@ -639,6 +684,9 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             record[CONTEXT_BYTES_KEY] = signals.context_bytes
         # Which of the two omissions above are host facts (#310). See
         # ABSENT_KEYS_KEY.
+        # Hashed, omitted when the host gave none (listed in absent_keys).
+        if signals.session_key is not None:
+            record[SESSION_KEY_KEY] = signals.session_key
         record[ABSENT_KEYS_KEY] = signals.absent()
         # #286: what matched BEFORE top_k, split by signal. `count` above is
         # the injected list and has been capped at DEFAULT_TOP_K for as long
@@ -726,6 +774,9 @@ def _log_violation_firing(store: ScarStore, target: str, violations: list,
             record["edit_id"] = signals.edit_id
         # #310. A verdict row records no context size, so only the join key
         # is declared: an unjoinable verdict is a host fact, not a lost row.
+        # The per-session join key for the per-arm verdict count (#547).
+        if signals.session_key is not None:
+            record[SESSION_KEY_KEY] = signals.session_key
         record[ABSENT_KEYS_KEY] = signals.absent(with_context=False)
         append_record(log_path, record)
     except Exception as exc:
@@ -766,7 +817,7 @@ def posttool() -> int:
     # distinguishable from a clean verdict, and it only can be if a clean
     # run leaves a row behind.
     _log_violation_firing(store, target, violations, armed_ids=armed,
-                          signals=CallSignals.from_payload(payload))
+                          signals=CallSignals.from_payload(payload, "claude-code"))
     return 0
 
 
@@ -860,13 +911,13 @@ def precheck() -> int:
                     demotion_reasons=fields["demotion_reasons"],
                     matched=census,
                     matched_by=_matched_by_of(matches),
-                    signals=CallSignals.from_payload(payload),
+                    signals=CallSignals.from_payload(payload, "claude-code"),
                     # Including the zero-hit row (#217): that row IS the
                     # retrieval denominator, so it has to carry the kind
                     # or the denominator lands in kind-unknown with it.
                     anchor_kind="edit")
     record_candidate_matches(store, runtime="claude-code",
-                             signals=lambda: CallSignals.from_payload(payload),
+                             signals=lambda: CallSignals.from_payload(payload, "claude-code"),
                              targets=[(target, new_content)])
     return 0
 
@@ -885,7 +936,7 @@ def _precheck_command_payload(payload: dict,
     matches, census = rank_and_census_for_command(store, command, firing=firing)
     if not matches:
         record_candidate_matches(store, runtime=runtime, command=command,
-                                 signals=lambda: CallSignals.from_payload(payload))
+                                 signals=lambda: CallSignals.from_payload(payload, runtime))
         return 0
     recent = _recently_fired(str(store.root), command)
     decided = dispose(matches, COMMAND,
@@ -905,10 +956,10 @@ def _precheck_command_payload(payload: dict,
                 # Both keys, as on the edit path. This call used to pass
                 # only edit_id, so command rows on hosts that DO hand
                 # over a transcript recorded context as unknown (#310).
-                signals=CallSignals.from_payload(payload),
+                signals=CallSignals.from_payload(payload, runtime),
                 anchor_kind="command")
     record_candidate_matches(store, runtime=runtime, command=command,
-                             signals=lambda: CallSignals.from_payload(payload))
+                             signals=lambda: CallSignals.from_payload(payload, runtime))
     return 0
 
 
