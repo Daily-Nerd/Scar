@@ -117,6 +117,14 @@ CLAUDE_CODE_RUNTIME = "claude-code"
 NO_SESSION_BUCKET = "no-session"
 
 
+def is_session_bucket(name: str) -> bool:
+    """True for exactly what `CallSignals.bucket()` can return: a 64-character
+    lowercase hex key or `NO_SESSION_BUCKET`. Anything else in a per-session
+    name is data written before #547, under the host's raw id."""
+    return name == NO_SESSION_BUCKET or (
+        len(name) == 64 and all(c in "0123456789abcdef" for c in name))
+
+
 def hash_session_key(runtime: str, raw: object) -> str | None:
     """sha256 of the domain, the runtime and the host's raw id, as 64 hex, or
     None when the host gave no usable id. Only a non-empty `str` is an id: an
@@ -1084,6 +1092,76 @@ def _analyze_transcript(path: str) -> dict | None:
     return signals if triggered else None
 
 
+DRAFTER_LOG = "drafter-log.jsonl"
+# "This state dir has been migrated off raw session ids." A `drafted-*` marker
+# on purpose: it is one more stat the Stop already pays for, it needs no new
+# write site, and `scar gc` expires it with the other markers after 7 days, so
+# an old scar-cli that kept writing raw rows is re-swept about weekly.
+DRAFTER_MIGRATED = "drafted-migrated-v1"
+
+
+def _touch_marker(path: Path) -> None:
+    path.touch()
+
+
+def _drop_raw_session(text: str) -> str | None:
+    """`text` without the `session` field on any row that has one, or None when
+    nothing changed. Other fields and their order are kept; a line that is not
+    a JSON object is kept verbatim. No hash of the old id is added."""
+    out, changed = [], False
+    for line in text.splitlines(keepends=True):
+        row = None
+        try:
+            row = json.loads(line)
+        except ValueError:
+            pass
+        if isinstance(row, dict) and "session" in row:
+            row.pop("session")
+            line = json.dumps(row) + ("\n" if line.endswith("\n") else "")
+            changed = True
+        out.append(line)
+    return "".join(out) if changed else None
+
+
+def _migrate_drafter_state(state: Path) -> None:
+    """Remove the raw session ids the stop drafter wrote before #547, once.
+
+    The drafter owns both files, so the cleanup is its job, not `scar gc`'s:
+    old `session` fields are dropped from `drafter-log.jsonl` and `drafted-*`
+    markers named after anything but a session key are deleted.
+
+    Cost: one stat per Stop once done (`DRAFTER_MIGRATED`). Before that, one
+    read of a log that holds one row per drafted session, once.
+
+    Two Stops at once: the other one may append between our read and our
+    replace. The size is re-checked right before the replace; if it moved we
+    replace nothing and do not mark ourselves done, so the next Stop redoes it
+    on the log as it then is. What is left is the microseconds between that
+    stat and `os.replace`, the same window `_append_capped_row` has; the cost
+    there is one telemetry row nothing reads, and the drafter's real state, the
+    once-per-session marker, is untouched. Fail-open: any error is recorded and
+    the Stop goes on exactly as before."""
+    done = state / DRAFTER_MIGRATED
+    try:
+        if not state.is_dir() or done.exists():
+            return
+        log = state / DRAFTER_LOG
+        if log.exists():
+            raw = log.read_bytes()
+            migrated = _drop_raw_session(raw.decode("utf-8", "replace"))
+            if migrated is not None:
+                if log.stat().st_size != len(raw):
+                    return
+                atomic_write_text(log, migrated)
+        for marker in state.glob("drafted-*"):
+            suffix = marker.name[len("drafted-"):]
+            if marker.name != DRAFTER_MIGRATED and not is_session_bucket(suffix):
+                marker.unlink(missing_ok=True)
+        _touch_marker(done)
+    except Exception as exc:
+        record_hook_failure("drafter-migration", exc)
+
+
 def stop_drafter() -> int:
     payload = read_payload("stop-drafter",
                            needs=frozenset({"cwd", "transcript_path"}) | CallSignals.NEEDS)
@@ -1091,6 +1169,7 @@ def stop_drafter() -> int:
         return 0
     signals = CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME)
     state = state_dir()
+    _migrate_drafter_state(state)
     # The marker name is the key (64 hex) or the no-session bucket, never text
     # from the payload: no raw id on disk, and no path component the host picks.
     marker = state / f"drafted-{signals.bucket()}"
@@ -1107,7 +1186,7 @@ def stop_drafter() -> int:
         return 0
 
     state.mkdir(parents=True, exist_ok=True)
-    marker.touch()
+    _touch_marker(marker)
     row = {"ts": clock.now(), "repo": str(store.root)}
     # Same convention as a firing row: the hashed key, or `absent_keys` saying
     # the host gave none. The raw id is never written.
@@ -1115,7 +1194,7 @@ def stop_drafter() -> int:
         row[SESSION_KEY_KEY] = signals.session_key
     row[ABSENT_KEYS_KEY] = [] if signals.session_key else [SESSION_KEY_KEY]
     row["signals"] = abandonment
-    with open(state / "drafter-log.jsonl", "a", encoding="utf-8") as fh:
+    with open(state / DRAFTER_LOG, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(row) + "\n")
     candidates = store.scars_dir / "candidates"
     print(json.dumps({"decision": "block", "reason": (
