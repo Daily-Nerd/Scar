@@ -26,7 +26,7 @@ from pathlib import Path
 from .state import NO_STATE, state_dir
 
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
-           "candidate_activity_measured", "candidate_activity_path",
+           "call_identity", "candidate_activity_measured", "candidate_activity_path",
            "read_candidate_activity", "read_firing_log_records"]
 
 # The `kind` a candidate-activity row carries (#536). A row without `kind` is
@@ -72,6 +72,52 @@ def append_candidate_activity(record: dict) -> bool:
         return False
     append_record(candidate_activity_path(), {**record, "kind": CANDIDATE_KIND})
     return True
+
+
+def call_identity(rec: dict) -> tuple | None:
+    """Identity of one recorded tool call, or None when the record cannot be
+    identified and must therefore never be merged.
+
+    #250: Scar can be wired into Codex through BOTH ~/.codex/hooks.json and
+    the plugin's hooks/hooks.json. Both are separate processes appending to
+    the same log, so one apply_patch writes two rows sharing an `edit_id` and
+    every Codex firing is counted twice. Write-time dedup cannot work across
+    two racing processes; collapsing on read also repairs data already on
+    disk. It lives beside the readers so every reader, the firing log's and
+    the candidate activity's, applies the same rule (#536).
+
+    `ts` is deliberately NOT in the key, the two channels can land in
+    different seconds. The id lists ARE, so a PreToolUse firing and its
+    PostToolUse violation row (same edit_id, different ids) stay distinct. A
+    candidate row's identity includes WHICH candidates (file and anchors) it
+    names.
+
+    Bails out to None unless `edit_id` is a non-empty string: rows written
+    before that field existed carry no call identity, and merging them would
+    silently delete real independent firings.
+    """
+    edit_id = rec.get("edit_id")
+    if not isinstance(edit_id, str) or not edit_id:
+        return None
+    try:
+        # scar 0012: any shape can appear here. repr never raises for
+        # JSON-derived values, so the key cannot become a new crash site on
+        # a path that must stay fail-open.
+        return (edit_id, repr(rec.get("repo")), repr(rec.get("target")),
+                repr(rec.get("scar_ids")), repr(rec.get("demoted_ids")),
+                repr(rec.get("violation_ids")), _candidate_set(rec))
+    except Exception:
+        return None
+
+
+def _candidate_set(rec: dict) -> str:
+    """The candidates a row names, order-free; the constant 'None' for a
+    firing-log row, which has none."""
+    entries = rec.get("candidates")
+    if not isinstance(entries, list):
+        return repr(entries)
+    return repr(sorted(repr((e.get("file"), e.get("anchors")) if isinstance(e, dict) else e)
+                       for e in entries))
 
 
 def _parse_lines(lines: list[str]) -> list[dict]:

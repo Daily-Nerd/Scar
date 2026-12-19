@@ -63,7 +63,7 @@ RUNTIME = "windsurf"
 # `trajectory_id` (one conversation) and `execution_id` (one agent turn), and
 # neither identifies a single write or command: a turn can make several. Using
 # either as `edit_id` would be worse than leaving it out, because the firing
-# log reader collapses rows that share an `edit_id` (cli._dedup_key, #250), so
+# log reader collapses rows that share an `edit_id` (firing_log.call_identity, #250), so
 # two real edits in one turn would be merged into one. There is no transcript
 # path either. Every windsurf row therefore declares both keys absent, which is
 # a host fact and is recorded as one rather than left to look like a row that

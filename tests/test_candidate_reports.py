@@ -395,3 +395,76 @@ def test_gc_dry_run_leaves_the_candidate_file_alone(store, capsys):
     assert main(["gc", "--max-firings", "2", "--dry-run", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["dropped_candidate_rows"] == 4
     assert candidate_activity_path().read_text() == before
+
+
+# ---- review fix 5: one recorded tool call is one match ---------------------
+
+def _with_edit_id(r, edit_id, target="/t"):
+    r = dict(r)
+    if edit_id is not None:
+        r["edit_id"] = edit_id
+    r["target"] = target
+    return r
+
+
+def test_the_same_tool_call_through_two_channels_counts_once(store):
+    cand(store, "a.md")
+    fp = fp_of(store, "a.md")
+    base = row(store, "a.md", fp, "2026-12-01T10:00:00")
+    rows = [_with_edit_id(base, "call-1"), _with_edit_id(base, "call-1")]
+    assert activity(store, rows)["candidates/a.md"]["matched"] == 1
+
+
+def test_different_edit_ids_or_targets_count_apart(store):
+    cand(store, "a.md")
+    fp = fp_of(store, "a.md")
+    base = row(store, "a.md", fp, "2026-12-01T10:00:00")
+    rows = [_with_edit_id(base, "call-1"), _with_edit_id(base, "call-2"),
+            _with_edit_id(base, "call-1", target="/other")]
+    assert activity(store, rows)["candidates/a.md"]["matched"] == 3
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+def test_rows_without_an_edit_id_never_merge(store, missing):
+    cand(store, "a.md")
+    fp = fp_of(store, "a.md")
+    base = row(store, "a.md", fp, "2026-12-01T10:00:00")
+    base = _with_edit_id(base, missing)
+    base["edit_id"] = missing if missing is not None else base.get("edit_id")
+    if missing is None:
+        base.pop("edit_id", None)
+    assert activity(store, [base, dict(base)])["candidates/a.md"]["matched"] == 2
+
+
+def test_a_different_candidate_set_is_a_different_call(store):
+    cand(store, "a.md")
+    cand(store, "b.md")
+    fp_a, fp_b = fp_of(store, "a.md"), fp_of(store, "b.md")
+    one = _with_edit_id(row(store, "a.md", fp_a, "2026-12-01T10:00:00"), "c1")
+    both = _with_edit_id(row(store, "a.md", fp_a, "2026-12-01T10:00:00"), "c1")
+    both["candidates"].append({"file": "candidates/b.md", "anchors": fp_b,
+                               "matched_by": ["path"]})
+    assert activity(store, [one, both])["candidates/a.md"]["matched"] == 2
+
+
+def test_the_same_payload_fed_twice_to_precheck_counts_once(store, capsys, monkeypatch):
+    import io
+    cand(store, "a.md")
+    (store.root / "payments").mkdir()
+    payload = {"tool_use_id": "tu-1", "tool_input": {
+        "file_path": str(store.root / "payments" / "x.py"), "new_string": "x"}}
+    for _ in range(2):
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+        assert main(["hook", "precheck"]) == 0
+    capsys.readouterr()
+    _, st = _json(capsys, "status")
+    assert st["candidate_activity"][0]["matched"] == 1
+
+
+def test_call_identity_lives_with_the_readers_and_cli_uses_it():
+    from scar import cli, firing_log
+    assert callable(firing_log.call_identity)
+    assert not hasattr(cli, "_dedup_key")
+    assert firing_log.call_identity({"edit_id": ""}) is None
+    assert firing_log.call_identity({}) is None
+    assert firing_log.call_identity({"edit_id": "x", "repo": "r"}) is not None

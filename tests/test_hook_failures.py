@@ -416,7 +416,7 @@ OUT_OF_SCOPE = {
     ("cascade.py", "_remember_fired"),    # block-once state write, returns False
     ("cli.py", "_firing_reviews"),        # status/lint helper, "nothing to escalate"
     ("cli.py", "_stdin_is_a_terminal"),   # capability probe
-    ("cli.py", "_dedup_key"),             # unparseable log row, skipped
+    ("firing_log.py", "call_identity"),   # unparseable log row, skipped
     ("cli.py", "_parse_window_bound"),    # bad date text -> None
     ("cli.py", "_filter_window"),         # undated rows are counted, not lost
     ("firing_log.py", "read_firing_log_records"),  # blanket per-line reader (scar 12)

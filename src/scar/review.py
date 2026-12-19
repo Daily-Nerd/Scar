@@ -200,10 +200,20 @@ def candidate_activity(store, rows: list[dict], pending: list, cfg,
     from .store import read_scar
 
     repo_key = str(store.root)
+    from .firing_log import call_identity
+
     seen: dict[tuple[str, str], list[str]] = {}    # (file, fingerprint) -> ts list
+    one_call: set[tuple] = set()
     for rec in rows:
         if not isinstance(rec, dict) or rec.get("repo") != repo_key:
             continue
+        # One tool call reaching Scar through two hook channels (#250) is one
+        # match; a row with no call identity is never merged.
+        ident = call_identity(rec)
+        if ident is not None:
+            if ident in one_call:
+                continue
+            one_call.add(ident)
         entries = rec.get("candidates")
         if not isinstance(entries, list):
             continue

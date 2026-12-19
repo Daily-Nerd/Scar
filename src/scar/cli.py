@@ -20,7 +20,7 @@ from typing import Callable
 
 from rich_argparse import RichHelpFormatter
 
-from .firing_log import read_firing_log_records
+from .firing_log import call_identity, read_firing_log_records
 from .lint import Finding, _is_redos_prone, lint_text, render_fit_findings
 from .record import apply_amendment, escape_display, render_fit
 from .match import (
@@ -2664,39 +2664,6 @@ def _cmd_why(args) -> int:
     return 0
 
 
-def _dedup_key(rec: dict) -> tuple | None:
-    """Identity of one recorded tool call, or None when the record cannot be
-    identified and must therefore never be merged.
-
-    #250: Scar can be wired into Codex through BOTH ~/.codex/hooks.json and
-    the plugin's hooks/hooks.json. Both are separate processes appending to
-    the same log, so one apply_patch writes two rows sharing an `edit_id` and
-    every Codex firing is counted twice. Write-time dedup cannot work across
-    two racing processes; collapsing on read also repairs data already on
-    disk.
-
-    `ts` is deliberately NOT in the key, the two channels can land in
-    different seconds. The id lists ARE, so a PreToolUse firing and its
-    PostToolUse violation row (same edit_id, different ids) stay distinct.
-
-    Bails out to None unless `edit_id` is a non-empty string: rows written
-    before that field existed carry no call identity, and merging them would
-    silently delete real independent firings.
-    """
-    edit_id = rec.get("edit_id")
-    if not isinstance(edit_id, str) or not edit_id:
-        return None
-    try:
-        # scar 0012: any shape can appear here. repr never raises for
-        # JSON-derived values, so the key cannot become a new crash site on
-        # a path that must stay fail-open.
-        return (edit_id, repr(rec.get("repo")), repr(rec.get("target")),
-                repr(rec.get("scar_ids")), repr(rec.get("demoted_ids")),
-                repr(rec.get("violation_ids")))
-    except Exception:
-        return None
-
-
 def _read_firing_log(log_path: Path) -> list[dict]:
     """Read the machine-global firing log, deduplicated for reporting.
 
@@ -2705,12 +2672,12 @@ def _read_firing_log(log_path: Path) -> list[dict]:
     hooks calls too. Do not re-add a local copy here; two copies drifting is
     what the landmine records.
 
-    Rows describing the same tool call are collapsed (#250), see _dedup_key.
+    Rows describing the same tool call are collapsed (#250), see firing_log.call_identity.
     """
     records = []
     seen: set[tuple] = set()
     for rec in read_firing_log_records(log_path):
-        key = _dedup_key(rec)
+        key = call_identity(rec)
         if key is not None:
             if key in seen:
                 continue

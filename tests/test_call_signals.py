@@ -122,7 +122,7 @@ def test_windsurf_pre_write_row_declares_both_keys_absent(repo, monkeypatch, cap
     assert row["runtime"] == "windsurf"
     assert row["absent_keys"] == ["edit_id", "context_bytes"]
     # execution_id is one agent TURN, not one call: two edits in a turn would
-    # share it and _dedup_key would merge them. It must never stand in.
+    # share it and call_identity would merge them. It must never stand in.
     assert "edit_id" not in row
     assert "context_bytes" not in row
 
