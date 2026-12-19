@@ -23,14 +23,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .state import NO_STATE, state_dir
+
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
-           "read_candidate_activity", "read_firing_log_records"]
+           "candidate_activity_path", "read_candidate_activity", "read_firing_log_records"]
 
 # The `kind` a candidate-activity row carries (#536). A row without `kind` is
 # never a candidate row: a missing key is not a value.
 CANDIDATE_KIND = "candidate"
-
-_FIRING_LOG_NAME = "firing-log.jsonl"
 
 
 def append_record(path: Path, record: dict) -> None:
@@ -43,22 +43,26 @@ def append_record(path: Path, record: dict) -> None:
         fh.write(json.dumps(record) + "\n")
 
 
-def append_candidate_activity(path: Path, record: dict) -> bool:
-    """Append one candidate-activity row, stamped ``kind: candidate``.
+def candidate_activity_path() -> Path:
+    """THE one owner of where candidate activity lives (#536), built only from
+    ``state_dir()``. Pure computation, creates nothing. Under ``NO_STATE`` the
+    result is not writable; ``append_candidate_activity`` checks that."""
+    return state_dir() / "candidate-activity.jsonl"
 
-    Refuses the firing log's own file: a candidate row in it shortens the
-    cooldown and inflates ``stats --all-repos`` (verified on 0.40.0, #536).
-    NEVER raises; a refusal or a write failure is recorded through
-    ``record_hook_failure`` and reported as False."""
-    try:
-        if path.name == _FIRING_LOG_NAME:
-            raise ValueError(f"candidate activity must not go to {_FIRING_LOG_NAME}")
-        append_record(path, {**record, "kind": CANDIDATE_KIND})
-        return True
-    except Exception as exc:
-        from .hooks import record_hook_failure  # lazy: hooks imports this module
-        record_hook_failure("candidate-activity", exc)
+
+def append_candidate_activity(record: dict) -> bool:
+    """Append one candidate-activity row, stamped ``kind: candidate``, to
+    ``candidate_activity_path()``. It takes no path, so it cannot be pointed
+    at the firing log.
+
+    Returns False and writes and creates nothing when there is nowhere Scar
+    may write (``state_dir()`` is ``NO_STATE``, spec R6). Any other write
+    failure raises, exactly as ``append_record`` does: the caller in hooks
+    owns fail-open handling and ``record_hook_failure``."""
+    if state_dir() == NO_STATE:
         return False
+    append_record(candidate_activity_path(), {**record, "kind": CANDIDATE_KIND})
+    return True
 
 
 def _parse_lines(lines: list[str]) -> list[dict]:
