@@ -228,7 +228,7 @@ def test_a_non_string_or_empty_id_is_absent_not_a_value(bad, repo, monkeypatch, 
 
 def test_windsurf_without_trajectory_id_is_not_the_hash_of_unknown(
         repo, monkeypatch, capsys):
-    """`cascade._trajectory` returns the literal "unknown" for a payload with
+    """The old `cascade._trajectory` returned the literal "unknown" for a payload with
     none, which would put every id-less call in one session. The key reads the
     raw field instead."""
     run(["cascade-hook"], monkeypatch, capsys, windsurf_write(repo))
@@ -275,3 +275,38 @@ def test_two_codex_channels_write_one_key_and_collapse_to_one_call(
     log = tmp_path / "merged.jsonl"
     log.write_text("\n".join(json.dumps(r) for r in merged) + "\n")
     assert len(_read_firing_log(log)) == 1
+
+
+# --- 4. the promise is about Scar's state, not one file --------------------
+
+def stop_drafter_payload(repo, **extra):
+    t = repo / "t.jsonl"
+    t.write_text(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "text", "text": "abandoning this approach entirely"}]}}))
+    return {"transcript_path": str(t), "cwd": str(repo), **extra}
+
+
+def state_files(repo):
+    return sorted(p for p in (repo / "state").rglob("*") if p.is_file())
+
+
+def test_the_raw_id_reaches_no_file_name_or_content_under_the_state_dir(
+        repo, monkeypatch, capsys):
+    """Every entry point on every host, then every file the state dir holds:
+    firing log, Windsurf fire state, drafter log and markers, hook failures,
+    candidate activity. The invariant is "the raw host id never reaches disk",
+    so the scan is over the whole state dir, names included. A marker named
+    `drafted-<id>` and a fire key `<id>|1|<target>` both broke the narrower
+    firing-log-only version of this test."""
+    for _, argv, build, field, _ in CASES:
+        run(argv, monkeypatch, capsys, build(repo, **{field: RAW}))
+    run(["hook", "stop-drafter"], monkeypatch, capsys,
+        stop_drafter_payload(repo, session_id=RAW))
+    files = state_files(repo)
+    names = {p.name for p in files}
+    assert {"firing-log.jsonl", "cascade-fire-state.json", "drafter-log.jsonl"} <= names, \
+        "the scan must actually have something to look at"
+    assert any(n.startswith("drafted-") for n in names)
+    leaks = [str(p.relative_to(repo / "state")) for p in files
+             if RAW in p.name or RAW.encode() in p.read_bytes()]
+    assert not leaks, f"raw id found in: {leaks}"

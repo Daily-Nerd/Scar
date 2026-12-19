@@ -139,11 +139,13 @@ def _block_text(scars: list, matched_total: int | None = None) -> str:
         + f"\n\n{shown}Full records in .scars/ (`scar why <path>`).")
 
 
-def _fire_key(trajectory: str, scar_id: int | None, target: str) -> str:
-    return f"{trajectory}|{scar_id}|{target}"
+def _fire_key(bucket: str, scar_id: int | None, target: str) -> str:
+    """`bucket` is `CallSignals.bucket()`: the hashed session key, or the shared
+    no-session bucket. Never the raw trajectory id."""
+    return f"{bucket}|{scar_id}|{target}"
 
 
-def _respond(store: ScarStore, trajectory: str, target: str,
+def _respond(store: ScarStore, target: str,
              matches: list, census: MatchCensus | None = None,
              anchor_kind: str | None = None, *,
              signals: CallSignals) -> int:
@@ -155,6 +157,7 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     if not matches:
         return 0
     fired = _load_fire_state()
+    trajectory = signals.bucket()
     decided = dispose(matches, WINDSURF,
                       already_shown=lambda m: _fire_key(trajectory, m.scar.id, target) in fired)
     blocked = [x for x in decided if x.kind == BLOCK]
@@ -205,10 +208,11 @@ def pre_write_code(payload: dict) -> int:
     matches, census = rank_and_census_for_edit(store, Path(target),
                                                _extract_edit_content(tool_info),
                                                firing=firing)
-    rc = _respond(store, _trajectory(payload), target, matches, census,
-                  anchor_kind="edit", signals=CallSignals.from_cascade(payload))
+    signals = CallSignals.from_cascade(payload, RUNTIME)
+    rc = _respond(store, target, matches, census,
+                  anchor_kind="edit", signals=signals)
     record_candidate_matches(store, runtime=RUNTIME,
-                             signals=lambda: CallSignals.from_cascade(payload),
+                             signals=lambda: signals,
                              targets=[(target, _extract_edit_content(tool_info))])
     return rc
 
@@ -224,10 +228,11 @@ def pre_run_command(payload: dict) -> int:
     from .match import rank_and_census_for_command
     firing, _broken = store.scan()
     matches, census = rank_and_census_for_command(store, command, firing=firing)
-    rc = _respond(store, _trajectory(payload), command, matches, census,
-                  anchor_kind="command", signals=CallSignals.from_cascade(payload))
+    signals = CallSignals.from_cascade(payload, RUNTIME)
+    rc = _respond(store, command, matches, census,
+                  anchor_kind="command", signals=signals)
     record_candidate_matches(store, runtime=RUNTIME,
-                             signals=lambda: CallSignals.from_cascade(payload),
+                             signals=lambda: signals,
                              command=command)
     return rc
 
@@ -261,15 +266,8 @@ def post_write_code(payload: dict) -> int:
     # runtime). Silence from this hook must be distinguishable from a clean
     # verdict, and it only can be if a clean run leaves a row behind.
     _log_violation_firing(store, target, violations, runtime=RUNTIME,
-                          signals=CallSignals.from_cascade(payload), armed_ids=armed)
+                          signals=CallSignals.from_cascade(payload, RUNTIME), armed_ids=armed)
     return 0
-
-
-def _trajectory(payload: dict) -> str:
-    """Cascade's conversation id, the natural session scope for block-once.
-    A payload without one still gets a stable bucket rather than a per-call
-    key, which would block the same action on every retry."""
-    return str(payload.get("trajectory_id") or "unknown")
 
 
 EVENTS = {"pre_write_code": pre_write_code, "pre_run_command": pre_run_command,

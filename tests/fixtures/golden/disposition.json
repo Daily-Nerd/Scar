@@ -1548,7 +1548,7 @@
   },
   "windsurf_command_block": {
     "fire_state_keys": [
-      "t1|2|uv sync"
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|2|uv sync"
     ],
     "rows": [
       {
@@ -1595,9 +1595,9 @@
   },
   "windsurf_command_fatigue": {
     "fire_state_keys": [
-      "t1|2|uv sync",
-      "t1|4|uv sync",
-      "t1|5|uv sync"
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|2|uv sync",
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|4|uv sync",
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|5|uv sync"
     ],
     "rows": [
       {
@@ -1652,7 +1652,7 @@
   },
   "windsurf_command_retry": {
     "fire_state_keys": [
-      "t1|2|uv sync"
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|2|uv sync"
     ],
     "rows": [
       {
@@ -1707,7 +1707,7 @@
   },
   "windsurf_write_block": {
     "fire_state_keys": [
-      "t1|1|<REPO>/payments/retry.py"
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|1|<REPO>/payments/retry.py"
     ],
     "rows": [
       {
@@ -1757,9 +1757,9 @@
   },
   "windsurf_write_fatigue": {
     "fire_state_keys": [
-      "t1|1|<REPO>/payments/retry.py",
-      "t1|4|<REPO>/payments/retry.py",
-      "t1|5|<REPO>/payments/retry.py"
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|1|<REPO>/payments/retry.py",
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|4|<REPO>/payments/retry.py",
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|5|<REPO>/payments/retry.py"
     ],
     "rows": [
       {
@@ -1849,7 +1849,7 @@
   },
   "windsurf_write_retry": {
     "fire_state_keys": [
-      "t1|1|<REPO>/payments/retry.py"
+      "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2|1|<REPO>/payments/retry.py"
     ],
     "rows": [
       {

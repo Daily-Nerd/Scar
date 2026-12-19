@@ -28,10 +28,6 @@ OWNER = {
     ("hooks.py", "from_cascade"): "CallSignals: the one reader of trajectory_id",
 }
 ALLOWED = {
-    ("hooks.py", "stop_drafter"):
-        "writes the raw id today (drafter-log.jsonl, marker filename); a separate issue",
-    ("cascade.py", "_trajectory"):
-        "block-once fire-state key, not a session id; may substitute a placeholder",
     ("hooks.py", "<module>"):
         "the PayloadShape declaration lists the field so the boundary can type-check "
         "it; it reads nothing",
@@ -158,9 +154,6 @@ CLEAN = {
     "the owner reading in from_cascade": (
         "class CallSignals:\n    def from_cascade(cls, p):\n"
         "        return p.get('trajectory_id')\n", "hooks.py"),
-    "the named fire-state helper": (
-        "def _trajectory(p):\n    return str(p.get('trajectory_id') or 'unknown')\n",
-        "cascade.py"),
 }
 
 

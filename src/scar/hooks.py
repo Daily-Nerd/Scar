@@ -104,6 +104,18 @@ ABSENT_KEYS_KEY = "absent_keys"
 SESSION_KEY_KEY = "session_key"
 SESSION_KEY_DOMAIN = b"scar-session-v1\0"
 
+# The runtime names. ONE definition per host, used both as the row's `runtime`
+# and as the runtime in the session key's preimage, so the two cannot drift
+# (`codex.RUNTIME` and `cascade.RUNTIME` are the other two).
+CLAUDE_CODE_RUNTIME = "claude-code"
+
+# Where a call with no session key files its per-session state (Windsurf's
+# block-once memory, the stop drafter's once-per-session marker). Id-less calls
+# share one bucket, as they always did. It is a constant, never the raw id and
+# never the hash of a placeholder, and it is not 64 hex, so it can never equal a
+# real key.
+NO_SESSION_BUCKET = "no-session"
+
 
 def hash_session_key(runtime: str, raw: object) -> str | None:
     """sha256 of the domain, the runtime and the host's raw id, as 64 hex, or
@@ -140,6 +152,16 @@ class CallSignals:
     context_bytes: int | None
     session_key: str | None
 
+    # What a hook that must reject a wrong-typed session id at the payload
+    # boundary names in its `needs` (the stop drafter). It reads no value.
+    NEEDS = frozenset({"session_id"})
+
+    def bucket(self) -> str:
+        """The name this call's per-session state is filed under: the key, or
+        `NO_SESSION_BUCKET`. The ONLY way a hook gets a session identity for
+        a file name or a state key, so the raw id has no other route to disk."""
+        return self.session_key or NO_SESSION_BUCKET
+
     @classmethod
     def from_payload(cls, payload: dict, runtime: str) -> "CallSignals":
         """Claude Code and Codex: `tool_use_id` is per call, `transcript_path`
@@ -153,14 +175,13 @@ class CallSignals:
                    session_key=hash_session_key(runtime, payload.get("session_id")))
 
     @classmethod
-    def from_cascade(cls, payload: dict) -> "CallSignals":
+    def from_cascade(cls, payload: dict, runtime: str) -> "CallSignals":
         """Windsurf: no per-call id and no transcript (see cascade.py), only
-        `trajectory_id` for the conversation. Reads the RAW field, never
-        `cascade._trajectory`, which returns the literal "unknown" for a
-        payload without one and would put every id-less call in one session.
-        Never raises (hot path, #91)."""
+        `trajectory_id` for the conversation. An id-less call has no key and
+        files its state under `NO_SESSION_BUCKET`; it never gets a placeholder
+        that looks like a session. Never raises (hot path, #91)."""
         return cls(edit_id=None, context_bytes=None,
-                   session_key=hash_session_key("windsurf", payload.get("trajectory_id")))
+                   session_key=hash_session_key(runtime, payload.get("trajectory_id")))
 
     def absent(self, *, with_context: bool = True) -> list[str]:
         """The keys this call could not fill, in a fixed order (`edit_id`,
@@ -611,7 +632,7 @@ def _matched_by_of(matches: list) -> dict[str, list[str]]:
 
 def _log_firing(store: ScarStore, target: str, hits: list,
                 demoted_ids: list | None = None,
-                runtime: str = "claude-code",
+                runtime: str = CLAUDE_CODE_RUNTIME,
                 demotion_reasons: dict | None = None,
                 *,
                 signals: CallSignals,
@@ -728,7 +749,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
 
 
 def _log_violation_firing(store: ScarStore, target: str, violations: list,
-                          runtime: str = "claude-code",
+                          runtime: str = CLAUDE_CODE_RUNTIME,
                           *,
                           signals: CallSignals,
                           armed_ids: list | None = None) -> None:
@@ -817,7 +838,8 @@ def posttool() -> int:
     # distinguishable from a clean verdict, and it only can be if a clean
     # run leaves a row behind.
     _log_violation_firing(store, target, violations, armed_ids=armed,
-                          signals=CallSignals.from_payload(payload, "claude-code"))
+                          runtime=CLAUDE_CODE_RUNTIME,
+                          signals=CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME))
     return 0
 
 
@@ -911,19 +933,20 @@ def precheck() -> int:
                     demotion_reasons=fields["demotion_reasons"],
                     matched=census,
                     matched_by=_matched_by_of(matches),
-                    signals=CallSignals.from_payload(payload, "claude-code"),
+                    runtime=CLAUDE_CODE_RUNTIME,
+                    signals=CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME),
                     # Including the zero-hit row (#217): that row IS the
                     # retrieval denominator, so it has to carry the kind
                     # or the denominator lands in kind-unknown with it.
                     anchor_kind="edit")
-    record_candidate_matches(store, runtime="claude-code",
-                             signals=lambda: CallSignals.from_payload(payload, "claude-code"),
+    record_candidate_matches(store, runtime=CLAUDE_CODE_RUNTIME,
+                             signals=lambda: CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME),
                              targets=[(target, new_content)])
     return 0
 
 
 def _precheck_command_payload(payload: dict,
-                              runtime: str = "claude-code") -> int:
+                              runtime: str = CLAUDE_CODE_RUNTIME) -> int:
     """Shared command-anchor path for harnesses that expose `command`."""
     command = str(payload.get("tool_input", {}).get("command", ""))
     if not command:
@@ -968,7 +991,7 @@ def precheck_command() -> int:
     payload = read_payload("precheck-command", needs=frozenset({"cwd", "tool_input.command"}))
     if payload is None:
         return 0
-    return _precheck_command_payload(payload)
+    return _precheck_command_payload(payload, CLAUDE_CODE_RUNTIME)
 
 
 def _session_notice_payload(payload: dict, verify_claude_hook: bool = True) -> int:
@@ -1062,12 +1085,15 @@ def _analyze_transcript(path: str) -> dict | None:
 
 
 def stop_drafter() -> int:
-    payload = read_payload("stop-drafter", needs=frozenset({"cwd", "session_id", "transcript_path"}))
+    payload = read_payload("stop-drafter",
+                           needs=frozenset({"cwd", "transcript_path"}) | CallSignals.NEEDS)
     if payload is None or payload.get("stop_hook_active"):
         return 0
-    session = payload.get("session_id", "unknown")
+    signals = CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME)
     state = state_dir()
-    marker = state / f"drafted-{session}"
+    # The marker name is the key (64 hex) or the no-session bucket, never text
+    # from the payload: no raw id on disk, and no path component the host picks.
+    marker = state / f"drafted-{signals.bucket()}"
     if marker.exists():
         return 0
     store = ScarStore.discover(Path(payload.get("cwd") or os.getcwd()))
@@ -1076,20 +1102,25 @@ def stop_drafter() -> int:
     transcript = payload.get("transcript_path")
     if not transcript:
         return 0
-    signals = _analyze_transcript(transcript)
-    if not signals:
+    abandonment = _analyze_transcript(transcript)
+    if not abandonment:
         return 0
 
     state.mkdir(parents=True, exist_ok=True)
     marker.touch()
+    row = {"ts": clock.now(), "repo": str(store.root)}
+    # Same convention as a firing row: the hashed key, or `absent_keys` saying
+    # the host gave none. The raw id is never written.
+    if signals.session_key is not None:
+        row[SESSION_KEY_KEY] = signals.session_key
+    row[ABSENT_KEYS_KEY] = [] if signals.session_key else [SESSION_KEY_KEY]
+    row["signals"] = abandonment
     with open(state / "drafter-log.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"ts": clock.now(),
-                             "repo": str(store.root), "session": session,
-                             "signals": signals}) + "\n")
+        fh.write(json.dumps(row) + "\n")
     candidates = store.scars_dir / "candidates"
     print(json.dumps({"decision": "block", "reason": (
         "Scar auto-authorship check: this session shows abandonment signals "
-        f"({', '.join(f'{k}={v}' for k, v in signals.items() if v)}). "
+        f"({', '.join(f'{k}={v}' for k, v in abandonment.items() if v)}). "
         "Before finishing: review the session. "
         f"(1) If an approach was genuinely tried and abandoned, write a short "
         f"candidate scar (<=15 lines) to {candidates}/<slug>.md, COPY the "

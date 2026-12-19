@@ -430,7 +430,10 @@ def test_stop_drafter_logs_firing(repo, monkeypatch, capsys, tmp_path):
     feed(monkeypatch, {"session_id": "s4", "transcript_path": str(t), "cwd": str(repo)})
     main(["hook", "stop-drafter"])
     log = (state / "drafter-log.jsonl").read_text()
-    assert "s4" in log and "revert_language" in log
+    # The row carries the hashed session key, never the raw id (#547).
+    from scar.hooks import hash_session_key
+    assert "revert_language" in log and '"s4"' not in log
+    assert json.loads(log)["session_key"] == hash_session_key("claude-code", "s4")
 
 
 # --- firing log (#106) ---
