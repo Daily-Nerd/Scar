@@ -213,7 +213,7 @@ def pre_write_code(payload: dict) -> int:
                                                firing=firing)
     rc = _respond(store, _trajectory(payload), target, matches, census,
                   anchor_kind="edit")
-    record_candidate_matches(store, runtime=RUNTIME, signals=CALL_SIGNALS,
+    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: CALL_SIGNALS,
                              targets=[(target, _extract_edit_content(tool_info))])
     return rc
 
@@ -231,7 +231,7 @@ def pre_run_command(payload: dict) -> int:
     matches, census = rank_and_census_for_command(store, command, firing=firing)
     rc = _respond(store, _trajectory(payload), command, matches, census,
                   anchor_kind="command")
-    record_candidate_matches(store, runtime=RUNTIME, signals=CALL_SIGNALS,
+    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: CALL_SIGNALS,
                              command=command)
     return rc
 

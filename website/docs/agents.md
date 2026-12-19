@@ -49,7 +49,8 @@ else and Scar makes no filesystem call to resolve it. An empty `SCAR_STATE_DIR` 
 `candidate-activity.jsonl` in that folder records when a pending candidate
 matched an edit or command, so a reviewer can tell which drafts are worth
 promoting. It is never shown to an agent: hook output is byte-identical with
-or without pending candidates. `scar status --json` and `scar lint --json`
+or without pending candidates, and a failure while recording is only a row in
+the hook failure log. `scar status --json` and `scar lint --json`
 report the count as `matched` per candidate. It counts matches by the same
 matcher active scars use, on every runtime, so it is not a firing count
 (Windsurf logs an active scar only when it blocks). The counts are local to

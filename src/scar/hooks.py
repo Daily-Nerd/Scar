@@ -17,6 +17,7 @@ import re
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -798,7 +799,7 @@ def posttool() -> int:
 
 
 def record_candidate_matches(store: ScarStore, *, runtime: str,
-                             signals: CallSignals,
+                             signals: Callable[[], CallSignals],
                              targets: list[tuple[Path | str, str]] = (),
                              command: str | None = None) -> None:
     """Record which of the store's pending candidates match this action (#536).
@@ -810,6 +811,10 @@ def record_candidate_matches(store: ScarStore, *, runtime: str,
     One row per target (edit) or per command, only when something matched,
     with none of the firing-log keys a reader counts. The candidate's own
     file is never its firing (editing a draft is not it firing, cf. #148).
+    `signals` is a builder, not a value: the call's signals (which may stat a
+    transcript) are built inside the guard and only when a row is to be
+    written, so a zero-match edit pays nothing and a failing builder is a
+    recorded failure like any other.
     The matcher is the active scars' own (``match.shadow_match_*``); a
     candidate with an unrunnable regex is skipped before any search().
     A row means a shared-matcher MATCH on every runtime; it is not a firing
@@ -843,8 +848,9 @@ def record_candidate_matches(store: ScarStore, *, runtime: str,
                                       "anchors": anchor_fingerprint(m.scar),
                                       "matched_by": list(m.matched_by)}
                                      for m in matches]}
-            if signals.edit_id:
-                record["edit_id"] = signals.edit_id
+            edit_id = signals().edit_id
+            if edit_id:
+                record["edit_id"] = edit_id
             append_candidate_activity(record)
     except Exception as exc:
         record_hook_failure("candidate-activity", exc, store.root)
@@ -892,7 +898,7 @@ def precheck() -> int:
                     # or the denominator lands in kind-unknown with it.
                     anchor_kind="edit")
     record_candidate_matches(store, runtime="claude-code",
-                             signals=CallSignals.from_payload(payload),
+                             signals=lambda: CallSignals.from_payload(payload),
                              targets=[(target, new_content)])
     return 0
 
@@ -909,10 +915,9 @@ def _precheck_command_payload(payload: dict,
     from .match import rank_and_census_for_command
     firing, broken = store.scan()  # one directory pass, not two (#186)
     matches, census = rank_and_census_for_command(store, command, firing=firing)
-    signals = CallSignals.from_payload(payload)
     if not matches:
-        record_candidate_matches(store, runtime=runtime, signals=signals,
-                                 command=command)
+        record_candidate_matches(store, runtime=runtime, command=command,
+                                 signals=lambda: CallSignals.from_payload(payload))
         return 0
     recent = _recently_fired(str(store.root), command)
     full, demoted = [], []
@@ -934,10 +939,10 @@ def _precheck_command_payload(payload: dict,
                 # Both keys, as on the edit path. This call used to pass
                 # only edit_id, so command rows on hosts that DO hand
                 # over a transcript recorded context as unknown (#310).
-                signals=signals,
+                signals=CallSignals.from_payload(payload),
                 anchor_kind="command")
-    record_candidate_matches(store, runtime=runtime, signals=signals,
-                             command=command)
+    record_candidate_matches(store, runtime=runtime, command=command,
+                             signals=lambda: CallSignals.from_payload(payload))
     return 0
 
 

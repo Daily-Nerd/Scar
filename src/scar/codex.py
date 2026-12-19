@@ -224,7 +224,8 @@ def pretool() -> int:
                         matched=census.get(str(target.relative_to(store.root))),
                         signals=signals,
                         anchor_kind="edit")
-    record_candidate_matches(store, runtime=RUNTIME, signals=signals, targets=targets)
+    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: signals,
+                             targets=targets)
     return 0
 
 

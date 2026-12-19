@@ -339,3 +339,56 @@ def test_with_nowhere_to_write_the_output_is_unchanged_and_nothing_is_created(
     assert run(entry, repo, monkeypatch, capsys) == baseline
     assert _tree(home) == snapshot
     assert not (home / ".claude").exists()
+
+
+# ---- review fix 7: the recorder really never raises, and is lazy -----------
+
+CLAUDE_ENTRIES = [e for e in ENTRIES if e[4] == "claude-code"]
+
+
+def _count_from_payload(monkeypatch, raise_on=None):
+    calls = []
+    real = hooks.CallSignals.from_payload.__func__
+
+    def spy(cls, payload):
+        calls.append(1)
+        if raise_on is not None and len(calls) == raise_on:
+            raise RuntimeError("transcript on fire")
+        return real(cls, payload)
+    monkeypatch.setattr(hooks.CallSignals, "from_payload", classmethod(spy))
+    return calls
+
+
+@pytest.mark.parametrize("entry", CLAUDE_ENTRIES, ids=[e[0] for e in CLAUDE_ENTRIES])
+def test_a_raising_signals_builder_is_a_recorded_failure_not_an_error(
+        entry, repo, monkeypatch, capsys):
+    add_candidate(repo)
+    baseline = run(entry, repo, monkeypatch, capsys)
+    _reset_state(repo)
+    calls = _count_from_payload(monkeypatch)
+    run(entry, repo, monkeypatch, capsys)
+    n_real = len(calls)                 # real hook calls plus the recorder's last one
+    _reset_state(repo)
+    # the recorder's own call is the one after the real hook's
+    _count_from_payload(monkeypatch, raise_on=n_real)
+    assert run(entry, repo, monkeypatch, capsys) == baseline
+    failures = [json.loads(x) for x in
+                (repo / "state" / "hook-failures.jsonl").read_text().splitlines()]
+    assert [f["hook"] for f in failures] == ["candidate-activity"]
+    assert rows(repo) == []
+
+
+@pytest.mark.parametrize("entry", CLAUDE_ENTRIES, ids=[e[0] for e in CLAUDE_ENTRIES])
+def test_a_zero_match_action_never_builds_signals(entry, repo, monkeypatch, capsys):
+    """The recorder adds no from_payload call when nothing matched: the count
+    equals what the real hook alone makes (the active scar may match)."""
+    calls = _count_from_payload(monkeypatch)
+    run(entry, repo, monkeypatch, capsys, rel="docs/a.md", command="ls")
+    alone = len(calls)
+    _reset_state(repo)
+    add_candidate(repo, text=_cand_text(
+        anchors="  - path: nowhere/\n  - command: 'never-matches-xyz'\n"))
+    calls.clear()
+    run(entry, repo, monkeypatch, capsys, rel="docs/a.md", command="ls")
+    assert len(calls) == alone
+    assert rows(repo) == []
