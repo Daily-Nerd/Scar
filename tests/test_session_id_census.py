@@ -22,29 +22,55 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "scar"
 
 FIELDS = {"session_id", "trajectory_id"}
 
-# (module, outermost enclosing function or '<module>') -> why it may name a field.
+# A scope is (module, class or None, function or declaration). Keyed on all three
+# so a same-named method in another class, or a module-level function that
+# borrows an allowed name, is not allowed. Module and class level statements are
+# charged to `<module:TARGET>` / `<body:TARGET>` (their assignment target), so
+# one specific declaration is allowed and nothing else at that level.
 OWNER = {
-    ("hooks.py", "from_payload"): "CallSignals: the one reader of session_id",
-    ("hooks.py", "from_cascade"): "CallSignals: the one reader of trajectory_id",
+    ("hooks.py", "CallSignals", "from_payload"): "the one reader of session_id",
+    ("hooks.py", "CallSignals", "from_cascade"): "the one reader of trajectory_id",
+    ("hooks.py", "CallSignals", "<body:NEEDS>"):
+        "names the field for a hook's payload-boundary `needs`; reads no value",
 }
 ALLOWED = {
-    ("hooks.py", "<module>"):
+    ("hooks.py", None, "<module:TOOL_INPUT_SHAPE>"):
         "the PayloadShape declaration lists the field so the boundary can type-check "
         "it; it reads nothing",
 }
 _HOLE = "\x00"
 
 
-def _scopes(tree: ast.AST):
-    """(outermost enclosing function name or '<module>', node), so a closure is
-    charged to the function that defines it."""
-    def walk(node, scope):
-        yield scope, node
-        for child in ast.iter_child_nodes(node):
-            is_fn = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-            inner = child.name if is_fn and scope == "<module>" else scope
-            yield from walk(child, inner)
-    yield from walk(tree, "<module>")
+def _target_name(stmt: ast.AST) -> str | None:
+    targets = (stmt.targets if isinstance(stmt, ast.Assign)
+               else [stmt.target] if isinstance(stmt, (ast.AnnAssign, ast.AugAssign))
+               else [])
+    for t in targets:
+        if isinstance(t, ast.Name):
+            return t.id
+    return None
+
+
+def _scopes(tree: ast.Module):
+    """Yield ((class or None, function or `<module:T>` / `<body:T>`), node) for
+    every node. A closure is charged to the function that defines it."""
+    def under(scope, root):
+        for node in ast.walk(root):
+            yield scope, node
+
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield from under((None, stmt.name), stmt)
+        elif isinstance(stmt, ast.ClassDef):
+            yield (None, f"<module:{stmt.name}>"), stmt
+            for inner in stmt.body:
+                if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    yield from under((stmt.name, inner.name), inner)
+                else:
+                    yield from under((stmt.name, f"<body:{_target_name(inner) or ''}>"), inner)
+        else:
+            name = _target_name(stmt)
+            yield from under((None, f"<module:{name}>" if name else "<module>"), stmt)
 
 
 def _fold(node: ast.AST) -> str | None:
@@ -88,8 +114,9 @@ def _names_a_field(folded: str) -> bool:
 
 def find_offenders(modname: str, tree: ast.AST) -> list[str]:
     out = []
-    for scope, node in _scopes(tree):
-        if (modname, scope) in OWNER or (modname, scope) in ALLOWED:
+    for (cls, fn), node in _scopes(tree):
+        scope = f"{cls}.{fn}" if cls else fn
+        if (modname, cls, fn) in OWNER or (modname, cls, fn) in ALLOWED:
             continue
         if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)):
             folded = _fold(node)
@@ -106,15 +133,13 @@ def test_session_id_has_one_reader():
     assert not offenders, "\n".join(offenders)
 
 
-def test_the_allow_list_names_functions_that_exist():
-    """An allow-list entry for a function that was renamed would quietly stop
-    guarding anything."""
-    for modname, scope in list(OWNER) + list(ALLOWED):
-        if scope == "<module>":
-            continue
+def test_the_allow_list_names_things_that_exist():
+    """An allow-list entry for something renamed would quietly stop guarding
+    anything."""
+    for modname, cls, scope in list(OWNER) + list(ALLOWED):
         tree = ast.parse((SRC / modname).read_text(encoding="utf-8"))
-        names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-        assert scope in names, f"{modname}:{scope} no longer exists"
+        found = {(c, f) for (c, f), _ in _scopes(tree)}
+        assert (cls, scope) in found, f"{modname}:{cls}.{scope} no longer exists"
 
 
 # --- the census must itself be able to fail ----------------------------------
@@ -140,6 +165,28 @@ MUTATIONS = {
     "inside CallSignals' module, a different method": (
         "class CallSignals:\n    def other(self, p):\n        return p['session_id']\n",
         "hooks.py"),
+    # F4: the allow-list is keyed on (file, class, function), not a name
+    "a module-level read in hooks.py": (
+        "X = payload.get('session_id')\n", "hooks.py"),
+    "a module-level dict declaration in hooks.py": (
+        "KEYS = {'a': 'trajectory_id'}\n", "hooks.py"),
+    "a same-named method in another class": (
+        "class Other:\n    def from_payload(cls, p):\n        return p['session_id']\n",
+        "hooks.py"),
+    "a module-level function borrowing an allowed name": (
+        "def from_payload(p):\n    return p['session_id']\n", "hooks.py"),
+    "a second PayloadShape declaration": (
+        "OTHER_SHAPE = PayloadShape(strings=('cwd', 'session_id'))\n", "hooks.py"),
+    "another attribute in CallSignals' body": (
+        "class CallSignals:\n    LEAK = 'session_id'\n", "hooks.py"),
+    "a helper elsewhere that returns the raw id": (
+        "def raw_session(p):\n    return p['session_id']\n", "cli.py"),
+    "stop_drafter reading the id again": (
+        "def stop_drafter():\n    return payload.get('session_id', 'unknown')\n",
+        "hooks.py"),
+    "the old fire-state helper": (
+        "def _trajectory(p):\n    return str(p.get('trajectory_id') or 'unknown')\n",
+        "cascade.py"),
 }
 
 CLEAN = {
@@ -151,6 +198,11 @@ CLEAN = {
     "the owner reading in from_payload": (
         "class CallSignals:\n    def from_payload(cls, p):\n        return p.get('session_id')\n",
         "hooks.py"),
+    "a hook naming the boundary field through the owner": (
+        "def stop_drafter():\n"
+        "    return read(needs=frozenset({'cwd'}) | CallSignals.NEEDS)\n", "hooks.py"),
+    "the declared PayloadShape": (
+        "TOOL_INPUT_SHAPE = PayloadShape(strings=('cwd', 'session_id'))\n", "hooks.py"),
     "the owner reading in from_cascade": (
         "class CallSignals:\n    def from_cascade(cls, p):\n"
         "        return p.get('trajectory_id')\n", "hooks.py"),
