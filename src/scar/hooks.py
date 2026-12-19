@@ -67,34 +67,6 @@ VERDICT_EXPECTED_KEY = "verdict_expected"
 # convention as armed_ids (#266) and block_capable (#278).
 CONTEXT_BYTES_KEY = "context_bytes"
 
-# Why a one-liner was demoted (#284). `demoted_ids` alone flattens two
-# opposite facts into one list: a path-only match proved the FILE was in
-# scope and nothing about the edit matched (weak), while a cooldown demotion
-# matched the edit CONTENT and was suppressed purely to avoid repeating
-# itself (strong). A precision reader that cannot tell them apart will reach
-# for the flattering one.
-#
-# The CODE reaches the log, keyed by scar id. The PROSE reaches the agent,
-# unchanged by this: recording only, nothing injected differs.
-DEMOTED_PATH_ONLY = "path-only"
-DEMOTED_COOLDOWN = "cooldown"
-DEMOTION_PROSE = {
-    DEMOTED_PATH_ONLY: "path-only match",
-    DEMOTED_COOLDOWN: "already shown in the last 4h",
-}
-
-
-def _demoted_for_render(demoted: list) -> list:
-    """(scar, code) pairs -> (scar, prose) pairs for injection_context."""
-    return [(s, DEMOTION_PROSE[code]) for s, code in demoted]
-
-
-def _demotion_reasons(demoted: list) -> dict:
-    """(scar, code) pairs -> {str(id): code} for the firing row. JSON keys are
-    strings, so the id is stringified here and re-parsed by the reader; a scar
-    with no id is not countable by stats either way and is left out."""
-    return {str(s.id): code for s, code in demoted if s.id is not None}
-
 
 def _context_bytes(payload: dict) -> int | None:
     """Size of the host's transcript file, or None when it cannot be known.

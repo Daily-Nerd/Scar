@@ -2944,7 +2944,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
     """Aggregate firing-log records into per-scar counts. Callers must pass
     records from ONE repo only, scar ids are per-repo sequential ints, so
     aggregating across repos sums different scars under one id (#137)."""
-    from .hooks import DEMOTED_COOLDOWN, DEMOTED_PATH_ONLY  # one spelling, both sides
+    from .disposition import DEMOTED_COOLDOWN, DEMOTED_PATH_ONLY  # one spelling, both sides
     counts: dict[int, int] = {}
     violations: dict[int, int] = {}
     violation_evidence_summarized = 0
