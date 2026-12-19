@@ -350,11 +350,11 @@ def _count_from_payload(monkeypatch, raise_on=None):
     calls = []
     real = hooks.CallSignals.from_payload.__func__
 
-    def spy(cls, payload):
+    def spy(cls, payload, *args, **kwargs):
         calls.append(1)
         if raise_on is not None and len(calls) == raise_on:
             raise RuntimeError("transcript on fire")
-        return real(cls, payload)
+        return real(cls, payload, *args, **kwargs)
     monkeypatch.setattr(hooks.CallSignals, "from_payload", classmethod(spy))
     return calls
 

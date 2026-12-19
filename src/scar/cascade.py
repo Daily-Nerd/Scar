@@ -36,10 +36,14 @@ from pathlib import Path
 from .atomic import atomic_write_text
 from .disposition import BLOCK, SURFACE_ONLY, WINDSURF, dispose, render_inputs, unblock
 from .hooks import (
-    NO_CALL_SIGNALS,
+    CallSignals,
     _extract_edit_content,
     _log_firing,
     _log_violation_firing,
+    MIGRATION_FAILURE_MESSAGE,
+    SESSION_FORMAT,
+    has_format_version,
+    record_hook_failure,
     record_candidate_matches,
     _matched_by_of,
     CASCADE_SHAPE,
@@ -68,8 +72,8 @@ RUNTIME = "windsurf"
 # two real edits in one turn would be merged into one. There is no transcript
 # path either. Every windsurf row therefore declares both keys absent, which is
 # a host fact and is recorded as one rather than left to look like a row that
-# simply forgot.
-CALL_SIGNALS = NO_CALL_SIGNALS
+# simply forgot. The conversation id IS supplied, and goes into the row only as
+# a hash (`CallSignals.from_cascade`, #547).
 
 # Hours-scale, deliberately longer than a working session: the key is already
 # scoped by trajectory_id, so expiry only bounds the file's growth. A
@@ -89,16 +93,42 @@ def fire_state_path() -> Path:
 def _load_fire_state() -> dict[str, float]:
     """Recorded fires that have not expired. Best-effort: a missing, corrupt,
     or unreadable file reads as empty, worst case a scar blocks once more
-    than it strictly had to, never a crash."""
+    than it strictly had to, never a crash.
+
+    Keys are `s1:<bucket>|<scar id>|<target>`, the bucket from
+    `CallSignals.bucket()`. An entry with NO format version was written
+    before #547 under the raw `trajectory_id` (or the literal "unknown"). This
+    module owns the file, so it removes those itself: they are not returned
+    and, if there were any, the file is rewritten without them on this call.
+    An entry with any version, including one a newer scar wrote, is left
+    alone. They would have been rewritten away within the TTL anyway; this is
+    the difference between "leaves with the next block" and "is gone now".
+
+    Concurrency: the cleanup is a read-modify-write, so it can drop an entry a
+    concurrent `_remember_fired` just added. Not merged on write, on purpose:
+    `_remember_fired` is the same load-modify-write with no lock ("last replace
+    wins", atomic.py), the cleanup runs only when legacy keys exist (once per
+    machine in practice), and a lost entry costs one repeated block, the
+    effect already accepted for this file."""
+    path = fire_state_path()
     try:
-        raw = json.loads(fire_state_path().read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(raw, dict):
         return {}
     cutoff = time.time() - FIRE_TTL_SECONDS
-    return {k: v for k, v in raw.items()
-            if isinstance(k, str) and isinstance(v, (int, float)) and v >= cutoff}
+    filed = {k: v for k, v in raw.items()
+             if isinstance(k, str) and has_format_version(k, ":")}
+    if len(filed) != len(raw):
+        try:
+            atomic_write_text(path, json.dumps(
+                {k: v for k, v in filed.items() if isinstance(v, (int, float))}))
+        except Exception as exc:
+            record_hook_failure("fire-state-migration", exc,
+                                message=MIGRATION_FAILURE_MESSAGE)
+    return {k: v for k, v in filed.items()
+            if isinstance(v, (int, float)) and v >= cutoff}
 
 
 def _remember_fired(keys: list[str]) -> bool:
@@ -139,13 +169,17 @@ def _block_text(scars: list, matched_total: int | None = None) -> str:
         + f"\n\n{shown}Full records in .scars/ (`scar why <path>`).")
 
 
-def _fire_key(trajectory: str, scar_id: int | None, target: str) -> str:
-    return f"{trajectory}|{scar_id}|{target}"
+def _fire_key(bucket: str, scar_id: int | None, target: str) -> str:
+    """`bucket` is `CallSignals.bucket()`: the hashed session key, or the shared
+    no-session bucket. Never the raw trajectory id. The key starts with the
+    format version, which is how `_load_fire_state` tells it from an old one."""
+    return f"{SESSION_FORMAT}:{bucket}|{scar_id}|{target}"
 
 
-def _respond(store: ScarStore, trajectory: str, target: str,
+def _respond(store: ScarStore, target: str,
              matches: list, census: MatchCensus | None = None,
-             anchor_kind: str | None = None) -> int:
+             anchor_kind: str | None = None, *,
+             signals: CallSignals) -> int:
     """The shared tail of both pre-hooks: decide, render, log, exit.
 
     `anchor_kind` is what tells the two pre-hooks apart on disk (#294). They
@@ -154,6 +188,7 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     if not matches:
         return 0
     fired = _load_fire_state()
+    trajectory = signals.bucket()
     decided = dispose(matches, WINDSURF,
                       already_shown=lambda m: _fire_key(trajectory, m.scar.id, target) in fired)
     blocked = [x for x in decided if x.kind == BLOCK]
@@ -186,7 +221,7 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     # refuse the action. Surface-only matches never reach the log at all
     # (see the comment above), so every windsurf row is block-capable.
     _log_firing(store, target, scars, runtime=RUNTIME, block_capable=True,
-                signals=CALL_SIGNALS,
+                signals=signals,
                 matched=census, anchor_kind=anchor_kind,
                 matched_by=_matched_by_of([x.match for x in decided if x.kind == BLOCK]))
     return BLOCK_EXIT
@@ -204,9 +239,11 @@ def pre_write_code(payload: dict) -> int:
     matches, census = rank_and_census_for_edit(store, Path(target),
                                                _extract_edit_content(tool_info),
                                                firing=firing)
-    rc = _respond(store, _trajectory(payload), target, matches, census,
-                  anchor_kind="edit")
-    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: CALL_SIGNALS,
+    signals = CallSignals.from_cascade(payload, RUNTIME)
+    rc = _respond(store, target, matches, census,
+                  anchor_kind="edit", signals=signals)
+    record_candidate_matches(store, runtime=RUNTIME,
+                             signals=lambda: signals,
                              targets=[(target, _extract_edit_content(tool_info))])
     return rc
 
@@ -222,9 +259,11 @@ def pre_run_command(payload: dict) -> int:
     from .match import rank_and_census_for_command
     firing, _broken = store.scan()
     matches, census = rank_and_census_for_command(store, command, firing=firing)
-    rc = _respond(store, _trajectory(payload), command, matches, census,
-                  anchor_kind="command")
-    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: CALL_SIGNALS,
+    signals = CallSignals.from_cascade(payload, RUNTIME)
+    rc = _respond(store, command, matches, census,
+                  anchor_kind="command", signals=signals)
+    record_candidate_matches(store, runtime=RUNTIME,
+                             signals=lambda: signals,
                              command=command)
     return rc
 
@@ -258,15 +297,8 @@ def post_write_code(payload: dict) -> int:
     # runtime). Silence from this hook must be distinguishable from a clean
     # verdict, and it only can be if a clean run leaves a row behind.
     _log_violation_firing(store, target, violations, runtime=RUNTIME,
-                          signals=CALL_SIGNALS, armed_ids=armed)
+                          signals=CallSignals.from_cascade(payload, RUNTIME), armed_ids=armed)
     return 0
-
-
-def _trajectory(payload: dict) -> str:
-    """Cascade's conversation id, the natural session scope for block-once.
-    A payload without one still gets a stable bucket rather than a per-call
-    key, which would block the same action on every retry."""
-    return str(payload.get("trajectory_id") or "unknown")
 
 
 EVENTS = {"pre_write_code": pre_write_code, "pre_run_command": pre_run_command,

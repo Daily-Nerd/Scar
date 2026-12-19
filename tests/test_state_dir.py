@@ -130,7 +130,9 @@ def test_stop_drafter_markers_land_under_the_override(tmp_path, monkeypatch):
     payload = {"cwd": str(repo), "session_id": "s1", "transcript_path": str(transcript)}
     monkeypatch.setattr(hooks, "read_payload", lambda *a, **k: payload)
     hooks.stop_drafter()
-    assert (x / "drafted-s1").exists()
+    # The marker is named by the hashed session key, never the raw id (#547).
+    assert [p.name for p in x.glob("drafted-*")] == [
+        "drafted-s1-" + hooks.hash_session_key("claude-code", "s1")]
     assert (x / "drafter-log.jsonl").exists()
 
 

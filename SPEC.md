@@ -511,14 +511,61 @@ from the values.
 
 Omission alone cannot say *why* a key is missing, so every firing row also
 carries `absent_keys`: the per-call keys the writer looked for and the host did
-not supply on this call (`edit_id`, `context_bytes`; a verdict row declares only
-`edit_id`). It is always written, `[]` when nothing is absent. A key listed
+not supply on this call (`edit_id`, `context_bytes`, `session_key`, in that
+order; a verdict row never declares `context_bytes`). It is always written, `[]` when nothing is absent. A key listed
 there is a fact about the host. A key missing from a row that has no
 `absent_keys` at all means the row predates the field, the same rule as `armed_ids`.
 Windsurf's payload carries no per-call id and no transcript path (its
 `execution_id` is one agent turn, which can make several edits), so its rows
-list both. Those rows count as `verdicts_unplaceable` and
+list both, and carry a `session_key` from `trajectory_id` when the payload has
+one. Those rows count as `verdicts_unplaceable` and
 `firings_context_unknown`, never as joined.
+
+`session_key` says which conversation a call belongs to, so firings and
+verdicts can be joined per session. It is the lowercase hex sha256 (64
+characters) of `scar-session-v1`, a NUL byte, the runtime name (`claude-code`,
+`codex` or `windsurf`), another NUL byte and the host's raw id, encoded as
+UTF-8. The raw id is `session_id` for Claude Code and Codex and `trajectory_id`
+for Windsurf. The prefix is fixed and public and there is no secret salt: the
+key is a join column, not a secret, and anyone who holds the raw id can
+recompute it. The host's raw session id is never written to Scar's state:
+not to the firing log, and not to any other file or file name under the state
+directory. Only a non-empty
+string counts as an id; otherwise the key is omitted and `session_key` is
+listed in `absent_keys`. It is never `null`, never the hash of an empty string
+and never the hash of a placeholder. A row with neither the key nor the
+`absent_keys` entry predates the field. A different preimage would need a new
+prefix, so equal keys always mean equal inputs.
+
+Per-session state that is not a log row takes its identity from the same key,
+under a format version. Windsurf's block-once memory keys on
+`s1:<session_key>|<scar id>|<target>`, and the stop drafter's once-per-session
+marker is `drafted-s1-<session_key>`; the drafter log row carries `session_key`
+and `absent_keys` like a firing row. A call with no session key files that state
+under one shared `no-session` bucket, so id-less calls share one block-once
+memory and one marker, as they always did. The bucket is a constant, never the
+raw id and never the hash of a placeholder, and it cannot equal a real key
+because it is not 64 hex characters.
+
+The version is what makes a cleanup safe. Scar 0.41 and earlier wrote these
+names with no format version, under the raw id, so a name with no format version
+is exactly what a sweep may remove, and a name with any version (`s1`, or one
+a newer scar writes) is never touched; a plugin install and a global install can
+share one state directory at different versions. Data written before this rule
+is removed by the writer that owns the file, with no `scar gc` and no user
+action. On a Stop, the stop drafter removes the `session` field from old
+`drafter-log.jsonl` rows (every other byte of the log is kept, and nothing is
+added in its place) and deletes the `drafted-*` markers with no format version,
+once. It then writes a `drafted-s1-migrated` marker so later Stops do not read
+the log again; `scar gc` expires that marker with the others after 7 days, which
+re-sweeps a state directory an older scar kept writing into. Each marker is
+deleted on its own, so one that cannot be deleted is reported once and the rest
+still go. A failure is recorded by exception type and a fixed message, never the
+exception text, which carries the path. Steady state costs two stats per Stop.
+Windsurf drops block-once entries with no format version the next time it loads
+its state. After upgrading, a scar that already blocked once in a live Windsurf
+conversation may block once more, and a live session may see the stop drafter's
+authorship prompt once more (it is shown to the agent).
 
 Every row writer requires this declaration. An adapter for a new host cannot
 write a row without stating what its host supplies, so a forgotten key can no

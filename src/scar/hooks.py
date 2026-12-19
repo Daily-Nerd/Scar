@@ -92,11 +92,74 @@ def _context_bytes(payload: dict) -> int | None:
 # #266 convention). Order is fixed so equal declarations compare equal.
 ABSENT_KEYS_KEY = "absent_keys"
 
+# Which conversation a call belongs to (#547), as a hash. The host's raw id
+# (Claude Code and Codex `session_id`, Windsurf `trajectory_id`) is never
+# written: it names a transcript on the user's machine. The prefix is fixed and
+# public and there is no secret salt, on purpose (owner ruling 2026-12-19): the
+# key is a join column, not a secret, and anyone holding the raw id can
+# recompute it. `runtime` is in the preimage so a Claude id and a Codex id that
+# happen to collide never fuse into one session; both Codex channels (#250) use
+# the same runtime and so agree. A new preimage needs a new prefix, never a
+# silent edit of this one.
+SESSION_KEY_KEY = "session_key"
+SESSION_KEY_DOMAIN = b"scar-session-v1\0"
+
+# The runtime names. ONE definition per host, used both as the row's `runtime`
+# and as the runtime in the session key's preimage, so the two cannot drift
+# (`codex.RUNTIME` and `cascade.RUNTIME` are the other two).
+CLAUDE_CODE_RUNTIME = "claude-code"
+
+# Where a call with no session key files its per-session state (Windsurf's
+# block-once memory, the stop drafter's once-per-session marker). Id-less calls
+# share one bucket, as they always did. It is a constant, never the raw id and
+# never the hash of a placeholder, and it is not 64 hex, so it can never equal a
+# real key.
+NO_SESSION_BUCKET = "no-session"
+
+
+# The format of per-session NAMES that are not log rows: the stop drafter's
+# marker (`drafted-s1-<bucket>`) and Windsurf's block-once keys
+# (`s1:<bucket>|<scar id>|<target>`). A name carries its version so a sweep can
+# tell what it may remove: only what has NO version, which is everything
+# <= 0.41 wrote, filed under the raw id. A name with ANY version, including one
+# a newer scar writes, is not the sweep's to touch (a plugin install and a
+# global install can share one state dir at different versions). One residual:
+# a legacy raw id that itself starts with `s<digits>-` or `s<digits>:` reads as
+# versioned and survives; the hosts' ids are UUID-like, not that.
+SESSION_FORMAT = "s1"
+
+
+def has_format_version(name: str, sep: str) -> bool:
+    """True when `name` starts with a format version (`s1`, `s2`, ...) followed
+    by `sep`, whatever the version: the caller must leave it alone."""
+    return re.match(rf"s[0-9]+{re.escape(sep)}", name) is not None
+
+
+# What a migration records instead of an exception's text. `str(exc)` of a
+# filesystem error carries the full path, and the path of a legacy file is the
+# raw session id the migration exists to remove.
+MIGRATION_FAILURE_MESSAGE = "legacy session id cleanup failed (details withheld)"
+
+
+def hash_session_key(runtime: str, raw: object) -> str | None:
+    """sha256 of the domain, the runtime and the host's raw id, as 64 hex, or
+    None when the host gave no usable id. Only a non-empty `str` is an id: an
+    empty string hashes like any other and would put every id-less call in one
+    session, so it is absence, not a value. Never raises (hot path, #91)."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    # "surrogatepass" so a lone surrogate in a JSON string hashes instead of
+    # raising: nothing here can throw, so nothing here needs a catch-all.
+    return hashlib.sha256(SESSION_KEY_DOMAIN + runtime.encode("utf-8")
+                          + b"\0" + raw.encode("utf-8", "surrogatepass")
+                          ).hexdigest()
+
 
 @dataclass(frozen=True)
 class CallSignals:
-    """What the host told us about ONE call: its correlation id and the size
-    of its transcript. Every firing-row writer requires one (#310).
+    """What the host told us about ONE call: its correlation id, the size of
+    its transcript and a hash of its session id. Every firing-row writer
+    requires one (#310).
 
     The requirement is the point. These used to be optional writer kwargs
     defaulting to "absent", so the Windsurf adapter never passed them and the
@@ -111,27 +174,54 @@ class CallSignals:
 
     edit_id: str | None
     context_bytes: int | None
+    session_key: str | None
+
+    # What a hook that must reject a wrong-typed session id at the payload
+    # boundary names in its `needs` (the stop drafter). It reads no value.
+    NEEDS = frozenset({"session_id"})
+
+    def bucket(self) -> str:
+        """The name this call's per-session state is filed under: the key, or
+        `NO_SESSION_BUCKET`. The ONLY way a hook gets a session identity for
+        a file name or a state key, so the raw id has no other route to disk."""
+        return self.session_key or NO_SESSION_BUCKET
 
     @classmethod
-    def from_payload(cls, payload: dict) -> "CallSignals":
+    def from_payload(cls, payload: dict, runtime: str) -> "CallSignals":
         """Claude Code and Codex: `tool_use_id` is per call, `transcript_path`
-        is the host's transcript. Never raises (hot path, #91)."""
+        is the host's transcript, `session_id` is the conversation. `runtime`
+        has no default: it is part of the session key's preimage, and a caller
+        that forgets it would silently hash into the wrong namespace. Never
+        raises (hot path, #91)."""
         edit_id = payload.get("tool_use_id")
         return cls(edit_id=edit_id if isinstance(edit_id, str) and edit_id else None,
-                   context_bytes=_context_bytes(payload))
+                   context_bytes=_context_bytes(payload),
+                   session_key=hash_session_key(runtime, payload.get("session_id")))
+
+    @classmethod
+    def from_cascade(cls, payload: dict, runtime: str) -> "CallSignals":
+        """Windsurf: no per-call id and no transcript (see cascade.py), only
+        `trajectory_id` for the conversation. An id-less call has no key and
+        files its state under `NO_SESSION_BUCKET`; it never gets a placeholder
+        that looks like a session. Never raises (hot path, #91)."""
+        return cls(edit_id=None, context_bytes=None,
+                   session_key=hash_session_key(runtime, payload.get("trajectory_id")))
 
     def absent(self, *, with_context: bool = True) -> list[str]:
-        """The keys this call could not fill, in a fixed order. A verdict row
-        records no context size at all, so it declares only `edit_id`."""
+        """The keys this call could not fill, in a fixed order (`edit_id`,
+        `context_bytes`, `session_key`). A verdict row records no context size
+        at all, so it never declares that one."""
         out = [] if self.edit_id else ["edit_id"]
         if with_context and self.context_bytes is None:
             out.append(CONTEXT_BYTES_KEY)
+        if self.session_key is None:
+            out.append(SESSION_KEY_KEY)
         return out
 
 
 # A host that supplies no per-call id and no transcript path. Named, not
 # defaulted, so using it is a decision someone made and a reviewer can see.
-NO_CALL_SIGNALS = CallSignals(edit_id=None, context_bytes=None)
+NO_CALL_SIGNALS = CallSignals(edit_id=None, context_bytes=None, session_key=None)
 
 
 def repo_key(repo: Path) -> str:
@@ -253,7 +343,8 @@ def hook_failures_path() -> Path:
 
 
 def record_hook_failure(hook: str, exc: BaseException,
-                        repo: Path | str | None = None) -> None:
+                        repo: Path | str | None = None, *,
+                        message: str | None = None) -> None:
     """THE one place an internal hook failure is recorded (#420).
 
     Hooks fail open: an unexpected error exits 0 so the user's edit or commit
@@ -262,16 +353,20 @@ def record_hook_failure(hook: str, exc: BaseException,
     Every fail-open handler calls this before it returns 0; exit codes do not
     change. Appends one JSON line: local timestamp, hook name, exception type,
     truncated message, repo (the working directory when the caller has none).
+    `message` replaces `str(exc)` for a failure whose text may carry data the
+    log must not hold (a path that is a raw session id); the type is still
+    recorded.
 
     NEVER raises. An unwritable state dir drops the failure, which is today's
     behaviour, never a new way to break the hook. The blanket catch below is
     the one place in the package where swallowing is the whole point: this
     function runs inside handlers that are already handling a failure."""
     try:
-        try:
-            message = str(exc)
-        except Exception:
-            message = "<unprintable exception>"
+        if message is None:
+            try:
+                message = str(exc)
+            except Exception:
+                message = "<unprintable exception>"
         row = {"ts": clock.now(), "hook": hook, "exc_type": type(exc).__name__,
                "message": message[:HOOK_FAILURE_MESSAGE_MAX],
                "repo": str(repo) if repo is not None else os.getcwd()}
@@ -566,7 +661,7 @@ def _matched_by_of(matches: list) -> dict[str, list[str]]:
 
 def _log_firing(store: ScarStore, target: str, hits: list,
                 demoted_ids: list | None = None,
-                runtime: str = "claude-code",
+                runtime: str = CLAUDE_CODE_RUNTIME,
                 demotion_reasons: dict | None = None,
                 *,
                 signals: CallSignals,
@@ -639,6 +734,9 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             record[CONTEXT_BYTES_KEY] = signals.context_bytes
         # Which of the two omissions above are host facts (#310). See
         # ABSENT_KEYS_KEY.
+        # Hashed, omitted when the host gave none (listed in absent_keys).
+        if signals.session_key is not None:
+            record[SESSION_KEY_KEY] = signals.session_key
         record[ABSENT_KEYS_KEY] = signals.absent()
         # #286: what matched BEFORE top_k, split by signal. `count` above is
         # the injected list and has been capped at DEFAULT_TOP_K for as long
@@ -680,7 +778,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
 
 
 def _log_violation_firing(store: ScarStore, target: str, violations: list,
-                          runtime: str = "claude-code",
+                          runtime: str = CLAUDE_CODE_RUNTIME,
                           *,
                           signals: CallSignals,
                           armed_ids: list | None = None) -> None:
@@ -726,6 +824,9 @@ def _log_violation_firing(store: ScarStore, target: str, violations: list,
             record["edit_id"] = signals.edit_id
         # #310. A verdict row records no context size, so only the join key
         # is declared: an unjoinable verdict is a host fact, not a lost row.
+        # The per-session join key for the per-arm verdict count (#547).
+        if signals.session_key is not None:
+            record[SESSION_KEY_KEY] = signals.session_key
         record[ABSENT_KEYS_KEY] = signals.absent(with_context=False)
         append_record(log_path, record)
     except Exception as exc:
@@ -766,7 +867,8 @@ def posttool() -> int:
     # distinguishable from a clean verdict, and it only can be if a clean
     # run leaves a row behind.
     _log_violation_firing(store, target, violations, armed_ids=armed,
-                          signals=CallSignals.from_payload(payload))
+                          runtime=CLAUDE_CODE_RUNTIME,
+                          signals=CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME))
     return 0
 
 
@@ -860,19 +962,20 @@ def precheck() -> int:
                     demotion_reasons=fields["demotion_reasons"],
                     matched=census,
                     matched_by=_matched_by_of(matches),
-                    signals=CallSignals.from_payload(payload),
+                    runtime=CLAUDE_CODE_RUNTIME,
+                    signals=CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME),
                     # Including the zero-hit row (#217): that row IS the
                     # retrieval denominator, so it has to carry the kind
                     # or the denominator lands in kind-unknown with it.
                     anchor_kind="edit")
-    record_candidate_matches(store, runtime="claude-code",
-                             signals=lambda: CallSignals.from_payload(payload),
+    record_candidate_matches(store, runtime=CLAUDE_CODE_RUNTIME,
+                             signals=lambda: CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME),
                              targets=[(target, new_content)])
     return 0
 
 
 def _precheck_command_payload(payload: dict,
-                              runtime: str = "claude-code") -> int:
+                              runtime: str = CLAUDE_CODE_RUNTIME) -> int:
     """Shared command-anchor path for harnesses that expose `command`."""
     command = str(payload.get("tool_input", {}).get("command", ""))
     if not command:
@@ -885,7 +988,7 @@ def _precheck_command_payload(payload: dict,
     matches, census = rank_and_census_for_command(store, command, firing=firing)
     if not matches:
         record_candidate_matches(store, runtime=runtime, command=command,
-                                 signals=lambda: CallSignals.from_payload(payload))
+                                 signals=lambda: CallSignals.from_payload(payload, runtime))
         return 0
     recent = _recently_fired(str(store.root), command)
     decided = dispose(matches, COMMAND,
@@ -905,10 +1008,10 @@ def _precheck_command_payload(payload: dict,
                 # Both keys, as on the edit path. This call used to pass
                 # only edit_id, so command rows on hosts that DO hand
                 # over a transcript recorded context as unknown (#310).
-                signals=CallSignals.from_payload(payload),
+                signals=CallSignals.from_payload(payload, runtime),
                 anchor_kind="command")
     record_candidate_matches(store, runtime=runtime, command=command,
-                             signals=lambda: CallSignals.from_payload(payload))
+                             signals=lambda: CallSignals.from_payload(payload, runtime))
     return 0
 
 
@@ -917,7 +1020,7 @@ def precheck_command() -> int:
     payload = read_payload("precheck-command", needs=frozenset({"cwd", "tool_input.command"}))
     if payload is None:
         return 0
-    return _precheck_command_payload(payload)
+    return _precheck_command_payload(payload, CLAUDE_CODE_RUNTIME)
 
 
 def _session_notice_payload(payload: dict, verify_claude_hook: bool = True) -> int:
@@ -1010,13 +1113,118 @@ def _analyze_transcript(path: str) -> dict | None:
     return signals if triggered else None
 
 
+DRAFTER_LOG = "drafter-log.jsonl"
+# "This state dir has been migrated off raw session ids." A versioned
+# `drafted-s1-*` name on purpose: no sweep matches it (a version means "not
+# legacy"), it needs no new write site (it is touched like any marker), and
+# `scar gc` still expires it with the other `drafted-*` markers after 7 days,
+# so an old scar-cli that kept writing raw rows is re-swept about weekly.
+DRAFTER_MIGRATED = f"drafted-{SESSION_FORMAT}-migrated"
+
+
+def _touch_marker(path: Path) -> None:
+    path.touch()
+
+
+def _drop_raw_session(text: str) -> str | None:
+    """`text` without the `session` field on any row that has one, or None when
+    nothing changed. Only a row that carries the field is re-serialized; every
+    other line stays byte for byte, and the split is on "\\n" alone (not
+    `splitlines`, which also breaks on U+2028, U+0085 and a lone CR). No hash of
+    the old id is added."""
+    out, changed = [], False
+    for line in text.split("\n"):
+        if '"session"' in line:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = None
+            if isinstance(row, dict) and "session" in row:
+                row.pop("session")
+                line = json.dumps(row) + ("\r" if line.endswith("\r") else "")
+                changed = True
+        out.append(line)
+    return "\n".join(out) if changed else None
+
+
+def _migrate_drafter_state(state: Path) -> None:
+    """Remove the raw session ids the stop drafter wrote before #547, once.
+
+    The drafter owns both files, so the cleanup is its job, not `scar gc`'s:
+    old `session` fields are dropped from `drafter-log.jsonl`, and `drafted-*`
+    markers with no format version (what <= 0.41 wrote, under the raw id) are
+    deleted. A versioned marker, ours or a newer scar's, is never touched.
+
+    Cost: two stats per Stop once done (`is_dir`, `DRAFTER_MIGRATED`). Before
+    that, one read of a log that holds one row per drafted session, once.
+
+    Best effort, once: each marker is deleted on its own, so one that cannot be
+    (read-only, an ACL, a directory) is recorded and the rest still go, and the
+    done marker is written even then, so an undeletable file is reported once
+    and not on every Stop. A failure never records its exception text, which
+    carries the path and so the raw id; only the type and a fixed message.
+
+    Two Stops at once: the other one may append between our read and our
+    replace. The size is re-checked right before the replace; if it moved we
+    replace nothing and do not mark ourselves done, so the next Stop redoes it
+    on the log as it then is. What is left is the microseconds between that
+    stat and `os.replace`, the same window `_append_capped_row` has; the cost
+    there is one telemetry row nothing reads, and the drafter's real state, the
+    once-per-session marker, is untouched. Fail-open: the Stop goes on exactly
+    as before."""
+    done = state / DRAFTER_MIGRATED
+    if not state.is_dir() or done.exists():
+        return
+    try:
+        log = state / DRAFTER_LOG
+        # Write through a symlink to its target: replacing the link would
+        # silently turn a user's arrangement into a plain file.
+        target = log.resolve() if log.is_symlink() else log
+        if target.exists():
+            raw = target.read_bytes()
+            migrated = _drop_raw_session(raw.decode("utf-8", "surrogateescape"))
+            if migrated is not None:
+                if target.stat().st_size != len(raw):
+                    return
+                atomic_write_text(target, migrated, copymode_from=target,
+                                  errors="surrogateescape")
+    except Exception as exc:
+        record_hook_failure("drafter-migration", exc,
+                            message=MIGRATION_FAILURE_MESSAGE)
+    try:
+        reported = False
+        for marker in state.glob("drafted-*"):
+            if has_format_version(marker.name[len("drafted-"):], "-"):
+                continue
+            try:
+                marker.unlink(missing_ok=True)
+            except Exception as exc:
+                if not reported:
+                    record_hook_failure("drafter-migration", exc,
+                                        message=MIGRATION_FAILURE_MESSAGE)
+                    reported = True
+    except Exception as exc:
+        record_hook_failure("drafter-migration", exc,
+                            message=MIGRATION_FAILURE_MESSAGE)
+    try:
+        _touch_marker(done)
+    except Exception as exc:
+        record_hook_failure("drafter-migration", exc,
+                            message=MIGRATION_FAILURE_MESSAGE)
+
+
 def stop_drafter() -> int:
-    payload = read_payload("stop-drafter", needs=frozenset({"cwd", "session_id", "transcript_path"}))
+    payload = read_payload("stop-drafter",
+                           needs=frozenset({"cwd", "transcript_path"}) | CallSignals.NEEDS)
     if payload is None or payload.get("stop_hook_active"):
         return 0
-    session = payload.get("session_id", "unknown")
+    signals = CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME)
     state = state_dir()
-    marker = state / f"drafted-{session}"
+    _migrate_drafter_state(state)
+    # The marker name is the format version plus the key (64 hex) or the
+    # no-session bucket, never text from the payload: no raw id on disk, and no
+    # path component the host picks.
+    marker = state / f"drafted-{SESSION_FORMAT}-{signals.bucket()}"
     if marker.exists():
         return 0
     store = ScarStore.discover(Path(payload.get("cwd") or os.getcwd()))
@@ -1025,20 +1233,25 @@ def stop_drafter() -> int:
     transcript = payload.get("transcript_path")
     if not transcript:
         return 0
-    signals = _analyze_transcript(transcript)
-    if not signals:
+    abandonment = _analyze_transcript(transcript)
+    if not abandonment:
         return 0
 
     state.mkdir(parents=True, exist_ok=True)
-    marker.touch()
-    with open(state / "drafter-log.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"ts": clock.now(),
-                             "repo": str(store.root), "session": session,
-                             "signals": signals}) + "\n")
+    _touch_marker(marker)
+    row = {"ts": clock.now(), "repo": str(store.root)}
+    # Same convention as a firing row: the hashed key, or `absent_keys` saying
+    # the host gave none. The raw id is never written.
+    if signals.session_key is not None:
+        row[SESSION_KEY_KEY] = signals.session_key
+    row[ABSENT_KEYS_KEY] = [] if signals.session_key else [SESSION_KEY_KEY]
+    row["signals"] = abandonment
+    with open(state / DRAFTER_LOG, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
     candidates = store.scars_dir / "candidates"
     print(json.dumps({"decision": "block", "reason": (
         "Scar auto-authorship check: this session shows abandonment signals "
-        f"({', '.join(f'{k}={v}' for k, v in signals.items() if v)}). "
+        f"({', '.join(f'{k}={v}' for k, v in abandonment.items() if v)}). "
         "Before finishing: review the session. "
         f"(1) If an approach was genuinely tried and abandoned, write a short "
         f"candidate scar (<=15 lines) to {candidates}/<slug>.md, COPY the "

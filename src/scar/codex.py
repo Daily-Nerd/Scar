@@ -199,7 +199,7 @@ def pretool() -> int:
         matches_by_path.setdefault(match.path, []).append(match)
     # #279/#310: read once per apply_patch; every per-path row below is
     # the same call, so they share one id and one context size.
-    signals = CallSignals.from_payload(payload)
+    signals = CallSignals.from_payload(payload, RUNTIME)
     for rel_path, scars in by_path.items():
         target = str((store.root / rel_path).resolve())
         row_ids = [s.id for s in scars if s.id in demoted_ids]
@@ -270,7 +270,7 @@ def posttool() -> int:
             for v in violations
         ]
         _emit("PostToolUse", "\n".join(lines))
-    signals = CallSignals.from_payload(payload)
+    signals = CallSignals.from_payload(payload, RUNTIME)
     # Logged on the CLEAN path too (#293, the #277 mechanism reaching this
     # runtime). One row per PATH, not per apply_patch: a merged row would
     # let one file's verdict stand in for every file the patch touched.

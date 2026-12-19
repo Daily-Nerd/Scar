@@ -170,6 +170,7 @@ NON_SCAR_READS = {
     ("gc", "truncate_firing_log"),
     ("gc", "_count_lines"), ("hooks", "_read_log_rows"),
     ("hooks", "_append_capped_row"), ("cascade", "_load_fire_state"),
+    ("hooks", "_migrate_drafter_state"),
     ("config", "load"),
     # host settings, git hooks and codex config the installer edits
     ("hosts", "claude_plugin_enabled"), ("installer", "load_settings"),
