@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import clock
 from .atomic import atomic_write_text
-from .firing_log import read_firing_log_records
+from .firing_log import append_record, read_firing_log_records
 from .match import (MatchCensus, armed_scar_ids, find_violations, has_content_signal,
                     rank_and_census_for_edit)
 from .render import injection_context
@@ -701,8 +701,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
         # list, so a writer with no match objects in hand omits the key.
         if matched_by:
             record["matched_by"] = {str(k): list(v) for k, v in matched_by.items()}
-        with open(log_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record) + "\n")
+        append_record(log_path, record)
     except Exception as exc:
         record_hook_failure("firing-log", exc)
 
@@ -755,8 +754,7 @@ def _log_violation_firing(store: ScarStore, target: str, violations: list,
         # #310. A verdict row records no context size, so only the join key
         # is declared: an unjoinable verdict is a host fact, not a lost row.
         record[ABSENT_KEYS_KEY] = signals.absent(with_context=False)
-        with open(log_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record) + "\n")
+        append_record(log_path, record)
     except Exception as exc:
         record_hook_failure("violation-log", exc)
 
