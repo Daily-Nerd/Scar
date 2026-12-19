@@ -517,7 +517,8 @@ there is a fact about the host. A key missing from a row that has no
 `absent_keys` at all means the row predates the field, the same rule as `armed_ids`.
 Windsurf's payload carries no per-call id and no transcript path (its
 `execution_id` is one agent turn, which can make several edits), so its rows
-list both. Those rows count as `verdicts_unplaceable` and
+list both, and carry a `session_key` from `trajectory_id` when the payload has
+one. Those rows count as `verdicts_unplaceable` and
 `firings_context_unknown`, never as joined.
 
 `session_key` says which conversation a call belongs to, so firings and
@@ -527,12 +528,25 @@ characters) of `scar-session-v1`, a NUL byte, the runtime name (`claude-code`,
 UTF-8. The raw id is `session_id` for Claude Code and Codex and `trajectory_id`
 for Windsurf. The prefix is fixed and public and there is no secret salt: the
 key is a join column, not a secret, and anyone who holds the raw id can
-recompute it. The raw id is never written to the firing log. Only a non-empty
+recompute it. The host's raw session id is never written to Scar's state:
+not to the firing log, and not to any other file or file name under the state
+directory. Only a non-empty
 string counts as an id; otherwise the key is omitted and `session_key` is
 listed in `absent_keys`. It is never `null`, never the hash of an empty string
 and never the hash of a placeholder. A row with neither the key nor the
 `absent_keys` entry predates the field. A different preimage would need a new
 prefix, so equal keys always mean equal inputs.
+
+Per-session state that is not a log row takes its identity from the same key.
+Windsurf's block-once memory keys on `<session_key>|<scar id>|<target>`, and
+the stop drafter's once-per-session marker is `drafted-<session_key>`; the
+drafter log row carries `session_key` and `absent_keys` like a firing row. A
+call with no session key files that state under one shared `no-session` bucket,
+so id-less calls share one block-once memory and one marker, as they always
+did. It is a constant, never the raw id and never the hash of a placeholder, and
+it cannot equal a real key because it is not 64 hex characters. Files written
+before this rule under the raw id stay on disk until they age out (`scar gc`
+removes old `drafted-*` markers); they simply stop matching.
 
 Every row writer requires this declaration. An adapter for a new host cannot
 write a row without stating what its host supplies, so a forgotten key can no

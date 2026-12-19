@@ -1301,13 +1301,22 @@ def test_agents_doc_lists_the_candidate_activity_state_file():
 # --- #547: the session key is documented where the row fields are -------------
 
 def test_spec_documents_the_session_key_contract():
-    from scar.hooks import SESSION_KEY_DOMAIN, SESSION_KEY_KEY
+    from scar.hooks import NO_SESSION_BUCKET, SESSION_KEY_DOMAIN, SESSION_KEY_KEY
     spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
     section = " ".join(spec.split("### 9.6 ", 1)[1].split("\n### ", 1)[0].split())
     assert f"`{SESSION_KEY_KEY}`" in section
     # The preimage prefix is a published contract: a consumer recomputes the key
     # from it, so the doc must name the one the code uses.
     assert SESSION_KEY_DOMAIN.rstrip(b"\0").decode() in section
-    for needle in ("never written", "no secret salt", "is listed in `absent_keys`",
-                   "trajectory_id"):
+    for needle in ("no secret salt", "is listed in `absent_keys`", "trajectory_id"):
         assert needle in section, f"SPEC 9.6 does not say: {needle}"
+    # The promise is about Scar's state, not one file: Windsurf's block-once
+    # memory and the stop drafter's marker and log used to keep the raw id.
+    assert "never written to Scar's state" in section
+    assert "never written to the firing log" not in section
+    assert NO_SESSION_BUCKET in section
+    for needle in ("block-once", "stop drafter", "drafted-"):
+        assert needle in section, f"SPEC 9.6 does not say: {needle}"
+    # The Windsurf sentence used to say its rows list both keys and stop there.
+    windsurf = section.split("Windsurf's payload carries", 1)[1].split("Those rows", 1)[0]
+    assert "`session_key`" in windsurf
