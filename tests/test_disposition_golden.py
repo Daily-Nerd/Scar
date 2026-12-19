@@ -311,6 +311,49 @@ def test_codex_patch_cooldown_demotion(repo, monkeypatch, capsys):
     check("codex_patch_cooldown", r.observed())
 
 
+def _area_scar(repo, scar_id, anchor, pattern=None):
+    text = FENCE.replace("id: 1", f"id: {scar_id}").replace("payments/", anchor).replace(
+        "Sleep is 7s for vendor window", f"Area scar {scar_id}")
+    text = text.replace("  - pattern: 'lower.{0,20}sleep'\n",
+                        f"  - pattern: '{pattern}'\n" if pattern else "")
+    (repo / ".scars" / f"{scar_id:04d}-area.fence.md").write_text(text)
+
+
+def test_codex_patch_mixed_targets_two_files_shown_in_the_last_4h(repo, monkeypatch, capsys):
+    """Codex looks up "already shown" once per TARGET, and a patch ranks one
+    match per scar, so the input that matters is a patch whose files differ.
+    Step 1 shows scars 1 and 3 on payments/a.py and scar 5 on billing/b.py. In
+    step 2 all three come back in one patch: scar 1 on cooldown, scar 3 path-only
+    AND recently shown, scar 5 on cooldown, each judged against ITS OWN target.
+    Captured from main, never from the branch."""
+    _area_scar(repo, 5, "billing/", "billing_op")
+    r = Run(repo, monkeypatch, capsys)
+    r.call(["hook", "codex-pretool"], codex_patch(repo, patch_for(
+        ("payments/a.py", "lower the sleep to 3"),
+        ("billing/b.py", "billing_op one")), n=1))
+    r.call(["hook", "codex-pretool"], codex_patch(repo, patch_for(
+        ("payments/a.py", "lower the sleep to 4"),
+        ("billing/b.py", "billing_op two")), n=2))
+    check("codex_patch_mixed_targets_shown", r.observed())
+
+
+def test_codex_patch_mixed_targets_shown_fresh_and_path_only(repo, monkeypatch, capsys):
+    """Step 1 shows scar 1 on payments/a.py only. Step 2 is one patch over a.py
+    (scar 1, cooldown), docs/d.py (scar 7, fresh content, full body) and
+    ledger/c.py (scar 6, fresh, path-only). Captured from main."""
+    (repo / ".scars" / "0003-frozen.fence.md").unlink()
+    _area_scar(repo, 6, "ledger/")
+    _area_scar(repo, 7, "docs/", "docs_op")
+    r = Run(repo, monkeypatch, capsys)
+    r.call(["hook", "codex-pretool"], codex_patch(
+        repo, patch_for(("payments/a.py", "lower the sleep to 3")), n=1))
+    r.call(["hook", "codex-pretool"], codex_patch(repo, patch_for(
+        ("payments/a.py", "lower the sleep to 4"),
+        ("docs/d.py", "docs_op one"),
+        ("ledger/c.py", "x = 1")), n=2))
+    check("codex_patch_mixed_targets_fresh", r.observed())
+
+
 def test_codex_patch_fatigue_header(repo, monkeypatch, capsys):
     crowd(repo)
     r = Run(repo, monkeypatch, capsys)
