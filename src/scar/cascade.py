@@ -39,6 +39,7 @@ from .hooks import (
     _extract_edit_content,
     _log_firing,
     _log_violation_firing,
+    record_candidate_matches,
     _matched_by_of,
     CASCADE_SHAPE,
     read_payload,
@@ -210,8 +211,11 @@ def pre_write_code(payload: dict) -> int:
     matches, census = rank_and_census_for_edit(store, Path(target),
                                                _extract_edit_content(tool_info),
                                                firing=firing)
-    return _respond(store, _trajectory(payload), target, matches, census,
-                    anchor_kind="edit")
+    rc = _respond(store, _trajectory(payload), target, matches, census,
+                  anchor_kind="edit")
+    record_candidate_matches(store, runtime=RUNTIME, signals=CALL_SIGNALS,
+                             targets=[(target, _extract_edit_content(tool_info))])
+    return rc
 
 
 def pre_run_command(payload: dict) -> int:
@@ -225,8 +229,11 @@ def pre_run_command(payload: dict) -> int:
     from .match import rank_and_census_for_command
     firing, _broken = store.scan()
     matches, census = rank_and_census_for_command(store, command, firing=firing)
-    return _respond(store, _trajectory(payload), command, matches, census,
-                    anchor_kind="command")
+    rc = _respond(store, _trajectory(payload), command, matches, census,
+                  anchor_kind="command")
+    record_candidate_matches(store, runtime=RUNTIME, signals=CALL_SIGNALS,
+                             command=command)
+    return rc
 
 
 def post_write_code(payload: dict) -> int:
