@@ -34,6 +34,7 @@ import time
 from pathlib import Path
 
 from .atomic import atomic_write_text
+from .disposition import BLOCK, SURFACE_ONLY, WINDSURF, dispose, render_inputs, unblock
 from .hooks import (
     NO_CALL_SIGNALS,
     _extract_edit_content,
@@ -46,7 +47,7 @@ from .hooks import (
 )
 from .state import state_dir
 from .match import (MatchCensus, armed_scar_ids, find_violations,
-                    has_content_signal, rank_and_census_for_edit)
+                    rank_and_census_for_edit)
 from .render import compact_block, cut_total, rule_line
 from .store import ScarStore
 
@@ -138,21 +139,6 @@ def _block_text(scars: list, matched_total: int | None = None) -> str:
         + f"\n\n{shown}Full records in .scars/ (`scar why <path>`).")
 
 
-def _partition(matches: list, fired: dict[str, float], trajectory: str,
-               target: str) -> tuple[list, list]:
-    """Split matches into (block, surface-only). A match blocks when it
-    carries an edit-content signal AND has not already fired for this
-    trajectory+target; everything else reaches the human on stdout only."""
-    to_block, to_show = [], []
-    for m in matches:
-        key = _fire_key(trajectory, m.scar.id, target)
-        if has_content_signal(m) and key not in fired:
-            to_block.append(m)
-        else:
-            to_show.append(m)
-    return to_block, to_show
-
-
 def _fire_key(trajectory: str, scar_id: int | None, target: str) -> str:
     return f"{trajectory}|{scar_id}|{target}"
 
@@ -168,20 +154,27 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     if not matches:
         return 0
     fired = _load_fire_state()
-    to_block, to_show = _partition(matches, fired, trajectory, target)
-    if to_block and not _remember_fired(
-            [_fire_key(trajectory, m.scar.id, target) for m in to_block]):
-        to_show, to_block = matches, []
-    for m in to_show:
-        # UI-only channel: the model never sees exit-0 output, so this is a
-        # note for the human, not injection. Kept to one line per scar.
-        print(f"scar [#{m.scar.id}] {m.scar.title}, {rule_line(m.scar.body)}")
-    if not to_block:
+    decided = dispose(matches, WINDSURF,
+                      already_shown=lambda m: _fire_key(trajectory, m.scar.id, target) in fired)
+    blocked = [x for x in decided if x.kind == BLOCK]
+    if blocked and not _remember_fired(
+            [_fire_key(trajectory, x.match.scar.id, target) for x in blocked]):
+        decided = unblock(decided)
+    for x in decided:
+        if x.kind == SURFACE_ONLY:
+            m = x.match
+            # UI-only channel: the model never sees exit-0 output, so this is a
+            # note for the human, not injection. Kept to one line per scar.
+            print(f"scar [#{m.scar.id}] {m.scar.title}, {rule_line(m.scar.body)}")
+    shown = render_inputs(decided, census.total if census else None)
+    if not shown.block:
         return 0
-    scars = [m.scar for m in to_block]
+    scars = shown.block
     # Only a cap cut counts: matches the partition above sent to stdout instead
     # of the block were not cut, so the census must exceed the whole list.
-    capped = census.total if census and census.total > len(matches) else None
+    capped = (shown.visible_total
+              if shown.visible_total is not None and shown.visible_total > len(matches)
+              else None)
     print(_block_text(scars, capped), file=sys.stderr)
     # Firing log parity (#106) records what the AGENT saw, and here only a
     # block reaches it, a stdout line went to the human. So the surface-only
@@ -195,7 +188,7 @@ def _respond(store: ScarStore, trajectory: str, target: str,
     _log_firing(store, target, scars, runtime=RUNTIME, block_capable=True,
                 signals=CALL_SIGNALS,
                 matched=census, anchor_kind=anchor_kind,
-                matched_by=_matched_by_of(to_block))
+                matched_by=_matched_by_of([x.match for x in decided if x.kind == BLOCK]))
     return BLOCK_EXIT
 
 

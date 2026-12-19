@@ -1,0 +1,1874 @@
+{
+  "claude_command_cooldown": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          2
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [
+          2
+        ],
+        "demotion_reasons": {
+          "2": "cooldown"
+        },
+        "edit_id": "toolu-2",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          2
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck-command"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (1 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\\nAlways run uv sync --all-extras.\"}}\n"
+      },
+      {
+        "argv": [
+          "hook",
+          "precheck-command"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (1 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras, already shown in the last 4h; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "claude_command_fatigue": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": false,
+        "count": 3,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 5,
+          "path_only": 0,
+          "total": 5
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ],
+          "4": [
+            "command"
+          ],
+          "5": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          2,
+          4,
+          5
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck-command"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (3 of 5 matched shown; the rest: `scar why` on the path). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\\nAlways run uv sync --all-extras.\\n\\n[deadend #4 | severity: high | confidence: 0.9] Crowd command 4\\nAlways run uv sync --all-extras.\\n\\n[deadend #5 | severity: high | confidence: 0.9] Crowd command 5\\nAlways run uv sync --all-extras.\"}}\n"
+      }
+    ]
+  },
+  "claude_command_full": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          2
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck-command"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (1 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\\nAlways run uv sync --all-extras.\"}}\n"
+      }
+    ]
+  },
+  "claude_edit_cooldown": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          3
+        ],
+        "demotion_reasons": {
+          "3": "path-only"
+        },
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          1,
+          3
+        ],
+        "demotion_reasons": {
+          "1": "cooldown",
+          "3": "path-only"
+        },
+        "edit_id": "toolu-2",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      },
+      {
+        "argv": [
+          "hook",
+          "precheck"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window, already shown in the last 4h; full record: `scar why` on the path\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "claude_edit_exit_zero": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          3
+        ],
+        "demotion_reasons": {
+          "3": "path-only"
+        },
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "claude_edit_fatigue": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1,
+          4,
+          5
+        ],
+        "block_capable": false,
+        "count": 3,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 5,
+          "path_only": 0,
+          "total": 5
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "4": [
+            "path",
+            "content_pattern"
+          ],
+          "5": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          1,
+          4,
+          5
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (3 of 5 matched shown; the rest: `scar why` on the path). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #4 | severity: critical | confidence: 0.9] Crowd scar 4\\nDo not lower the sleep.\\n\\n[fence #5 | severity: critical | confidence: 0.9] Crowd scar 5\\nDo not lower the sleep.\"}}\n"
+      }
+    ]
+  },
+  "claude_edit_full_and_path_only": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          3
+        ],
+        "demotion_reasons": {
+          "3": "path-only"
+        },
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "claude_edit_path_only_only": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          1,
+          3
+        ],
+        "demotion_reasons": {
+          "1": "path-only",
+          "3": "path-only"
+        },
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 0,
+          "path_only": 2,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window, path-only match; full record: `scar why` on the path\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "codex_bash_cooldown": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          2
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [
+          2
+        ],
+        "demotion_reasons": {
+          "2": "cooldown"
+        },
+        "edit_id": "exec-2",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          2
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (1 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\\nAlways run uv sync --all-extras.\"}}\n"
+      },
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (1 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras, already shown in the last 4h; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "codex_bash_fatigue": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": false,
+        "count": 3,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 5,
+          "path_only": 0,
+          "total": 5
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ],
+          "4": [
+            "command"
+          ],
+          "5": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          2,
+          4,
+          5
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (3 of 5 matched shown; the rest: `scar why` on the path). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\\nAlways run uv sync --all-extras.\\n\\n[deadend #4 | severity: high | confidence: 0.9] Crowd command 4\\nAlways run uv sync --all-extras.\\n\\n[deadend #5 | severity: high | confidence: 0.9] Crowd command 5\\nAlways run uv sync --all-extras.\"}}\n"
+      }
+    ]
+  },
+  "codex_bash_full": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          2
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (1 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\\nAlways run uv sync --all-extras.\"}}\n"
+      }
+    ]
+  },
+  "codex_patch_cooldown": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          3
+        ],
+        "demotion_reasons": {
+          "3": "path-only"
+        },
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          1,
+          3
+        ],
+        "demotion_reasons": {
+          "1": "cooldown",
+          "3": "path-only"
+        },
+        "edit_id": "exec-2",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      },
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window, already shown in the last 4h; full record: `scar why` on the path\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "codex_patch_fatigue": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1,
+          4,
+          5
+        ],
+        "block_capable": false,
+        "count": 3,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 5,
+          "path_only": 0,
+          "total": 5
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "4": [
+            "path",
+            "content_pattern"
+          ],
+          "5": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1,
+          4,
+          5
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (3 of 5 matched shown; the rest: `scar why` on the path). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #4 | severity: critical | confidence: 0.9] Crowd scar 4\\nDo not lower the sleep.\\n\\n[fence #5 | severity: critical | confidence: 0.9] Crowd scar 5\\nDo not lower the sleep.\"}}\n"
+      }
+    ]
+  },
+  "codex_patch_mixed_targets_fresh": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [
+          1
+        ],
+        "demotion_reasons": {
+          "1": "cooldown"
+        },
+        "edit_id": "exec-2",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          7
+        ],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "exec-2",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "7": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          7
+        ],
+        "target": "<REPO>/docs/d.py",
+        "verdict_expected": true
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          6
+        ],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [
+          6
+        ],
+        "demotion_reasons": {
+          "6": "path-only"
+        },
+        "edit_id": "exec-2",
+        "matched": {
+          "content": 0,
+          "path_only": 1,
+          "total": 1
+        },
+        "matched_by": {
+          "6": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          6
+        ],
+        "target": "<REPO>/ledger/c.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (1 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\"}}\n"
+      },
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (3 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #7 | severity: critical | confidence: 0.9] Area scar 7\\nDo not lower the sleep.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window, already shown in the last 4h; full record: `scar why` on the path\\n\\n[fence #6 | severity: critical | confidence: 0.9] Area scar 6, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "codex_patch_mixed_targets_shown": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          3
+        ],
+        "demotion_reasons": {
+          "3": "path-only"
+        },
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          5
+        ],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "5": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          5
+        ],
+        "target": "<REPO>/billing/b.py",
+        "verdict_expected": true
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          1,
+          3
+        ],
+        "demotion_reasons": {
+          "1": "cooldown",
+          "3": "path-only"
+        },
+        "edit_id": "exec-2",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      },
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          5
+        ],
+        "block_capable": false,
+        "count": 1,
+        "demoted_ids": [
+          5
+        ],
+        "demotion_reasons": {
+          "5": "cooldown"
+        },
+        "edit_id": "exec-2",
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "5": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          5
+        ],
+        "target": "<REPO>/billing/b.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (3 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #5 | severity: critical | confidence: 0.9] Area scar 5\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      },
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (3 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window, already shown in the last 4h; full record: `scar why` on the path\\n\\n[fence #5 | severity: critical | confidence: 0.9] Area scar 5, already shown in the last 4h; full record: `scar why` on the path\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "codex_patch_one_target": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          3
+        ],
+        "demotion_reasons": {
+          "3": "path-only"
+        },
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "codex_patch_two_targets": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          3
+        ],
+        "demotion_reasons": {
+          "3": "path-only"
+        },
+        "edit_id": "exec-1",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "codex",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/a.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "codex-pretool"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "inject_after_hook_firing": {
+    "rows": [
+      {
+        "absent_keys": [
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": false,
+        "count": 2,
+        "demoted_ids": [
+          3
+        ],
+        "demotion_reasons": {
+          "3": "path-only"
+        },
+        "edit_id": "toolu-1",
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "3": [
+            "path"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "claude-code",
+        "scar_ids": [
+          1,
+          3
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "hook",
+          "precheck"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      },
+      {
+        "argv": [
+          "inject",
+          "--path",
+          "payments/retry.py",
+          "--content",
+          "lower the sleep to 3"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "inject_fatigue": {
+    "rows": [],
+    "steps": [
+      {
+        "argv": [
+          "inject",
+          "--path",
+          "payments/retry.py",
+          "--content",
+          "lower the sleep to 3"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (3 of 5 matched shown; the rest: `scar why` on the path). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #4 | severity: critical | confidence: 0.9] Crowd scar 4\\nDo not lower the sleep.\\n\\n[fence #5 | severity: critical | confidence: 0.9] Crowd scar 5\\nDo not lower the sleep.\"}}\n"
+      }
+    ]
+  },
+  "inject_full_and_path_only": {
+    "rows": [],
+    "steps": [
+      {
+        "argv": [
+          "inject",
+          "--path",
+          "payments/retry.py",
+          "--content",
+          "lower the sleep to 3"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\\nDo not lower the sleep.\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "inject_path_only_only": {
+    "rows": [],
+    "steps": [
+      {
+        "argv": [
+          "inject",
+          "--path",
+          "payments/retry.py",
+          "--content",
+          "x = 1"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"Scar pre-edit check, negative knowledge anchored to code you are about to modify (2 match(es)). Honor these unless the user explicitly overrides; full records in .scars/.\\n\\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window, path-only match; full record: `scar why` on the path\\n\\n[fence #3 | severity: high | confidence: 0.8] Payments is a frozen area, path-only match; full record: `scar why` on the path\"}}\n"
+      }
+    ]
+  },
+  "stats_human": {
+    "steps": [
+      {
+        "argv": [
+          "stats"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "scar stats: 5 firing(s) recorded for <REPO> (<REPO>/state/firing-log.jsonl)\n  #1: 2 fire(s), violations: x1\n  #3: 2 fire(s)\n  #2: 1 fire(s)\n  most-fired: #1\n  last fired: 2026-08-30T09:02:00\n  newest firing: 110 day(s) old\n  enforcement: 1 violation(s) / 5 firing(s); 2 on violation-armed scar(s), 1 of unknown capability (logged before it was recorded); evidence: 0 summarized (no raw text), 1 unknown (missing or invalid evidence); summaries alone cannot adjudicate violations\n  retrieval: 0 missed firing(s), LOWER BOUND\n  anchors: 1 command firing(s), not observed edits, excluded from the edit denominators\n  demotions: 4 scar(s) rendered as one-liners; 2 path-only, 2 cooldown\n  co-fires: 2.0 per edit over 2 row(s), 2 edit(s) with 2+; path-only share 50.0% (a proxy for false-anchor rate, not the rate)\n  compliance: 1 violation(s) / 2 armed firing(s) = 50.0%; verdicts 2/2 resolved (100.0%); top scar #1 = 100.0% of F; without it 0/0 = n/a\n  note: retrieval is a LOWER BOUND, not a rate, it counts only violations with no prior firing on that target. Misses on scars with no violation: pattern are not observable from this log.\n  note: firing + violation counts, whether the agent honored an injected scar is unobservable from inside the hook\n"
+      }
+    ]
+  },
+  "stats_json": {
+    "steps": [
+      {
+        "argv": [
+          "stats",
+          "--json"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": {
+          "advisories": [],
+          "all_firings_advisory": false,
+          "armed_firings": 2,
+          "armed_unknown": 0,
+          "census_known": 2,
+          "census_unknown": 0,
+          "cofires_per_edit": 2.0,
+          "command_firings": 1,
+          "compliance": {
+            "F": 2,
+            "V": 1,
+            "rate": 0.5,
+            "top_scar": {
+              "F": 0,
+              "V": 0,
+              "id": 1,
+              "rate": null,
+              "repo": "<REPO>",
+              "share": 1.0
+            },
+            "verdict_completeness": 1.0,
+            "verdicts_expected": 2,
+            "verdicts_observed": 2,
+            "verdicts_resolved": 2,
+            "violations_unmatched": 0
+          },
+          "demotions": 4,
+          "demotions_cooldown": 2,
+          "demotions_path_only": 2,
+          "demotions_reason_unknown": 0,
+          "edits_multi_fire": 2,
+          "edits_observed": 2,
+          "firings_advisory": 4,
+          "firings_block_capable": 0,
+          "firings_block_unknown": 1,
+          "firings_context_known": 0,
+          "firings_context_unknown": 5,
+          "firings_kind_unknown": 0,
+          "injection_rate": null,
+          "instrument_disconnected": false,
+          "last_fired": "2026-08-30T09:02:00",
+          "last_fired_age_days": 110,
+          "most_fired": 1,
+          "never_fired": [],
+          "path_only_ratio": 0.5,
+          "per_scar": [
+            {
+              "count": 2,
+              "id": 1,
+              "violations": 1
+            },
+            {
+              "count": 2,
+              "id": 3,
+              "violations": 0
+            },
+            {
+              "count": 1,
+              "id": 2,
+              "violations": 0
+            }
+          ],
+          "posttool_silent": false,
+          "repo": "<REPO>",
+          "retrieval_misses": 0,
+          "total_firings": 5,
+          "verdicts_expected": 2,
+          "verdicts_observed": 2,
+          "verdicts_unplaceable": 0,
+          "verdicts_unresolved": 0,
+          "violation_evidence_summarized": 0,
+          "violation_evidence_unknown": 1
+        }
+      }
+    ]
+  },
+  "windsurf_command_block": {
+    "fire_state_keys": [
+      "t1|2|uv sync"
+    ],
+    "rows": [
+      {
+        "absent_keys": [
+          "edit_id",
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": true,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "windsurf",
+        "scar_ids": [
+          2
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 20,
+        "stderr": "Scar blocked this action once, 1 scar(s) record why it went wrong before. Read them, then retry: the identical action goes through, informed.\n\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\n  Always run uv sync --all-extras.\n\nFull records in .scars/ (`scar why <path>`).\n",
+        "stdout": ""
+      }
+    ]
+  },
+  "windsurf_command_fatigue": {
+    "fire_state_keys": [
+      "t1|2|uv sync",
+      "t1|4|uv sync",
+      "t1|5|uv sync"
+    ],
+    "rows": [
+      {
+        "absent_keys": [
+          "edit_id",
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": true,
+        "count": 3,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "matched": {
+          "content": 5,
+          "path_only": 0,
+          "total": 5
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ],
+          "4": [
+            "command"
+          ],
+          "5": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "windsurf",
+        "scar_ids": [
+          2,
+          4,
+          5
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 20,
+        "stderr": "Scar blocked this action once, 3 scar(s) record why it went wrong before. Read them, then retry: the identical action goes through, informed.\n\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\n  Always run uv sync --all-extras.\n\n[deadend #4 | severity: high | confidence: 0.9] Crowd command 4\n  Always run uv sync --all-extras.\n\n[deadend #5 | severity: high | confidence: 0.9] Crowd command 5\n  Always run uv sync --all-extras.\n\n3 of 5 matched shown. Full records in .scars/ (`scar why <path>`).\n",
+        "stdout": ""
+      }
+    ]
+  },
+  "windsurf_command_retry": {
+    "fire_state_keys": [
+      "t1|2|uv sync"
+    ],
+    "rows": [
+      {
+        "absent_keys": [
+          "edit_id",
+          "context_bytes"
+        ],
+        "anchor_kind": "command",
+        "armed_ids": [],
+        "block_capable": true,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "matched": {
+          "content": 1,
+          "path_only": 0,
+          "total": 1
+        },
+        "matched_by": {
+          "2": [
+            "command"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "windsurf",
+        "scar_ids": [
+          2
+        ],
+        "target": "uv sync",
+        "verdict_expected": false
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 20,
+        "stderr": "Scar blocked this action once, 1 scar(s) record why it went wrong before. Read them, then retry: the identical action goes through, informed.\n\n[deadend #2 | severity: high | confidence: 0.9] Bare uv sync strips extras\n  Always run uv sync --all-extras.\n\nFull records in .scars/ (`scar why <path>`).\n",
+        "stdout": ""
+      },
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "scar [#2] Bare uv sync strips extras, Always run uv sync --all-extras.\n"
+      }
+    ]
+  },
+  "windsurf_write_block": {
+    "fire_state_keys": [
+      "t1|1|<REPO>/payments/retry.py"
+    ],
+    "rows": [
+      {
+        "absent_keys": [
+          "edit_id",
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": true,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "windsurf",
+        "scar_ids": [
+          1
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 20,
+        "stderr": "Scar blocked this action once, 1 scar(s) record why it went wrong before. Read them, then retry: the identical action goes through, informed.\n\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\n  Do not lower the sleep.\n\nFull records in .scars/ (`scar why <path>`).\n",
+        "stdout": "scar [#3] Payments is a frozen area, Ask before touching payments.\n"
+      }
+    ]
+  },
+  "windsurf_write_fatigue": {
+    "fire_state_keys": [
+      "t1|1|<REPO>/payments/retry.py",
+      "t1|4|<REPO>/payments/retry.py",
+      "t1|5|<REPO>/payments/retry.py"
+    ],
+    "rows": [
+      {
+        "absent_keys": [
+          "edit_id",
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1,
+          4,
+          5
+        ],
+        "block_capable": true,
+        "count": 3,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "matched": {
+          "content": 5,
+          "path_only": 0,
+          "total": 5
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ],
+          "4": [
+            "path",
+            "content_pattern"
+          ],
+          "5": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "windsurf",
+        "scar_ids": [
+          1,
+          4,
+          5
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 20,
+        "stderr": "Scar blocked this action once, 3 scar(s) record why it went wrong before. Read them, then retry: the identical action goes through, informed.\n\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\n  Do not lower the sleep.\n\n[fence #4 | severity: critical | confidence: 0.9] Crowd scar 4\n  Do not lower the sleep.\n\n[fence #5 | severity: critical | confidence: 0.9] Crowd scar 5\n  Do not lower the sleep.\n\n3 of 5 matched shown. Full records in .scars/ (`scar why <path>`).\n",
+        "stdout": ""
+      }
+    ]
+  },
+  "windsurf_write_path_only": {
+    "fire_state_keys": [],
+    "rows": [],
+    "steps": [
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "scar [#1] Sleep is 7s for vendor window, Do not lower the sleep.\nscar [#3] Payments is a frozen area, Ask before touching payments.\n"
+      }
+    ]
+  },
+  "windsurf_write_remember_failure": {
+    "fire_state_keys": [],
+    "rows": [],
+    "steps": [
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "scar [#1] Sleep is 7s for vendor window, Do not lower the sleep.\nscar [#3] Payments is a frozen area, Ask before touching payments.\n"
+      }
+    ]
+  },
+  "windsurf_write_retry": {
+    "fire_state_keys": [
+      "t1|1|<REPO>/payments/retry.py"
+    ],
+    "rows": [
+      {
+        "absent_keys": [
+          "edit_id",
+          "context_bytes"
+        ],
+        "anchor_kind": "edit",
+        "armed_ids": [
+          1
+        ],
+        "block_capable": true,
+        "count": 1,
+        "demoted_ids": [],
+        "demotion_reasons": {},
+        "matched": {
+          "content": 1,
+          "path_only": 1,
+          "total": 2
+        },
+        "matched_by": {
+          "1": [
+            "path",
+            "content_pattern"
+          ]
+        },
+        "repo": "<REPO>",
+        "runtime": "windsurf",
+        "scar_ids": [
+          1
+        ],
+        "target": "<REPO>/payments/retry.py",
+        "verdict_expected": true
+      }
+    ],
+    "steps": [
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 20,
+        "stderr": "Scar blocked this action once, 1 scar(s) record why it went wrong before. Read them, then retry: the identical action goes through, informed.\n\n[fence #1 | severity: critical | confidence: 0.9] Sleep is 7s for vendor window\n  Do not lower the sleep.\n\nFull records in .scars/ (`scar why <path>`).\n",
+        "stdout": "scar [#3] Payments is a frozen area, Ask before touching payments.\n"
+      },
+      {
+        "argv": [
+          "cascade-hook"
+        ],
+        "rc": 0,
+        "stderr": "",
+        "stdout": "scar [#1] Sleep is 7s for vendor window, Do not lower the sleep.\nscar [#3] Payments is a frozen area, Ask before touching payments.\n"
+      }
+    ]
+  }
+}

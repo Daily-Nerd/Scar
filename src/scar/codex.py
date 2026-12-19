@@ -12,12 +12,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .disposition import EDIT, dispose, render_inputs, row_fields
 from .hooks import (
-    DEMOTED_COOLDOWN,
-    DEMOTED_PATH_ONLY,
     CallSignals,
-    _demoted_for_render,
-    _demotion_reasons,
     _matched_by_of,
     _emit,
     _log_firing,
@@ -32,7 +29,6 @@ from .hooks import (
 from .match import (
     armed_scar_ids_for_targets,
     find_violations_for_targets,
-    has_content_signal,
     rank_census_and_total_for_targets,
 )
 from .render import injection_context
@@ -173,28 +169,29 @@ def pretool() -> int:
     matches, census, distinct_total = rank_census_and_total_for_targets(
         store, targets, firing=firing)
 
-    full, demoted = [], []
-    for match in matches:
-        target = str((store.root / match.path).resolve())
-        recent = _recently_fired(str(store.root), target)
-        if not has_content_signal(match):
-            demoted.append((match.scar, DEMOTED_PATH_ONLY))
-        elif match.scar.id is not None and match.scar.id in recent:
-            demoted.append((match.scar, DEMOTED_COOLDOWN))
-        else:
-            full.append(match.scar)
+    # One log read per target, however many scars matched it.
+    recent_by_target: dict[str, set[int]] = {}
 
-    context = injection_context(full, broken, store.scars_dir,
-                                demoted=_demoted_for_render(demoted),
-                                matched_total=distinct_total)
+    def already_shown(match) -> bool:
+        target = str((store.root / match.path).resolve())
+        if target not in recent_by_target:
+            recent_by_target[target] = _recently_fired(str(store.root), target)
+        return match.scar.id is not None and match.scar.id in recent_by_target[target]
+
+    decided = dispose(matches, EDIT, already_shown=already_shown)
+    shown = render_inputs(decided, distinct_total)
+    context = injection_context(shown.full, broken, store.scars_dir,
+                                demoted=shown.demoted,
+                                matched_total=shown.visible_total)
     if context:
         _emit("PreToolUse", context)
 
-    demoted_ids = {scar.id for scar, _ in demoted}
+    fields = row_fields(decided)
+    demoted_ids = set(fields["demoted_ids"])
     # #284: one row per path, so the reasons are sliced per row exactly
     # the way demoted_ids is, and the two can never disagree about which
     # ids a row carries.
-    reasons = _demotion_reasons(demoted)
+    reasons = fields["demotion_reasons"]
     by_path: dict[str, list] = {}
     matches_by_path: dict[str, list] = {}
     for match in matches:

@@ -20,6 +20,7 @@ from typing import Callable
 
 from rich_argparse import RichHelpFormatter
 
+from .disposition import PULL, dispose, render_inputs
 from .firing_log import call_identity, read_firing_log_records
 from .lint import Finding, _is_redos_prone, lint_text, render_fit_findings
 from .record import apply_amendment, escape_display, render_fit
@@ -28,7 +29,6 @@ from .match import (
     _diff_targets,
     _violation_lines,
     find_violations_for_diff,
-    has_content_signal,
     rank_and_census_for_edit,
     rank_diff_with_total,
     rank_matches_for_diff,
@@ -2944,7 +2944,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
     """Aggregate firing-log records into per-scar counts. Callers must pass
     records from ONE repo only, scar ids are per-repo sequential ints, so
     aggregating across repos sums different scars under one id (#137)."""
-    from .hooks import DEMOTED_COOLDOWN, DEMOTED_PATH_ONLY  # one spelling, both sides
+    from .disposition import DEMOTED_COOLDOWN, DEMOTED_PATH_ONLY  # one spelling, both sides
     counts: dict[int, int] = {}
     violations: dict[int, int] = {}
     violation_evidence_summarized = 0
@@ -3792,11 +3792,10 @@ def _cmd_inject(args) -> int:
         matched_total = edit_census.total if edit_census else None
     else:
         matches = []
-    full = [m.scar for m in matches if has_content_signal(m)]
-    demoted = [(m.scar, "path-only match")
-               for m in matches if not has_content_signal(m)]
-    context = injection_context(full, store.broken(), store.scars_dir,
-                                demoted=demoted, matched_total=matched_total)
+    shown = render_inputs(dispose(matches, PULL), matched_total)
+    context = injection_context(shown.full, store.broken(), store.scars_dir,
+                                demoted=shown.demoted,
+                                matched_total=shown.visible_total)
     if context:
         output.machine(json.dumps({"hookSpecificOutput": {
             "hookEventName": args.hook_event, "additionalContext": context}}))
