@@ -26,22 +26,62 @@ READERS = {
     ("cli.py", "_aggregate_firings"): "counts reason codes, does not decide",
 }
 
-# `has_content_signal` is the match-layer predicate; only match and the owner call it.
+# The decision has a CLOSED set of inputs, so the census checks the inputs, not
+# the shapes a copy might take (an open set). Anything that decides show, demote
+# or block must read at least one of them:
+#   - the content-signal predicate or its constant (`has_content_signal`,
+#     `CONTENT_SIGNALS`), bound by any name
+#   - a match's `.matched_by`
+#   - the "already shown" fact, `_recently_fired`
+#   - the reason codes and prose
+# Each is confined to its home below. A new way to partition matches still has
+# to touch one of these, and is caught there.
+CONTENT_SIGNAL_NAMES = {"has_content_signal", "CONTENT_SIGNALS"}
 CONTENT_SIGNAL_HOMES = {"match.py", OWNER}
 
+# `.matched_by` readers: the match layer and the owner, plus the log-row writers
+# named here, which copy the field into a row and decide nothing.
+MATCHED_BY_READERS = {
+    ("hooks.py", "_matched_by_of"): "copies the field into the log row, decides nothing",
+    ("hooks.py", "record_candidate_matches"):
+        "copies the field into the candidate-activity row, decides nothing",
+}
+MATCHED_BY_HOMES = {"match.py", OWNER}
+
 # `_recently_fired` is the "already shown" fact a hook hands the owner as a
-# predicate, so only the hook predicate builders may call it.
+# predicate, so only the hook predicate builders may touch it.
 PREDICATE_BUILDERS = {("hooks.py", "precheck"), ("hooks.py", "_precheck_command_payload"),
                       ("codex.py", "pretool")}
 
+_HOLE = "\x00"
 
-def _call_name(node: ast.Call) -> str | None:
-    f = node.func
-    if isinstance(f, ast.Name):
-        return f.id
-    if isinstance(f, ast.Attribute):
-        return f.attr
-    return None
+
+def _sorts_by_scar_membership(loop: ast.For) -> bool:
+    """The one shape the closed set cannot see: the "already shown" fact arrives
+    as a plain collection, so a loop asks `<x>.scar.id in shown` and files the
+    match into one of two lists. Kept as a second net behind the input checks."""
+    body = ast.Module(body=loop.body, type_ignores=[])
+    asks = False
+    receivers = set()
+    for node in ast.walk(body):
+        if isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn))
+                                                 for op in node.ops):
+            left = node.left
+            if (isinstance(left, ast.Attribute) and left.attr == "id"
+                    and isinstance(left.value, ast.Attribute) and left.value.attr == "scar"):
+                asks = True
+        target = None
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "append"):
+            target = node.func.value
+        elif isinstance(node, ast.AugAssign):
+            target = node.target
+        if target is not None:
+            for n in ([target.body, target.orelse] if isinstance(target, ast.IfExp)
+                      else [target]):
+                if isinstance(n, ast.Name):
+                    receivers.add(n.id)
+    return asks and len(receivers) >= 2
 
 
 def _scopes(tree: ast.AST):
@@ -56,31 +96,32 @@ def _scopes(tree: ast.AST):
     yield from walk(tree, "<module>")
 
 
-def _appends_to_two_lists(loop: ast.For) -> bool:
-    """A loop that sorts matches into two lists is a partition. Matches are
-    recognised by what the loop touches (`.scar`, `.matched_by`), not by what
-    the iterable is called, so renaming `matches` to `hits` changes nothing.
-    A match is touched by reading `.matched_by` or `.anchor_strength`, or by
-    asking whether `<x>.scar.id` is in some collection (the cooldown test)."""
-    body = ast.Module(body=loop.body, type_ignores=[])
-    receivers = set()
-    touches_a_match = False
-    for node in ast.walk(body):
-        if isinstance(node, ast.Attribute) and node.attr in ("matched_by", "anchor_strength"):
-            touches_a_match = True
-        if isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn))
-                                                 for op in node.ops):
-            left = node.left
-            if (isinstance(left, ast.Attribute) and left.attr == "id"
-                    and isinstance(left.value, ast.Attribute) and left.value.attr == "scar"):
-                touches_a_match = True
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "append"):
-            target = node.func.value
-            names = ([target.body, target.orelse] if isinstance(target, ast.IfExp)
-                     else [target])
-            receivers.update(n.id for n in names if isinstance(n, ast.Name))
-    return touches_a_match and len(receivers) >= 2
+def _fold(node: ast.AST) -> str | None:
+    """The constant string a node builds, with a hole where a value is not
+    constant; None when it is not string building at all."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for piece in node.values:
+            if isinstance(piece, ast.FormattedValue):
+                parts.append(_fold(piece.value) or _HOLE)
+            else:
+                parts.append(_fold(piece) or "")
+        return "".join(parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _fold(node.left), _fold(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _name_of(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
 
 
 def find_offenders(modname: str, tree: ast.AST) -> list[str]:
@@ -91,29 +132,54 @@ def find_offenders(modname: str, tree: ast.AST) -> list[str]:
         where = f"{modname}:{scope}"
         reader = (modname, scope) in READERS
         line = getattr(node, "lineno", 0)
-        if isinstance(node, ast.Name) and node.id in OWNED_NAMES and not reader:
-            out.append(f"{where}:{line} names {node.id}")
-        elif isinstance(node, ast.Attribute) and node.attr in OWNED_NAMES and not reader:
-            out.append(f"{where}:{line} names {node.attr}")
-        elif isinstance(node, ast.ImportFrom) and not reader:
+        name = _name_of(node)
+
+        # reason codes and prose
+        if name in OWNED_NAMES and not reader:
+            out.append(f"{where}:{line} names {name}")
+        if isinstance(node, ast.ImportFrom) and not reader:
             for alias in node.names:
-                if alias.name in OWNED_NAMES and (node.module or "") != "disposition":
+                if alias.name in OWNED_NAMES:
                     out.append(f"{where}:{line} imports {alias.name}")
-        elif isinstance(node, ast.Constant) and node.value in OWNED_LITERALS:
-            out.append(f"{where}:{line} spells {node.value!r}")
-        elif isinstance(node, (ast.Name, ast.Attribute)) and modname not in CONTENT_SIGNAL_HOMES and \
-                getattr(node, "id", getattr(node, "attr", None)) == "CONTENT_SIGNALS":
-            out.append(f"{where}:{line} names CONTENT_SIGNALS")
-        elif isinstance(node, ast.Call):
-            name = _call_name(node)
-            if name == "has_content_signal" and modname not in CONTENT_SIGNAL_HOMES:
-                out.append(f"{where}:{line} calls has_content_signal")
-            if name == "_recently_fired" and (modname, scope) not in PREDICATE_BUILDERS:
-                out.append(f"{where}:{line} calls _recently_fired")
-        elif isinstance(node, ast.For) and _appends_to_two_lists(node):
-            out.append(f"{where}:{line} hand loop appends to two lists")
-        elif isinstance(node, ast.ListComp) and False:
-            pass
+        if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp)):
+            folded = _fold(node)
+            if folded is not None:
+                if folded in OWNED_LITERALS or folded.replace(_HOLE, "") in OWNED_LITERALS:
+                    out.append(f"{where}:{line} spells {folded.replace(_HOLE, '')!r}")
+                if folded in OWNED_NAMES and not reader:
+                    out.append(f"{where}:{line} looks up {folded}")
+
+        # the content-signal predicate and constant, under any name
+        if modname not in CONTENT_SIGNAL_HOMES:
+            if name in CONTENT_SIGNAL_NAMES:
+                out.append(f"{where}:{line} names {name}")
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name in CONTENT_SIGNAL_NAMES or alias.name == "*" \
+                            and (node.module or "").split(".")[-1] == "match":
+                        out.append(f"{where}:{line} imports {alias.name} from match")
+            if isinstance(node, ast.Constant) and node.value in CONTENT_SIGNAL_NAMES:
+                out.append(f"{where}:{line} looks up {node.value}")
+
+        # a match's anchor kinds
+        if modname not in MATCHED_BY_HOMES and (modname, scope) not in MATCHED_BY_READERS:
+            if isinstance(node, ast.Attribute) and node.attr == "matched_by":
+                out.append(f"{where}:{line} reads .matched_by")
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in ("getattr", "hasattr") and len(node.args) >= 2
+                    and _fold(node.args[1]) == "matched_by"):
+                out.append(f"{where}:{line} reads matched_by through {node.func.id}")
+
+        # the "already shown" fact
+        if (modname, scope) not in PREDICATE_BUILDERS:
+            if name == "_recently_fired":
+                out.append(f"{where}:{line} touches _recently_fired")
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name == "_recently_fired" and alias.asname:
+                        out.append(f"{where}:{line} renames _recently_fired")
+        if isinstance(node, ast.For) and _sorts_by_scar_membership(node):
+            out.append(f"{where}:{line} loop files matches into two lists by scar-id membership")
     return out
 
 
@@ -166,6 +232,45 @@ MUTATIONS = {
     "has_content_signal reached through a module alias": (
         "from . import match\n"
         "def f(m):\n    return match.has_content_signal(m)\n"),
+    # reviewer bypasses (R1): the rules hunted shapes, these are other shapes
+    "has_content_signal under an import alias": (
+        "from .match import has_content_signal as hcs\n"
+        "def pick(ms):\n    return [m for m in ms if hcs(m)]\n"),
+    "has_content_signal under a module alias": (
+        "from . import match as mm\n"
+        "def pick(ms):\n    return [m for m in ms if mm.has_content_signal(m)]\n"),
+    "CONTENT_SIGNALS under an import alias": (
+        "from .match import CONTENT_SIGNALS as CS\n"
+        "def pick(ms):\n    return [m for m in ms if CS & set(m.x)]\n"),
+    "two comprehensions on matched_by": (
+        "def pick(ms):\n"
+        "    return ([m for m in ms if 'content_pattern' in m.matched_by],\n"
+        "            [m for m in ms if 'content_pattern' not in m.matched_by])\n"),
+    "two lists filled with += []": (
+        "def pick(ms):\n    a = []\n    b = []\n    for m in ms:\n"
+        "        if 'path' in m.matched_by:\n            a += [m]\n"
+        "        else:\n            b += [m]\n    return a, b\n"),
+    "two lists filled through self attributes": (
+        "class P:\n    def pick(self, ms):\n        for m in ms:\n"
+        "            if 'path' in m.matched_by:\n                self.a.append(m)\n"
+        "            else:\n                self.b.append(m)\n"),
+    "getattr(m, 'matched_by')": (
+        "def kinds(m):\n    return getattr(m, 'matched_by')\n"),
+    "path-only built in an f-string": (
+        "def label():\n    return f'path-only{\"\"}'\n"),
+    "path-only match built by concatenation": (
+        "def label():\n    return 'path-' + 'only match'\n"),
+    "cooldown prose split across an f-string": (
+        "def label():\n    return f'already shown {\"in the last 4h\"}'\n"),
+    "reason code imported under an alias from the owner": (
+        "from .disposition import DEMOTED_COOLDOWN as dc\n"
+        "def f(r):\n    return r == dc\n"),
+    "reason code fetched by getattr": (
+        "from . import disposition\n"
+        "def f():\n    return getattr(disposition, 'DEMOTED_COOLDOWN')\n"),
+    "_recently_fired bound to another name": (
+        "from .hooks import _recently_fired\n"
+        "def f():\n    rf = _recently_fired\n    return rf\n"),
 }
 
 CLEAN = {
@@ -173,9 +278,15 @@ CLEAN = {
         "def f(rows):\n    a, b = [], []\n    for r in rows:\n"
         "        a.append(r[0])\n        b.append(r[1])\n    return a, b\n"),
     "the stats reader may count reason codes": (
-        "from .disposition import DEMOTED_COOLDOWN\n"
-        "def _aggregate_firings(rs):\n    return sum(r == DEMOTED_COOLDOWN for r in rs)\n",
+        "def _aggregate_firings(rs):\n"
+        "    from .disposition import DEMOTED_COOLDOWN\n"
+        "    return sum(r == DEMOTED_COOLDOWN for r in rs)\n",
         "cli.py"),
+    "hooks._matched_by_of copies matched_by into the row": (
+        "def _matched_by_of(ms):\n    return {str(m.scar.id): list(m.matched_by) for m in ms}\n",
+        "hooks.py"),
+    "an f-string that merely mentions path-only in prose": (
+        "def f(n):\n    return f'{n} path-only share'\n"),
     "calling the owner": (
         "from .disposition import dispose, EDIT\n"
         "def f(ms):\n    return dispose(ms, EDIT)\n"),
