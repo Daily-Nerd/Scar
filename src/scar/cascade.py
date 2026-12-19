@@ -40,7 +40,9 @@ from .hooks import (
     _extract_edit_content,
     _log_firing,
     _log_violation_firing,
-    is_session_bucket,
+    MIGRATION_FAILURE_MESSAGE,
+    SESSION_FORMAT,
+    has_format_version,
     record_hook_failure,
     record_candidate_matches,
     _matched_by_of,
@@ -93,13 +95,21 @@ def _load_fire_state() -> dict[str, float]:
     or unreadable file reads as empty, worst case a scar blocks once more
     than it strictly had to, never a crash.
 
-    Keys are `<bucket>|<scar id>|<target>` with the bucket from
-    `CallSignals.bucket()`. An entry filed under anything else was written
+    Keys are `s1:<bucket>|<scar id>|<target>`, the bucket from
+    `CallSignals.bucket()`. An entry with NO format version was written
     before #547 under the raw `trajectory_id` (or the literal "unknown"). This
     module owns the file, so it removes those itself: they are not returned
     and, if there were any, the file is rewritten without them on this call.
-    They would have been rewritten away within the TTL anyway; this is the
-    difference between "leaves with the next block" and "is gone now"."""
+    An entry with any version, including one a newer scar wrote, is left
+    alone. They would have been rewritten away within the TTL anyway; this is
+    the difference between "leaves with the next block" and "is gone now".
+
+    Concurrency: the cleanup is a read-modify-write, so it can drop an entry a
+    concurrent `_remember_fired` just added. Not merged on write, on purpose:
+    `_remember_fired` is the same load-modify-write with no lock ("last replace
+    wins", atomic.py), the cleanup runs only when legacy keys exist (once per
+    machine in practice), and a lost entry costs one repeated block, the
+    effect already accepted for this file."""
     path = fire_state_path()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -109,13 +119,14 @@ def _load_fire_state() -> dict[str, float]:
         return {}
     cutoff = time.time() - FIRE_TTL_SECONDS
     filed = {k: v for k, v in raw.items()
-             if isinstance(k, str) and is_session_bucket(k.split("|", 1)[0])}
+             if isinstance(k, str) and has_format_version(k, ":")}
     if len(filed) != len(raw):
         try:
             atomic_write_text(path, json.dumps(
                 {k: v for k, v in filed.items() if isinstance(v, (int, float))}))
         except Exception as exc:
-            record_hook_failure("fire-state-migration", exc)
+            record_hook_failure("fire-state-migration", exc,
+                                message=MIGRATION_FAILURE_MESSAGE)
     return {k: v for k, v in filed.items()
             if isinstance(v, (int, float)) and v >= cutoff}
 
@@ -160,8 +171,9 @@ def _block_text(scars: list, matched_total: int | None = None) -> str:
 
 def _fire_key(bucket: str, scar_id: int | None, target: str) -> str:
     """`bucket` is `CallSignals.bucket()`: the hashed session key, or the shared
-    no-session bucket. Never the raw trajectory id."""
-    return f"{bucket}|{scar_id}|{target}"
+    no-session bucket. Never the raw trajectory id. The key starts with the
+    format version, which is how `_load_fire_state` tells it from an old one."""
+    return f"{SESSION_FORMAT}:{bucket}|{scar_id}|{target}"
 
 
 def _respond(store: ScarStore, target: str,

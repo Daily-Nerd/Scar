@@ -117,12 +117,28 @@ CLAUDE_CODE_RUNTIME = "claude-code"
 NO_SESSION_BUCKET = "no-session"
 
 
-def is_session_bucket(name: str) -> bool:
-    """True for exactly what `CallSignals.bucket()` can return: a 64-character
-    lowercase hex key or `NO_SESSION_BUCKET`. Anything else in a per-session
-    name is data written before #547, under the host's raw id."""
-    return name == NO_SESSION_BUCKET or (
-        len(name) == 64 and all(c in "0123456789abcdef" for c in name))
+# The format of per-session NAMES that are not log rows: the stop drafter's
+# marker (`drafted-s1-<bucket>`) and Windsurf's block-once keys
+# (`s1:<bucket>|<scar id>|<target>`). A name carries its version so a sweep can
+# tell what it may remove: only what has NO version, which is everything
+# <= 0.41 wrote, filed under the raw id. A name with ANY version, including one
+# a newer scar writes, is not the sweep's to touch (a plugin install and a
+# global install can share one state dir at different versions). One residual:
+# a legacy raw id that itself starts with `s<digits>-` or `s<digits>:` reads as
+# versioned and survives; the hosts' ids are UUID-like, not that.
+SESSION_FORMAT = "s1"
+
+
+def has_format_version(name: str, sep: str) -> bool:
+    """True when `name` starts with a format version (`s1`, `s2`, ...) followed
+    by `sep`, whatever the version: the caller must leave it alone."""
+    return re.match(rf"s[0-9]+{re.escape(sep)}", name) is not None
+
+
+# What a migration records instead of an exception's text. `str(exc)` of a
+# filesystem error carries the full path, and the path of a legacy file is the
+# raw session id the migration exists to remove.
+MIGRATION_FAILURE_MESSAGE = "legacy session id cleanup failed (details withheld)"
 
 
 def hash_session_key(runtime: str, raw: object) -> str | None:
@@ -327,7 +343,8 @@ def hook_failures_path() -> Path:
 
 
 def record_hook_failure(hook: str, exc: BaseException,
-                        repo: Path | str | None = None) -> None:
+                        repo: Path | str | None = None, *,
+                        message: str | None = None) -> None:
     """THE one place an internal hook failure is recorded (#420).
 
     Hooks fail open: an unexpected error exits 0 so the user's edit or commit
@@ -336,16 +353,20 @@ def record_hook_failure(hook: str, exc: BaseException,
     Every fail-open handler calls this before it returns 0; exit codes do not
     change. Appends one JSON line: local timestamp, hook name, exception type,
     truncated message, repo (the working directory when the caller has none).
+    `message` replaces `str(exc)` for a failure whose text may carry data the
+    log must not hold (a path that is a raw session id); the type is still
+    recorded.
 
     NEVER raises. An unwritable state dir drops the failure, which is today's
     behaviour, never a new way to break the hook. The blanket catch below is
     the one place in the package where swallowing is the whole point: this
     function runs inside handlers that are already handling a failure."""
     try:
-        try:
-            message = str(exc)
-        except Exception:
-            message = "<unprintable exception>"
+        if message is None:
+            try:
+                message = str(exc)
+            except Exception:
+                message = "<unprintable exception>"
         row = {"ts": clock.now(), "hook": hook, "exc_type": type(exc).__name__,
                "message": message[:HOOK_FAILURE_MESSAGE_MAX],
                "repo": str(repo) if repo is not None else os.getcwd()}
@@ -1093,11 +1114,12 @@ def _analyze_transcript(path: str) -> dict | None:
 
 
 DRAFTER_LOG = "drafter-log.jsonl"
-# "This state dir has been migrated off raw session ids." A `drafted-*` marker
-# on purpose: it is one more stat the Stop already pays for, it needs no new
-# write site, and `scar gc` expires it with the other markers after 7 days, so
-# an old scar-cli that kept writing raw rows is re-swept about weekly.
-DRAFTER_MIGRATED = "drafted-migrated-v1"
+# "This state dir has been migrated off raw session ids." A versioned
+# `drafted-s1-*` name on purpose: no sweep matches it (a version means "not
+# legacy"), it needs no new write site (it is touched like any marker), and
+# `scar gc` still expires it with the other `drafted-*` markers after 7 days,
+# so an old scar-cli that kept writing raw rows is re-swept about weekly.
+DRAFTER_MIGRATED = f"drafted-{SESSION_FORMAT}-migrated"
 
 
 def _touch_marker(path: Path) -> None:
@@ -1106,32 +1128,41 @@ def _touch_marker(path: Path) -> None:
 
 def _drop_raw_session(text: str) -> str | None:
     """`text` without the `session` field on any row that has one, or None when
-    nothing changed. Other fields and their order are kept; a line that is not
-    a JSON object is kept verbatim. No hash of the old id is added."""
+    nothing changed. Only a row that carries the field is re-serialized; every
+    other line stays byte for byte, and the split is on "\\n" alone (not
+    `splitlines`, which also breaks on U+2028, U+0085 and a lone CR). No hash of
+    the old id is added."""
     out, changed = [], False
-    for line in text.splitlines(keepends=True):
-        row = None
-        try:
-            row = json.loads(line)
-        except ValueError:
-            pass
-        if isinstance(row, dict) and "session" in row:
-            row.pop("session")
-            line = json.dumps(row) + ("\n" if line.endswith("\n") else "")
-            changed = True
+    for line in text.split("\n"):
+        if '"session"' in line:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = None
+            if isinstance(row, dict) and "session" in row:
+                row.pop("session")
+                line = json.dumps(row) + ("\r" if line.endswith("\r") else "")
+                changed = True
         out.append(line)
-    return "".join(out) if changed else None
+    return "\n".join(out) if changed else None
 
 
 def _migrate_drafter_state(state: Path) -> None:
     """Remove the raw session ids the stop drafter wrote before #547, once.
 
     The drafter owns both files, so the cleanup is its job, not `scar gc`'s:
-    old `session` fields are dropped from `drafter-log.jsonl` and `drafted-*`
-    markers named after anything but a session key are deleted.
+    old `session` fields are dropped from `drafter-log.jsonl`, and `drafted-*`
+    markers with no format version (what <= 0.41 wrote, under the raw id) are
+    deleted. A versioned marker, ours or a newer scar's, is never touched.
 
-    Cost: one stat per Stop once done (`DRAFTER_MIGRATED`). Before that, one
-    read of a log that holds one row per drafted session, once.
+    Cost: two stats per Stop once done (`is_dir`, `DRAFTER_MIGRATED`). Before
+    that, one read of a log that holds one row per drafted session, once.
+
+    Best effort, once: each marker is deleted on its own, so one that cannot be
+    (read-only, an ACL, a directory) is recorded and the rest still go, and the
+    done marker is written even then, so an undeletable file is reported once
+    and not on every Stop. A failure never records its exception text, which
+    carries the path and so the raw id; only the type and a fixed message.
 
     Two Stops at once: the other one may append between our read and our
     replace. The size is re-checked right before the replace; if it moved we
@@ -1139,27 +1170,47 @@ def _migrate_drafter_state(state: Path) -> None:
     on the log as it then is. What is left is the microseconds between that
     stat and `os.replace`, the same window `_append_capped_row` has; the cost
     there is one telemetry row nothing reads, and the drafter's real state, the
-    once-per-session marker, is untouched. Fail-open: any error is recorded and
-    the Stop goes on exactly as before."""
+    once-per-session marker, is untouched. Fail-open: the Stop goes on exactly
+    as before."""
     done = state / DRAFTER_MIGRATED
+    if not state.is_dir() or done.exists():
+        return
     try:
-        if not state.is_dir() or done.exists():
-            return
         log = state / DRAFTER_LOG
-        if log.exists():
-            raw = log.read_bytes()
-            migrated = _drop_raw_session(raw.decode("utf-8", "replace"))
+        # Write through a symlink to its target: replacing the link would
+        # silently turn a user's arrangement into a plain file.
+        target = log.resolve() if log.is_symlink() else log
+        if target.exists():
+            raw = target.read_bytes()
+            migrated = _drop_raw_session(raw.decode("utf-8", "surrogateescape"))
             if migrated is not None:
-                if log.stat().st_size != len(raw):
+                if target.stat().st_size != len(raw):
                     return
-                atomic_write_text(log, migrated)
+                atomic_write_text(target, migrated, copymode_from=target,
+                                  errors="surrogateescape")
+    except Exception as exc:
+        record_hook_failure("drafter-migration", exc,
+                            message=MIGRATION_FAILURE_MESSAGE)
+    try:
+        reported = False
         for marker in state.glob("drafted-*"):
-            suffix = marker.name[len("drafted-"):]
-            if marker.name != DRAFTER_MIGRATED and not is_session_bucket(suffix):
+            if has_format_version(marker.name[len("drafted-"):], "-"):
+                continue
+            try:
                 marker.unlink(missing_ok=True)
+            except Exception as exc:
+                if not reported:
+                    record_hook_failure("drafter-migration", exc,
+                                        message=MIGRATION_FAILURE_MESSAGE)
+                    reported = True
+    except Exception as exc:
+        record_hook_failure("drafter-migration", exc,
+                            message=MIGRATION_FAILURE_MESSAGE)
+    try:
         _touch_marker(done)
     except Exception as exc:
-        record_hook_failure("drafter-migration", exc)
+        record_hook_failure("drafter-migration", exc,
+                            message=MIGRATION_FAILURE_MESSAGE)
 
 
 def stop_drafter() -> int:
@@ -1170,9 +1221,10 @@ def stop_drafter() -> int:
     signals = CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME)
     state = state_dir()
     _migrate_drafter_state(state)
-    # The marker name is the key (64 hex) or the no-session bucket, never text
-    # from the payload: no raw id on disk, and no path component the host picks.
-    marker = state / f"drafted-{signals.bucket()}"
+    # The marker name is the format version plus the key (64 hex) or the
+    # no-session bucket, never text from the payload: no raw id on disk, and no
+    # path component the host picks.
+    marker = state / f"drafted-{SESSION_FORMAT}-{signals.bucket()}"
     if marker.exists():
         return 0
     store = ScarStore.discover(Path(payload.get("cwd") or os.getcwd()))

@@ -132,7 +132,7 @@ def test_stop_drafter_markers_land_under_the_override(tmp_path, monkeypatch):
     hooks.stop_drafter()
     # The marker is named by the hashed session key, never the raw id (#547).
     assert [p.name for p in x.glob("drafted-*")] == [
-        "drafted-" + hooks.hash_session_key("claude-code", "s1")]
+        "drafted-s1-" + hooks.hash_session_key("claude-code", "s1")]
     assert (x / "drafter-log.jsonl").exists()
 
 

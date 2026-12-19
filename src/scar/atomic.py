@@ -12,14 +12,17 @@ from pathlib import Path
 
 
 def atomic_write_text(path: Path | str, text: str, *,
-                      copymode_from: Path | str | None = None) -> None:
+                      copymode_from: Path | str | None = None,
+                      errors: str = "strict") -> None:
     """Replace ``path`` with ``text`` so a reader sees the old file or the new
     one, never a partial write.
 
     The text goes to a uniquely named temp file in the same directory (the
     swap must not cross a filesystem), is written as UTF-8 with no newline
     translation, then swapped in with os.replace. ``copymode_from`` copies that
-    file's permission bits onto the temp file first.
+    file's permission bits onto the temp file first. ``errors`` is the text
+    codec's error handler: a caller that read bytes with ``surrogateescape``
+    passes the same one back to write them unchanged.
 
     On any failure, KeyboardInterrupt included: the descriptor is closed, the
     temp file is removed, and the original error propagates. Removing the temp
@@ -30,7 +33,7 @@ def atomic_write_text(path: Path | str, text: str, *,
                                     prefix=f".{path.name}.", suffix=".tmp")
     try:
         try:
-            fh = os.fdopen(fd, "w", encoding="utf-8", newline="")
+            fh = os.fdopen(fd, "w", encoding="utf-8", errors=errors, newline="")
         except BaseException:
             os.close(fd)
             raise
