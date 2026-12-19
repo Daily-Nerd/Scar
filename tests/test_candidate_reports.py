@@ -490,3 +490,34 @@ def test_call_identity_lives_with_the_readers_and_cli_uses_it():
     assert firing_log.call_identity({"edit_id": ""}) is None
     assert firing_log.call_identity({}) is None
     assert firing_log.call_identity({"edit_id": "x", "repo": "r"}) is not None
+
+
+# ---- review fix 8: one bad regex does not hide the rest of the breadth ------
+
+def test_anchor_breadth_skips_only_the_unrunnable_pattern(monkeypatch):
+    s = Scar(path_anchors=["src/"], pattern_anchors=["(a+)+$", "TODO"])
+    ctx = _ctx(20, **{"src/f3.py": "TODO"})
+    seen = []
+    real = match._pattern_anchor_matches
+
+    def spy(pattern, text, limit=match.MAX_ANCHOR_SCAN):
+        seen.append(pattern)
+        return real(pattern, text, limit)
+    monkeypatch.setattr(match, "_pattern_anchor_matches", spy)
+    got = match.anchor_breadth(s, ctx, "x.md")
+    assert [(b.kind, b.anchor) for b in got] == [("path", "src/"), ("pattern", "TODO")]
+    assert "(a+)+$" not in seen
+
+
+def test_an_active_scar_with_a_bad_regex_keeps_its_path_breadth_warning(store, capsys):
+    for i in range(30):
+        (store.root / f"f{i}.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=store.root, check=True)
+    (store.scars_dir / "0001-broad.fence.md").write_text(
+        "---\nid: 1\ntype: fence\ntitle: Broad\nseverity: low\nconfidence: 0.5\n"
+        "created: 2026-12-18\nauthors: [a]\nanchors:\n  - path: f\n  - pattern: '(a+)+$'\n"
+        "evidence:\n  - commit: aaa1111\nstatus: active\n---\n\nBody.\n")
+    _, ln = _json(capsys, "lint")
+    msgs = [f["message"] for f in ln["findings"] if "0001-broad" in f["file"]]
+    assert ("path anchor 'f' matches 91% of tracked files (30/33): too broad to "
+            "discriminate; narrow it to the files the scar actually protects") in msgs

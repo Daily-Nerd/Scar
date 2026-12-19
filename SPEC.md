@@ -411,7 +411,7 @@ the rows it applies to.
 - `earlier_anchor_rows`: rows recorded against earlier anchors. Editing an anchor restarts `matched` at 0 and moves the old rows here.
 - `threshold`: `candidate_review_after_matches` (10.6), or `null` when `config.json` cannot be read or the key is invalid.
 - `over_threshold`: `threshold > 0 and matched >= threshold`, or `null` when `threshold` is `null` or the entry is not measured.
-- `breadth`: `null`, or a list of `{anchor, kind, covered, tracked, share}`. `null` means not measured (a repository with fewer than 20 tracked files, no git, or a pattern that may not run); it is never `[]` for that case.
+- `breadth`: `null`, or a list of `{anchor, kind, covered, tracked, share}`. `null` means not measured (a repository with fewer than 20 tracked files, or no git); it is never `[]` for that case. A pattern anchor that may not run (it does not compile, or lint calls it ReDoS-prone) is left out of the list, and the entry's other anchors are still measured.
 - `not_measured`: the string `"no_state"`, present only when Scar writes no state on this machine (the `~/.claude` case in 9.1). It means exactly that: Scar cannot record or read matches here. `matched`, `over_threshold`, `first_seen`, `last_seen` and `earlier_anchor_rows` are then `null`, never 0, because a zero would read as a candidate that was measured and stayed quiet. The key is absent when measured, and with a real state folder and no rows `matched` is a true 0 for this machine.
 
 `counts.candidate_activity_over_threshold` counts entries with `over_threshold` true. It is `null`, not 0, when Scar writes no state on this machine.
