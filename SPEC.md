@@ -537,23 +537,35 @@ and never the hash of a placeholder. A row with neither the key nor the
 `absent_keys` entry predates the field. A different preimage would need a new
 prefix, so equal keys always mean equal inputs.
 
-Per-session state that is not a log row takes its identity from the same key.
-Windsurf's block-once memory keys on `<session_key>|<scar id>|<target>`, and
-the stop drafter's once-per-session marker is `drafted-<session_key>`; the
-drafter log row carries `session_key` and `absent_keys` like a firing row. A
-call with no session key files that state under one shared `no-session` bucket,
-so id-less calls share one block-once memory and one marker, as they always
-did. It is a constant, never the raw id and never the hash of a placeholder, and
-it cannot equal a real key because it is not 64 hex characters. Data written
-before this rule under the raw id is removed by the writer that owns the file,
-with no `scar gc` and no user action. On a Stop, the stop drafter removes the
-`session` field from old `drafter-log.jsonl` rows (adding nothing in its place)
-and deletes `drafted-*` markers named after anything but a session key or the
-no-session bucket, once, then records that in a `drafted-migrated-v1` marker so
-later Stops do not read the log again. Windsurf drops block-once entries filed
-under anything but those buckets the next time it loads its state. A scar that
-already blocked once in a live Windsurf conversation may therefore block once
-more after upgrading.
+Per-session state that is not a log row takes its identity from the same key,
+under a format version. Windsurf's block-once memory keys on
+`s1:<session_key>|<scar id>|<target>`, and the stop drafter's once-per-session
+marker is `drafted-s1-<session_key>`; the drafter log row carries `session_key`
+and `absent_keys` like a firing row. A call with no session key files that state
+under one shared `no-session` bucket, so id-less calls share one block-once
+memory and one marker, as they always did. The bucket is a constant, never the
+raw id and never the hash of a placeholder, and it cannot equal a real key
+because it is not 64 hex characters.
+
+The version is what makes a cleanup safe. Scar 0.41 and earlier wrote these
+names with no format version, under the raw id, so a name with no format version
+is exactly what a sweep may remove, and a name with any version (`s1`, or one
+a newer scar writes) is never touched; a plugin install and a global install can
+share one state directory at different versions. Data written before this rule
+is removed by the writer that owns the file, with no `scar gc` and no user
+action. On a Stop, the stop drafter removes the `session` field from old
+`drafter-log.jsonl` rows (every other byte of the log is kept, and nothing is
+added in its place) and deletes the `drafted-*` markers with no format version,
+once. It then writes a `drafted-s1-migrated` marker so later Stops do not read
+the log again; `scar gc` expires that marker with the others after 7 days, which
+re-sweeps a state directory an older scar kept writing into. Each marker is
+deleted on its own, so one that cannot be deleted is reported once and the rest
+still go. A failure is recorded by exception type and a fixed message, never the
+exception text, which carries the path. Steady state costs two stats per Stop.
+Windsurf drops block-once entries with no format version the next time it loads
+its state. After upgrading, a scar that already blocked once in a live Windsurf
+conversation may block once more, and a live session may see the stop drafter's
+authorship prompt once more (it is shown to the agent).
 
 Every row writer requires this declaration. An adapter for a new host cannot
 write a row without stating what its host supplies, so a forgotten key can no

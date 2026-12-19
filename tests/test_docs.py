@@ -1317,7 +1317,11 @@ def test_spec_documents_the_session_key_contract():
     assert NO_SESSION_BUCKET in section
     # Old raw-named data is removed by each file's owner, not left to age out.
     assert "stay on disk until they age out" not in section
-    for needle in ("block-once", "stop drafter", "drafted-", "removes", "drafted-migrated-v1"):
+    from scar.hooks import DRAFTER_MIGRATED, SESSION_FORMAT
+    for needle in ("block-once", "stop drafter", "removes", DRAFTER_MIGRATED,
+                   f"drafted-{SESSION_FORMAT}-", f"`{SESSION_FORMAT}:",
+                   "format version", "a newer scar", "authorship prompt",
+                   "two stats"):
         assert needle in section, f"SPEC 9.6 does not say: {needle}"
     # The Windsurf sentence used to say its rows list both keys and stop there.
     windsurf = section.split("Windsurf's payload carries", 1)[1].split("Those rows", 1)[0]
