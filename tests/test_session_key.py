@@ -345,3 +345,49 @@ def test_each_runtime_literal_is_spelled_once_in_the_hook_modules():
                 if isinstance(node, ast.Constant) and node.value == value:
                     spelled.append(f"{path.name}:{node.lineno}")
         assert len(spelled) == 1, f"{value!r} is spelled at {spelled}"
+
+
+# --- 6. data written before this rule is migrated by its owner (#547) -------
+# A machine that upgrades still has raw ids on disk from the old writers. Each
+# file's owner removes them itself: the stop drafter (drafter-log.jsonl and
+# `drafted-*` markers) on any Stop, Windsurf (cascade-fire-state.json) on its
+# next call. Nobody has to run `scar gc`.
+
+OLD_SIGNALS = {"revert_language": 2}
+
+
+def seed_old_state(repo):
+    import time
+    state = repo / "state"
+    state.mkdir(exist_ok=True)
+    old_rows = [
+        {"ts": "2026-12-01T10:00:00", "repo": str(repo), "session": RAW,
+         "signals": OLD_SIGNALS},
+        {"ts": "2026-12-02T10:00:00", "repo": str(repo), "session": "unknown",
+         "signals": OLD_SIGNALS},
+    ]
+    (state / "drafter-log.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in old_rows))
+    (state / f"drafted-{RAW}").touch()
+    (state / "drafted-unknown").touch()
+    target = str(repo / "payments/retry.py")
+    (state / "cascade-fire-state.json").write_text(json.dumps(
+        {f"{RAW}|1|{target}": time.time(), f"unknown|1|{target}": time.time()}))
+    return old_rows
+
+
+def test_old_format_data_is_gone_after_one_stop_and_one_windsurf_call(
+        repo, monkeypatch, capsys):
+    seed_old_state(repo)
+    # a different, fresh session so the Windsurf call really blocks and writes
+    run(["hook", "stop-drafter"], monkeypatch, capsys,
+        stop_drafter_payload(repo, session_id="another-conversation"))
+    run(["cascade-hook"], monkeypatch, capsys,
+        windsurf_write(repo, trajectory_id="another-trajectory"))
+    files = state_files(repo)
+    leaks = [str(p.relative_to(repo / "state")) for p in files
+             if RAW in p.name or RAW.encode() in p.read_bytes()
+             or p.name == "drafted-unknown"]
+    assert not leaks, f"old raw data survived: {leaks}"
+    fire = json.loads((repo / "state" / "cascade-fire-state.json").read_text())
+    assert fire and not any(k.startswith(("unknown|", RAW)) for k in fire)
