@@ -1315,7 +1315,9 @@ def test_spec_documents_the_session_key_contract():
     assert "never written to Scar's state" in section
     assert "never written to the firing log" not in section
     assert NO_SESSION_BUCKET in section
-    for needle in ("block-once", "stop drafter", "drafted-"):
+    # Old raw-named data is removed by each file's owner, not left to age out.
+    assert "stay on disk until they age out" not in section
+    for needle in ("block-once", "stop drafter", "drafted-", "removes", "drafted-migrated-v1"):
         assert needle in section, f"SPEC 9.6 does not say: {needle}"
     # The Windsurf sentence used to say its rows list both keys and stop there.
     windsurf = section.split("Windsurf's payload carries", 1)[1].split("Those rows", 1)[0]

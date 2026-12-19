@@ -544,9 +544,16 @@ drafter log row carries `session_key` and `absent_keys` like a firing row. A
 call with no session key files that state under one shared `no-session` bucket,
 so id-less calls share one block-once memory and one marker, as they always
 did. It is a constant, never the raw id and never the hash of a placeholder, and
-it cannot equal a real key because it is not 64 hex characters. Files written
-before this rule under the raw id stay on disk until they age out (`scar gc`
-removes old `drafted-*` markers); they simply stop matching.
+it cannot equal a real key because it is not 64 hex characters. Data written
+before this rule under the raw id is removed by the writer that owns the file,
+with no `scar gc` and no user action. On a Stop, the stop drafter removes the
+`session` field from old `drafter-log.jsonl` rows (adding nothing in its place)
+and deletes `drafted-*` markers named after anything but a session key or the
+no-session bucket, once, then records that in a `drafted-migrated-v1` marker so
+later Stops do not read the log again. Windsurf drops block-once entries filed
+under anything but those buckets the next time it loads its state. A scar that
+already blocked once in a live Windsurf conversation may therefore block once
+more after upgrading.
 
 Every row writer requires this declaration. An adapter for a new host cannot
 write a row without stating what its host supplies, so a forgotten key can no
