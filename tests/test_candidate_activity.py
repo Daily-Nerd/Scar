@@ -167,10 +167,27 @@ def test_candidate_review_after_matches_reads_a_whole_number_and_zero(tmp_path):
 
 
 @pytest.mark.parametrize("bad", ["true", "false", "-1", "2.5", '"10"', "null", "[]"])
-def test_candidate_review_after_matches_rejects_everything_else(tmp_path, bad):
+def test_an_invalid_candidate_review_after_matches_never_fails_load(tmp_path, bad):
+    """A preference key must not take signing down with it: the value is null
+    (not the default, a missing key is not a value) and the problem is data."""
+    cfg = _cfg(tmp_path, '{"candidate_review_after_matches": %s}' % bad)
+    assert cfg.candidate_review_after_matches is None
+    (problem,) = cfg.problems
+    assert "candidate_review_after_matches" in problem and "config.json" in problem
+
+
+def test_a_valid_config_has_no_problems(tmp_path):
+    from scar import config
+    assert config.load(tmp_path).problems == ()
+    assert _cfg(tmp_path, '{"candidate_review_after_matches": 4}').problems == ()
+
+
+def test_signing_keys_still_raise_exactly_as_before(tmp_path):
     from scar.config import ConfigError
-    with pytest.raises(ConfigError, match="candidate_review_after_matches"):
-        _cfg(tmp_path, '{"candidate_review_after_matches": %s}' % bad)
+    for body in ('{"org": ""}', '{"signed_from": true}', '{"pre_signing": []}',
+                 '{"org": "x", "candidate_review_after_matches": "x", "signed_from": 0}'):
+        with pytest.raises(ConfigError):
+            _cfg(tmp_path, body)
 
 
 def test_a_sibling_or_pre_rename_key_is_ignored_with_no_alias(tmp_path):

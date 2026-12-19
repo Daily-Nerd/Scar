@@ -1097,6 +1097,10 @@ def _cmd_lint(args) -> int:
         failed_files.add(CONFIG_REL)
     else:
         org = cfg.org
+        for problem in cfg.problems:
+            # A bad preference key is reported, never allowed to block signing.
+            findings_by_file.append((CONFIG_REL, [Finding("error", problem)]))
+            failed_files.add(CONFIG_REL)
         numbered_scars = [(rel, parsed) for rel, parsed in parsed_files if rel in numbered]
         for rel, finding in downgrade_findings(numbered_scars, cfg, store.next_id()):
             findings_by_file.append((rel, [finding]))

@@ -224,6 +224,28 @@ def test_over_threshold_counts_and_config_key(store, capsys):
     assert st["counts"]["candidate_activity_over_threshold"] == 1
 
 
+def test_an_invalid_threshold_key_shows_null_in_status_and_an_error_in_lint(store, capsys):
+    cand(store, "a.md")
+    (store.scars_dir / "config.json").write_text('{"candidate_review_after_matches": "x"}')
+    _, st = _json(capsys, "status")
+    e = st["candidate_activity"][0]
+    assert (e["threshold"], e["over_threshold"]) == (None, None)
+    rc, ln = _json(capsys, "lint")
+    errs = [f for f in ln["findings"] if f["level"] == "error"]
+    assert rc == 1
+    assert any("candidate_review_after_matches" in f["message"]
+               and f["file"].endswith("config.json") for f in errs)
+
+
+def test_promote_is_not_blocked_by_a_bad_preference_key(store, capsys):
+    cand(store, "a.md", anchors="  - path: payments/\nevidence:\n  - commit: aaa1111\n")
+    (store.scars_dir / "config.json").write_text('{"candidate_review_after_matches": "x"}')
+    rc = main(["promote", "a.md", "--reviewer", "t"])
+    out = capsys.readouterr()
+    assert rc == 0, out.out + out.err
+    assert any(p.name.startswith("0001-") for p in store.scars_dir.glob("*.md"))
+
+
 def test_unreadable_config_gives_null_threshold_in_status(store, capsys):
     cand(store, "a.md")
     (store.scars_dir / "config.json").write_text("{not json")

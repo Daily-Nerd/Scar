@@ -409,7 +409,7 @@ the rows it applies to.
 - `matched`: how many times the shared matcher matched the candidate's CURRENT anchors on this machine. It counts shared-matcher matches on every runtime, the same matcher an active scar gets. It is not a firing count (Windsurf logs only blocks, while a candidate match is recorded whenever it matches). Rows keep their `runtime`, so a per-runtime view can be added later.
 - `first_seen`, `last_seen`: timestamps (naive local, like the firing log) or `null` when there is none.
 - `earlier_anchor_rows`: rows recorded against earlier anchors. Editing an anchor restarts `matched` at 0 and moves the old rows here.
-- `threshold`: `candidate_review_after_matches` (10.6), or `null` when `config.json` cannot be read.
+- `threshold`: `candidate_review_after_matches` (10.6), or `null` when `config.json` cannot be read or the key is invalid.
 - `over_threshold`: `threshold > 0 and matched >= threshold`, or `null` when `threshold` is `null` or the entry is not measured.
 - `breadth`: `null`, or a list of `{anchor, kind, covered, tracked, share}`. `null` means not measured (a repository with fewer than 20 tracked files, no git, or a pattern that may not run); it is never `[]` for that case.
 - `not_measured`: the string `"no_state"`, present only when Scar writes no state on this machine (the `~/.claude` case in 9.1). It means exactly that: Scar cannot record or read matches here. `matched`, `over_threshold`, `first_seen`, `last_seen` and `earlier_anchor_rows` are then `null`, never 0, because a zero would read as a candidate that was measured and stayed quiet. The key is absent when measured, and with a real state folder and no rows `matched` is a true 0 for this machine.
@@ -1019,10 +1019,14 @@ A candidate never keeps an act or a receipt: `prepare_promotion` clears both.
   (`record_hash`, as lint prints it). It pins the scars that were already
   active when signing was turned on. Absent means none.
 - `candidate_review_after_matches`: a whole number of 0 or more (not `true`),
-  default 10. It is how many shared-matcher matches (9.3, candidate activity) make a pending
-  candidate worth a review. `0` turns the review-queue row and
+  default 10. It is how many shared-matcher matches (9.3, candidate activity)
+  make a pending candidate worth a review. `0` turns the review-queue row and
   `over_threshold` off. It is read at report time only, never by a hook, and
-  has nothing to do with signing. An older Scar ignores the key.
+  has nothing to do with signing. An older Scar ignores the key. An invalid
+  value never fails the load, because the same load gates signing and
+  `scar promote`: the threshold reads as `null` (not the default, a missing
+  key is not a value), reports show `threshold: null` and
+  `over_threshold: null`, and `scar lint` reports the key as an error.
 
 Under an org, every judged scar (10.13) carries an act, unless it has no act
 and its id and current record hash are both pinned in `pre_signing`. Which
@@ -1038,7 +1042,7 @@ at or after `signed_from` is refused: a scar promoted under the org carries an
 act.
 
 A file that exists and cannot be read, or has a bad `org`, `signed_from` or
-`pre_signing`, is an error. It is never read as "no org" or "no pins".
+`pre_signing`, is an error that stops the load (the preference key above is not). It is never read as "no org" or "no pins".
 `signing_problem` refuses an org without `signed_from`, a `signed_from` past
 the next free id, and a pin at or after `signed_from`. Promote and resign
 refuse a config that lint would refuse.
