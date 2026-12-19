@@ -781,7 +781,8 @@ def _candidate_activity(store, ctx, breadth_by_file: dict | None = None) -> list
     entries are still listed. An unreadable config.json gives a null
     threshold (lint reports the config error itself). `breadth_by_file`
     reuses what lint already measured."""
-    from .firing_log import candidate_activity_path, read_candidate_activity
+    from .firing_log import (candidate_activity_measured, candidate_activity_path,
+                             read_candidate_activity)
     from .match import anchor_breadth
     from .review import candidate_activity
     try:
@@ -795,7 +796,8 @@ def _candidate_activity(store, ctx, breadth_by_file: dict | None = None) -> list
         return None if found is None else [b._asdict() for b in found]
 
     return candidate_activity(store, read_candidate_activity(candidate_activity_path()),
-                              store.pending_candidates(), cfg, breadth_of)
+                              store.pending_candidates(), cfg, breadth_of,
+                              measured=candidate_activity_measured())
 
 
 def _candidate_lines(entries: list[dict]) -> list[str]:
@@ -803,6 +805,10 @@ def _candidate_lines(entries: list[dict]) -> list[str]:
     matches on any runtime, never a firing, and says so by its name."""
     lines = []
     for e in entries:
+        if e.get("not_measured"):
+            lines.append(f"  candidate {e['file'].removeprefix('candidates/')}: "
+                         "not measured (Scar writes no state on this machine)")
+            continue
         if not e["matched"]:
             continue
         line = (f"  candidate {e['file'].removeprefix('candidates/')}: matched "
@@ -1376,6 +1382,7 @@ def _cmd_status(args) -> int:
         partial = detect_partial_rot(store, ctx, repo=store.root)
     persisted = [(f, s) for f, s in store.parsed() if s.status == "orphaned"]
     reviews = _firing_reviews(store)
+    from .firing_log import candidate_activity_measured
     activity = _candidate_activity(store, ctx)
 
     data = {
@@ -1417,8 +1424,12 @@ def _cmd_status(args) -> int:
             "partial_rot": len(partial),
             "broken": len(broken),
             "firing_review": len(reviews),
-            "candidate_activity_over_threshold": sum(
-                1 for e in activity if e["over_threshold"]),
+            # Over threshold among MEASURED entries; null, never 0, when Scar
+            # writes no state here: a zero would read as "none over".
+            "candidate_activity_over_threshold": (
+                None if any(e.get("not_measured") for e in activity) or
+                not candidate_activity_measured()
+                else sum(1 for e in activity if e["over_threshold"])),
         },
     }
 

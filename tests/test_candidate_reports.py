@@ -233,13 +233,56 @@ def test_unreadable_config_gives_null_threshold_in_status(store, capsys):
     assert st["counts"]["candidate_activity_over_threshold"] == 0
 
 
-def test_no_state_reads_as_no_data_not_as_an_error(store, capsys, monkeypatch, tmp_path):
+def _no_state(monkeypatch):
     from scar import firing_log, state
-    cand(store, "a.md")
     monkeypatch.setattr(firing_log, "state_dir", lambda: state.NO_STATE)
+
+
+def test_no_state_is_not_measured_not_a_zero(store, capsys, monkeypatch):
+    cand(store, "a.md")
+    _no_state(monkeypatch)
     rc, st = _json(capsys, "status")
-    e = st["candidate_activity"][0]
-    assert (rc, e["matched"], e["first_seen"], e["last_seen"]) == (0, 0, None, None)
+    (e,) = st["candidate_activity"]
+    assert rc == 0
+    assert (e["matched"], e["over_threshold"], e["first_seen"], e["last_seen"]) == \
+        (None, None, None, None)
+    assert e["not_measured"] == "no_state"
+    assert e["threshold"] == 10
+    # over threshold among measured entries is unknowable here: null, not 0
+    assert st["counts"]["candidate_activity_over_threshold"] is None
+    _, ln = _json(capsys, "lint")
+    assert ln["candidate_activity"] == st["candidate_activity"]
+
+
+def test_not_measured_is_absent_when_measured(store, capsys):
+    cand(store, "a.md")
+    _, st = _json(capsys, "status")
+    (e,) = st["candidate_activity"]
+    assert "not_measured" not in e
+    assert e["matched"] == 0                       # a real state dir, no rows: honest zero
+    assert st["counts"]["candidate_activity_over_threshold"] == 0
+
+
+def test_aggregation_takes_measured_as_an_input(store):
+    cand(store, "a.md")
+    (e,) = review.candidate_activity(store, [], store.pending_candidates(), Config(),
+                                     measured=False)
+    assert e["not_measured"] == "no_state" and e["matched"] is None
+    (e,) = review.candidate_activity(store, [], store.pending_candidates(), Config())
+    assert "not_measured" not in e and e["matched"] == 0
+
+
+def test_no_state_plain_line_has_no_number_and_the_queue_has_no_row(
+        store, capsys, monkeypatch):
+    cand(store, "a.md")
+    _no_state(monkeypatch)
+    main(["status"])
+    out = capsys.readouterr().out
+    assert "  candidate a.md: not measured (Scar writes no state on this machine)" in out
+    main(["lint"])
+    assert "candidate a.md: not measured (Scar writes no state on this machine)" in \
+        capsys.readouterr().out
+    assert "- [ ] candidate" not in _queue(capsys)
 
 
 def test_lint_warns_on_a_broad_candidate_without_changing_the_exit_code(store, capsys):
@@ -263,7 +306,7 @@ def test_plain_status_and_lint_name_the_count_for_what_it_measures(store, capsys
     main(["status"])
     out = capsys.readouterr().out
     assert "candidate a.md: matched 2 times (first 2026-12-01, last 2026-12-02)" in out
-    assert "would " + "have fired" not in out
+    assert "would have fired" not in out
     main(["lint"])
     assert "matched 2 times" in capsys.readouterr().out
 
@@ -286,7 +329,7 @@ def test_queue_row_only_at_or_over_the_threshold(store, capsys):
     line = next(x for x in out.splitlines() if x.startswith("- [ ] candidate"))
     assert line.startswith("- [ ] candidate `a.md`: matched 3 times (first 2026-12-01, last 2026-12-03)")
     assert "`scar promote a.md`" in line and "scar archive a.md" in line
-    assert "would " + "have fired" not in out
+    assert "would have fired" not in out
     assert "fired" not in line
 
 

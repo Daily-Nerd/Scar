@@ -175,8 +175,8 @@ def test_candidate_review_after_matches_rejects_everything_else(tmp_path, bad):
 
 def test_a_sibling_or_pre_rename_key_is_ignored_with_no_alias(tmp_path):
     assert _cfg(tmp_path, '{"review_after_firings": 7}').candidate_review_after_matches == 10
-    old = "candidate_review_after_" + "firings"
-    assert _cfg(tmp_path, '{"%s": 3}' % old).candidate_review_after_matches == 10
+    assert _cfg(tmp_path, '{"candidate_review_after_firings": 3}'
+                ).candidate_review_after_matches == 10
 
 
 # ---------------------------------------------------------------------------

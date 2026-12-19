@@ -26,7 +26,8 @@ from pathlib import Path
 from .state import NO_STATE, state_dir
 
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
-           "candidate_activity_path", "read_candidate_activity", "read_firing_log_records"]
+           "candidate_activity_measured", "candidate_activity_path",
+           "read_candidate_activity", "read_firing_log_records"]
 
 # The `kind` a candidate-activity row carries (#536). A row without `kind` is
 # never a candidate row: a missing key is not a value.
@@ -50,6 +51,14 @@ def candidate_activity_path() -> Path:
     return state_dir() / "candidate-activity.jsonl"
 
 
+def candidate_activity_measured() -> bool:
+    """False when Scar has nowhere to write state on this machine
+    (``state_dir()`` is ``NO_STATE``). The ONE owner of that question: the
+    writer refuses to write, and reports read the answer as "not measured",
+    never as a zero."""
+    return state_dir() != NO_STATE
+
+
 def append_candidate_activity(record: dict) -> bool:
     """Append one candidate-activity row, stamped ``kind: candidate``, to
     ``candidate_activity_path()``. It takes no path, so it cannot be pointed
@@ -59,7 +68,7 @@ def append_candidate_activity(record: dict) -> bool:
     may write (``state_dir()`` is ``NO_STATE``, spec R6). Any other write
     failure raises, exactly as ``append_record`` does: the caller in hooks
     owns fail-open handling and ``record_hook_failure``."""
-    if state_dir() == NO_STATE:
+    if not candidate_activity_measured():
         return False
     append_record(candidate_activity_path(), {**record, "kind": CANDIDATE_KIND})
     return True

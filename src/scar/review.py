@@ -174,7 +174,7 @@ def firing_reviews(store, records: list[dict]) -> list[FiringReview]:
 
 
 def candidate_activity(store, rows: list[dict], pending: list, cfg,
-                       breadth_of=None) -> list[dict]:
+                       breadth_of=None, *, measured: bool = True) -> list[dict]:
     """One entry per pending candidate, zero included (#536).
 
     `matched` is the number of shared-matcher matches recorded for the
@@ -183,8 +183,11 @@ def candidate_activity(store, rows: list[dict], pending: list, cfg,
     (Windsurf logs an active scar only when it blocks). Rows recorded
     against earlier anchors are reported apart as `earlier_anchor_rows`, so
     narrowing an anchor restarts the count. A candidate without rows is a
-    real zero entry, but the reader of a missing or unreadable log gets the
-    same zeros: it is "no data here", not proof the candidate is quiet.
+    real zero when `measured`. `measured` is decided by the caller that reads
+    the log (False when Scar writes no state on this machine) and passed in:
+    then `matched` and `over_threshold` are null and `not_measured` says why,
+    because a zero there would be indistinguishable from a quiet candidate.
+    The key is absent when measured.
 
     Only status `candidate` files are listed: amendments, archived and
     unparseable ones are not. Rows for another repo, or for a removed
@@ -226,7 +229,7 @@ def candidate_activity(store, rows: list[dict], pending: list, cfg,
         current = [t for t in seen.get((file, fp), []) if t]
         earlier = sum(len(v) for (f, a), v in seen.items() if f == file and a != fp)
         matched = len(seen.get((file, fp), []))
-        out.append({
+        entry = {
             "file": file,
             "matched": matched,
             "first_seen": min(current) if current else None,
@@ -237,5 +240,10 @@ def candidate_activity(store, rows: list[dict], pending: list, cfg,
                                else threshold > 0 and matched >= threshold),
             "breadth": (None if breadth_of is None
                         else breadth_of(scar, store.rel(path))),
-        })
+        }
+        if not measured:
+            entry.update(matched=None, first_seen=None, last_seen=None,
+                         earlier_anchor_rows=None, over_threshold=None,
+                         not_measured="no_state")
+        out.append(entry)
     return out
