@@ -10,7 +10,6 @@ import json
 import statistics
 import time
 
-import pytest
 
 from scar.cli import main
 from scar.firing_log import candidate_activity_path, read_candidate_activity
