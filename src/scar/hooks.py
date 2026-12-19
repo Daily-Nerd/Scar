@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import clock
 from .atomic import atomic_write_text
-from .disposition import EDIT, dispose, render_inputs, row_fields
+from .disposition import COMMAND, EDIT, dispose, render_inputs, row_fields
 from .firing_log import append_candidate_activity, append_record, read_firing_log_records
 from .match import (MatchCensus, armed_scar_ids, find_violations, rank_and_census_for_edit)
 from .render import injection_context
@@ -915,20 +915,17 @@ def _precheck_command_payload(payload: dict,
                                  signals=lambda: CallSignals.from_payload(payload))
         return 0
     recent = _recently_fired(str(store.root), command)
-    full, demoted = [], []
-    for m in matches:
-        if m.scar.id is not None and m.scar.id in recent:
-            demoted.append((m.scar, DEMOTED_COOLDOWN))
-        else:
-            full.append(m.scar)
-    context = injection_context(full, broken, store.scars_dir,
-                                demoted=_demoted_for_render(demoted),
-                                matched_total=census.total)
+    decided = dispose(matches, COMMAND,
+                      already_shown=lambda m: m.scar.id is not None and m.scar.id in recent)
+    shown = render_inputs(decided, census.total)
+    context = injection_context(shown.full, broken, store.scars_dir,
+                                demoted=shown.demoted,
+                                matched_total=shown.visible_total)
     if context:
         _emit("PreToolUse", context)
     _log_firing(store, command, [m.scar for m in matches],
-                demoted_ids=[s.id for s, _ in demoted], runtime=runtime,
-                demotion_reasons=_demotion_reasons(demoted),
+                demoted_ids=row_fields(decided)["demoted_ids"], runtime=runtime,
+                demotion_reasons=row_fields(decided)["demotion_reasons"],
                 matched=census,
                 matched_by=_matched_by_of(matches),
                 # Both keys, as on the edit path. This call used to pass
