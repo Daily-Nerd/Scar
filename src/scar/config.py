@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 CONFIG_NAME = "config.json"
+DEFAULT_CANDIDATE_REVIEW_AFTER_MATCHES = 10
 # The shape of record.record_hash: "u" and unpadded base64url of a 34-byte
 # sha256 multihash. A pin of any other shape could never match a record.
 _RECORD_HASH_RE = re.compile(r"u[A-Za-z0-9_-]{46}")
@@ -45,6 +46,16 @@ class Config:
     signed_from: int | None = None
     # Scar id to the record hash it had when signing was turned on.
     pre_signing: dict[int, str] = field(default_factory=dict)
+    # How many shared-matcher matches make a pending candidate worth a review
+    # (#536). 0 turns the review-queue row off. Read at report time only, never
+    # by a hook. None means the key is present but invalid: a missing key is
+    # not a value, so it is NOT the default, and reports show a null threshold.
+    candidate_review_after_matches: int | None = DEFAULT_CANDIDATE_REVIEW_AFTER_MATCHES
+    # Problems with preference keys, as data. A preference must never fail
+    # `load`: the same load gates signing and `scar promote`, and a typo in a
+    # report threshold would stop a repository from promoting. Lint reports
+    # each one as an error. Signing keys still raise.
+    problems: tuple[str, ...] = ()
 
 
 def load(scars_dir: Path) -> Config:
@@ -81,7 +92,18 @@ def load(scars_dir: Path) -> Config:
                 raise ConfigError(f"{CONFIG_NAME}: pre_signing {key} must be a record hash "
                                   "as `scar lint` prints it")
             pre_signing[int(key)] = value
-    return Config(org=org, signed_from=signed_from, pre_signing=pre_signing)
+    candidate_review: int | None = DEFAULT_CANDIDATE_REVIEW_AFTER_MATCHES
+    problems: list[str] = []
+    if "candidate_review_after_matches" in raw:
+        candidate_review = raw["candidate_review_after_matches"]
+        # bool is an int in Python; `true` is not a count. 0 is allowed: off.
+        if type(candidate_review) is not int or candidate_review < 0:
+            candidate_review = None
+            problems.append(f"{CONFIG_NAME}: candidate_review_after_matches must be a "
+                            "whole number of 0 or more (0 turns it off)")
+    return Config(org=org, signed_from=signed_from, pre_signing=pre_signing,
+                  candidate_review_after_matches=candidate_review,
+                  problems=tuple(problems))
 
 
 def signing_problem(cfg: Config, next_id: int) -> str | None:

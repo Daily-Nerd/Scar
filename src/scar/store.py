@@ -666,6 +666,24 @@ class ScarStore:
                 out.append(p)
         return out
 
+    def shadow_candidates(self) -> list[tuple[Path, Scar]]:
+        """The pending candidates a hook may MEASURE against (#536): parsed,
+        status exactly `candidate` (never an amendment or archived), nothing
+        blocking. Lifecycle only: whether a candidate's regexes may RUN is the
+        matcher's question (match.runnable_scar), because candidates are local
+        files CI never linted (landmine #11). Shaped like `firing()` so the
+        same matcher takes it."""
+        out = []
+        for path in self.candidates():
+            try:
+                scar = read_scar(path)
+            except (ParseError, OSError):
+                continue
+            if scar.status != "candidate" or scar.blocked_by:
+                continue
+            out.append((path, scar))
+        return out
+
     def pending_amendments(self) -> list[Path]:
         """The pending candidates that are amendments (status amendment): the
         subset of pending_candidates() a person promotes into an existing scar.

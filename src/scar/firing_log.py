@@ -23,7 +23,130 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-__all__ = ["read_firing_log_records"]
+from .state import NO_STATE, state_dir
+
+__all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
+           "call_identity", "candidate_activity_measured", "candidate_activity_path",
+           "read_candidate_activity", "read_firing_log_records"]
+
+# The `kind` a candidate-activity row carries (#536). A row without `kind` is
+# never a candidate row: a missing key is not a value.
+CANDIDATE_KIND = "candidate"
+
+
+def append_record(path: Path, record: dict) -> None:
+    """THE one append for state JSONL files written here (#536): the firing
+    log's two writers and the candidate-activity writer all call it, so the
+    write census has one site. Creates the parent. Raises on failure; each
+    caller owns its own fail-open handling."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+
+
+def candidate_activity_path() -> Path:
+    """THE one owner of where candidate activity lives (#536), built only from
+    ``state_dir()``. Pure computation, creates nothing. Under ``NO_STATE`` the
+    result is not writable; ``append_candidate_activity`` checks that."""
+    return state_dir() / "candidate-activity.jsonl"
+
+
+def candidate_activity_measured() -> bool:
+    """False when Scar has nowhere to write state on this machine
+    (``state_dir()`` is ``NO_STATE``). The ONE owner of that question: the
+    writer refuses to write, and reports read the answer as "not measured",
+    never as a zero."""
+    return state_dir() != NO_STATE
+
+
+def append_candidate_activity(record: dict) -> bool:
+    """Append one candidate-activity row, stamped ``kind: candidate``, to
+    ``candidate_activity_path()``. It takes no path, so it cannot be pointed
+    at the firing log.
+
+    Returns False and writes and creates nothing when there is nowhere Scar
+    may write (``state_dir()`` is ``NO_STATE``, spec R6). Any other write
+    failure raises, exactly as ``append_record`` does: the caller in hooks
+    owns fail-open handling and ``record_hook_failure``."""
+    if not candidate_activity_measured():
+        return False
+    append_record(candidate_activity_path(), {**record, "kind": CANDIDATE_KIND})
+    return True
+
+
+def call_identity(rec: dict) -> tuple | None:
+    """Identity of one recorded tool call, or None when the record cannot be
+    identified and must therefore never be merged.
+
+    #250: Scar can be wired into Codex through BOTH ~/.codex/hooks.json and
+    the plugin's hooks/hooks.json. Both are separate processes appending to
+    the same log, so one apply_patch writes two rows sharing an `edit_id` and
+    every Codex firing is counted twice. Write-time dedup cannot work across
+    two racing processes; collapsing on read also repairs data already on
+    disk. It lives beside the readers so every reader, the firing log's and
+    the candidate activity's, applies the same rule (#536).
+
+    `ts` is deliberately NOT in the key, the two channels can land in
+    different seconds. The id lists ARE, so a PreToolUse firing and its
+    PostToolUse violation row (same edit_id, different ids) stay distinct. A
+    candidate row's identity includes WHICH candidates (file and anchors) it
+    names.
+
+    Bails out to None unless `edit_id` is a non-empty string: rows written
+    before that field existed carry no call identity, and merging them would
+    silently delete real independent firings.
+    """
+    edit_id = rec.get("edit_id")
+    if not isinstance(edit_id, str) or not edit_id:
+        return None
+    try:
+        # scar 0012: any shape can appear here. repr never raises for
+        # JSON-derived values, so the key cannot become a new crash site on
+        # a path that must stay fail-open.
+        return (edit_id, repr(rec.get("repo")), repr(rec.get("target")),
+                repr(rec.get("scar_ids")), repr(rec.get("demoted_ids")),
+                repr(rec.get("violation_ids")), _candidate_set(rec))
+    except Exception:
+        return None
+
+
+def _candidate_set(rec: dict) -> str:
+    """The candidates a row names, order-free; the constant 'None' for a
+    firing-log row, which has none."""
+    entries = rec.get("candidates")
+    if not isinstance(entries, list):
+        return repr(entries)
+    return repr(sorted(repr((e.get("file"), e.get("anchors")) if isinstance(e, dict) else e)
+                       for e in entries))
+
+
+def _parse_lines(lines: list[str]) -> list[dict]:
+    """The one line parser (landmine #12): blanket except per line, non-dict
+    shapes dropped."""
+    records: list[dict] = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        records.append(rec)
+    return records
+
+
+def read_candidate_activity(path: Path) -> list[dict]:
+    """Rows of ``kind: candidate`` only, oldest first. Never raises."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except Exception:
+        return []
+    return [r for r in _parse_lines(text.splitlines()) if r.get("kind") == CANDIDATE_KIND]
+
+
 
 
 def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict]:
@@ -56,16 +179,4 @@ def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict
         # Not lines[-tail:], at tail == 0 that is lines[-0:], the whole list.
         lines = lines[-tail:] if tail > 0 else []
 
-    records: list[dict] = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            rec = json.loads(line)
-        except Exception:
-            continue
-        if not isinstance(rec, dict):
-            continue
-        records.append(rec)
-    return records
+    return [rec for rec in _parse_lines(lines) if rec.get("kind") != CANDIDATE_KIND]

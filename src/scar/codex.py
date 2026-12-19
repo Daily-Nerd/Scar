@@ -24,6 +24,7 @@ from .hooks import (
     _log_violation_firing,
     _precheck_command_payload,
     read_payload,
+    record_candidate_matches,
     _recently_fired,
     _session_notice_payload,
     _zero_hit_logging,
@@ -223,6 +224,8 @@ def pretool() -> int:
                         matched=census.get(str(target.relative_to(store.root))),
                         signals=signals,
                         anchor_kind="edit")
+    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: signals,
+                             targets=targets)
     return 0
 
 

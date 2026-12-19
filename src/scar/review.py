@@ -171,3 +171,89 @@ def firing_reviews(store, records: list[dict]) -> list[FiringReview]:
                 count=count, threshold=threshold, since=since, undated=unplaced))
     out.sort(key=lambda r: (-(r.count - r.threshold), r.scar_id))
     return out
+
+
+def candidate_activity(store, rows: list[dict], pending: list, cfg,
+                       breadth_of=None, *, measured: bool = True) -> list[dict]:
+    """One entry per pending candidate, zero included (#536).
+
+    `matched` is the number of shared-matcher matches recorded for the
+    candidate's CURRENT anchors on this machine: a floor (older hooks and
+    gc'd rows are missing), and a match on any runtime, never a firing
+    (Windsurf logs an active scar only when it blocks). Rows recorded
+    against earlier anchors are reported apart as `earlier_anchor_rows`, so
+    narrowing an anchor restarts the count. A candidate without rows is a
+    real zero when `measured`. `measured` is decided by the caller that reads
+    the log (False when Scar writes no state on this machine) and passed in:
+    then `matched` and `over_threshold` are null and `not_measured` says why,
+    because a zero there would be indistinguishable from a quiet candidate.
+    The key is absent when measured.
+
+    Only status `candidate` files are listed: amendments, archived and
+    unparseable ones are not. Rows for another repo, or for a removed
+    candidate, are ignored. `cfg` None (unreadable config) gives a null
+    threshold, not a guess. `breadth_of(scar, rel)` supplies the coverage
+    list or None; this module does no git. Rows are tolerated in any shape
+    (landmine #12)."""
+    from .match import anchor_fingerprint
+    from .model import ParseError
+    from .store import read_scar
+
+    repo_key = str(store.root)
+    from .firing_log import call_identity
+
+    seen: dict[tuple[str, str], list[str]] = {}    # (file, fingerprint) -> ts list
+    one_call: set[tuple] = set()
+    for rec in rows:
+        if not isinstance(rec, dict) or rec.get("repo") != repo_key:
+            continue
+        # One tool call reaching Scar through two hook channels (#250) is one
+        # match; a row with no call identity is never merged.
+        ident = call_identity(rec)
+        if ident is not None:
+            if ident in one_call:
+                continue
+            one_call.add(ident)
+        entries = rec.get("candidates")
+        if not isinstance(entries, list):
+            continue
+        ts = rec.get("ts")
+        for ent in entries:
+            if not isinstance(ent, dict):
+                continue
+            file, fp = ent.get("file"), ent.get("anchors")
+            if isinstance(file, str) and isinstance(fp, str):
+                seen.setdefault((file, fp), []).append(ts if isinstance(ts, str) else "")
+
+    threshold = None if cfg is None else cfg.candidate_review_after_matches
+    out = []
+    for path in pending:
+        try:
+            scar = read_scar(path)
+        except (ParseError, OSError):
+            continue
+        if scar.status != "candidate":
+            continue
+        file = f"candidates/{path.name}"
+        fp = anchor_fingerprint(scar)
+        current = [t for t in seen.get((file, fp), []) if t]
+        earlier = sum(len(v) for (f, a), v in seen.items() if f == file and a != fp)
+        matched = len(seen.get((file, fp), []))
+        entry = {
+            "file": file,
+            "matched": matched,
+            "first_seen": min(current) if current else None,
+            "last_seen": max(current) if current else None,
+            "earlier_anchor_rows": earlier,
+            "threshold": threshold,
+            "over_threshold": (None if threshold is None
+                               else threshold > 0 and matched >= threshold),
+            "breadth": (None if breadth_of is None
+                        else breadth_of(scar, store.rel(path))),
+        }
+        if not measured:
+            entry.update(matched=None, first_seen=None, last_seen=None,
+                         earlier_anchor_rows=None, over_threshold=None,
+                         not_measured="no_state")
+        out.append(entry)
+    return out

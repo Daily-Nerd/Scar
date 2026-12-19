@@ -8,11 +8,15 @@ code is the strongest signal) > path prefix (2.0) > pattern on the path (1.5).
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
+from .lint import _is_redos_prone
 from .model import Scar
 from .store import ScarStore
 from .violation_evidence import summarize_match
@@ -88,6 +92,67 @@ class ScarMatch:
 CONTENT_SIGNALS = frozenset({"content_pattern", "symbol", "command"})
 
 
+def anchor_fingerprint(scar: Scar) -> str:
+    """12 hex of sha256 over a scar's canonical anchors (#536): every anchor
+    kind, each list sorted, so reordering keeps the identity and any real edit
+    changes it. Candidate activity is keyed on it, so narrowing an anchor
+    starts a fresh count instead of inheriting urgency from the old one."""
+    canon = {"path": sorted(scar.path_anchors), "pattern": sorted(scar.pattern_anchors),
+             "symbol": sorted(scar.symbol_anchors), "command": sorted(scar.command_anchors)}
+    blob = json.dumps(canon, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+
+
+# Below ~20 tracked files a single file already exceeds 5%, so a coverage share
+# is quantization noise, not a breadth signal: not measured, not zero.
+BREADTH_MIN_TRACKED = 20
+# Lint warns when one anchor covers at least this share of tracked files (#189).
+BROAD_SHARE = 0.25
+
+
+class Breadth(NamedTuple):
+    """How much of the tracked tree one path or pattern anchor covers."""
+    anchor: str
+    kind: str            # "path" or "pattern"
+    covered: int
+    tracked: int
+    share: float
+
+
+def anchor_breadth(scar: Scar, ctx, self_rel: str) -> list[Breadth] | None:
+    """Coverage of each path and pattern anchor of `scar` over the tracked
+    files (#189), the ONE measure lint (firing scars and pending candidates),
+    status and the review queue share. None, never [], when it cannot be
+    measured: no repo context or fewer than BREADTH_MIN_TRACKED tracked files.
+    A pattern anchor that may not run (not _runnable_anchor) is skipped on its
+    own, never taking the scar's other anchors with it. A path anchor counts every tracked file it matches. A pattern is
+    matched against the path AND the whole content (limit=None, as orphan
+    detection does), excluding the scar's own file so it cannot vouch for
+    itself."""
+    if ctx is None or len(ctx.tracked_paths) < BREADTH_MIN_TRACKED:
+        return None
+    n = len(ctx.tracked_paths)
+    out: list[Breadth] = []
+    for anchor in scar.path_anchors:
+        covered = sum(1 for p in ctx.tracked_paths if _path_anchor_matches(anchor, p))
+        out.append(Breadth(anchor, "path", covered, n, covered / n))
+    for pattern in scar.pattern_anchors:
+        if not _runnable_anchor(pattern):
+            # A pending candidate is unvetted: a regex that may not run must
+            # not be swept over whole file bodies any more than over an edit
+            # (landmine #11). Only that anchor is skipped; the scar's other
+            # anchors are still measured.
+            continue
+        covered = sum(
+            1 for p in ctx.tracked_paths
+            if p != self_rel and (
+                _pattern_anchor_matches(pattern, p)
+                or (ctx.file_contents.get(p) and _pattern_anchor_matches(
+                    pattern, ctx.file_contents[p], limit=None))))
+        out.append(Breadth(pattern, "pattern", covered, n, covered / n))
+    return out
+
+
 def has_content_signal(match: ScarMatch) -> bool:
     """True iff the match carries an edit-content signal, full-body tier."""
     return bool(CONTENT_SIGNALS.intersection(match.matched_by))
@@ -119,6 +184,35 @@ def _compile_anchor(pattern: str) -> re.Pattern[str] | None:
         return re.compile(pattern, re.IGNORECASE)
     except re.error:
         return None
+
+
+def runnable_scar(scar: Scar) -> bool:
+    """May every regex this scar carries run against real input? The ONE
+    owner of that rule: each pattern and command anchor must compile through
+    ``_compile_anchor`` (same flags the matcher uses) and not be one lint
+    rejects as ReDoS-prone. The hot path matches only linted active scars;
+    a pending candidate is an unvetted local file, so anything measuring it
+    must ask here first (landmine #11, #536)."""
+    return all(_runnable_anchor(p) for p in (*scar.pattern_anchors, *scar.command_anchors))
+
+
+@functools.lru_cache(maxsize=1024)
+def _runnable_anchor(pattern: str) -> bool:
+    return _compile_anchor(pattern) is not None and not _is_redos_prone(pattern)
+
+
+def shadow_match_target(shadow: list, root: Path, rel_path: str,
+                        new_content: str) -> list[ScarMatch]:
+    """``_match_target`` over pending candidates, the same matcher an active
+    scar gets, minus any candidate with an unrunnable regex. No top-k: any
+    match is counted."""
+    return _match_target([(p, s) for p, s in shadow if runnable_scar(s)],
+                         root, rel_path, new_content)
+
+
+def shadow_match_command(store: ScarStore, command: str, shadow: list) -> list[ScarMatch]:
+    """``_rank_command`` over pending candidates, runnable ones only."""
+    return _rank_command(store, command, [(p, s) for p, s in shadow if runnable_scar(s)])
 
 
 def _pattern_anchor_matches(pattern: str, text: str,

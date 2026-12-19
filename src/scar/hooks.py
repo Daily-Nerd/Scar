@@ -17,12 +17,13 @@ import re
 import sys
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import clock
 from .atomic import atomic_write_text
-from .firing_log import read_firing_log_records
+from .firing_log import append_candidate_activity, append_record, read_firing_log_records
 from .match import (MatchCensus, armed_scar_ids, find_violations, has_content_signal,
                     rank_and_census_for_edit)
 from .render import injection_context
@@ -701,8 +702,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
         # list, so a writer with no match objects in hand omits the key.
         if matched_by:
             record["matched_by"] = {str(k): list(v) for k, v in matched_by.items()}
-        with open(log_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record) + "\n")
+        append_record(log_path, record)
     except Exception as exc:
         record_hook_failure("firing-log", exc)
 
@@ -755,8 +755,7 @@ def _log_violation_firing(store: ScarStore, target: str, violations: list,
         # #310. A verdict row records no context size, so only the join key
         # is declared: an unjoinable verdict is a host fact, not a lost row.
         record[ABSENT_KEYS_KEY] = signals.absent(with_context=False)
-        with open(log_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record) + "\n")
+        append_record(log_path, record)
     except Exception as exc:
         record_hook_failure("violation-log", exc)
 
@@ -797,6 +796,64 @@ def posttool() -> int:
     _log_violation_firing(store, target, violations, armed_ids=armed,
                           signals=CallSignals.from_payload(payload))
     return 0
+
+
+def record_candidate_matches(store: ScarStore, *, runtime: str,
+                             signals: Callable[[], CallSignals],
+                             targets: list[tuple[Path | str, str]] = (),
+                             command: str | None = None) -> None:
+    """Record which of the store's pending candidates match this action (#536).
+
+    Called by every precheck entry point AFTER the agent-facing output and the
+    firing-log write, so it can neither change nor delay what the agent sees.
+    It prints nothing and never raises: any failure goes to
+    ``record_hook_failure("candidate-activity", exc)`` and the edit goes on.
+    One row per target (edit) or per command, only when something matched,
+    with none of the firing-log keys a reader counts. The candidate's own
+    file is never its firing (editing a draft is not it firing, cf. #148).
+    `signals` is a builder, not a value: the call's signals (which may stat a
+    transcript) are built inside the guard and only when a row is to be
+    written, so a zero-match edit pays nothing and a failing builder is a
+    recorded failure like any other.
+    The matcher is the active scars' own (``match.shadow_match_*``); a
+    candidate with an unrunnable regex is skipped before any search().
+    A row means a shared-matcher MATCH on every runtime; it is not a firing
+    (Windsurf logs an active scar only when it blocks), so rows keep their
+    `runtime` for a later per-runtime view."""
+    try:
+        from .match import anchor_fingerprint, shadow_match_command, shadow_match_target
+        shadow = store.shadow_candidates()
+        if not shadow:
+            return
+        pending: list[tuple[str, str, list]] = []   # (target, anchor_kind, matches)
+        if command is not None:
+            pending.append((command, "command",
+                            shadow_match_command(store, command, shadow)))
+        for target, content in targets:
+            path = Path(target)
+            path = path if path.is_absolute() else store.root / path
+            try:
+                rel = str(path.resolve().relative_to(store.root))
+            except ValueError:
+                continue
+            others = [(p, s) for p, s in shadow if store.rel(p) != rel]
+            pending.append((str(path), "edit",
+                            shadow_match_target(others, store.root, rel, content)))
+        for target, anchor_kind, matches in pending:
+            if not matches:
+                continue
+            record = {"ts": clock.now(), "repo": str(store.root), "target": target,
+                      "anchor_kind": anchor_kind, "runtime": runtime,
+                      "candidates": [{"file": f"candidates/{m.source.name}",
+                                      "anchors": anchor_fingerprint(m.scar),
+                                      "matched_by": list(m.matched_by)}
+                                     for m in matches]}
+            edit_id = signals().edit_id
+            if edit_id:
+                record["edit_id"] = edit_id
+            append_candidate_activity(record)
+    except Exception as exc:
+        record_hook_failure("candidate-activity", exc, store.root)
 
 
 def precheck() -> int:
@@ -840,6 +897,9 @@ def precheck() -> int:
                     # retrieval denominator, so it has to carry the kind
                     # or the denominator lands in kind-unknown with it.
                     anchor_kind="edit")
+    record_candidate_matches(store, runtime="claude-code",
+                             signals=lambda: CallSignals.from_payload(payload),
+                             targets=[(target, new_content)])
     return 0
 
 
@@ -856,6 +916,8 @@ def _precheck_command_payload(payload: dict,
     firing, broken = store.scan()  # one directory pass, not two (#186)
     matches, census = rank_and_census_for_command(store, command, firing=firing)
     if not matches:
+        record_candidate_matches(store, runtime=runtime, command=command,
+                                 signals=lambda: CallSignals.from_payload(payload))
         return 0
     recent = _recently_fired(str(store.root), command)
     full, demoted = [], []
@@ -879,6 +941,8 @@ def _precheck_command_payload(payload: dict,
                 # over a transcript recorded context as unknown (#310).
                 signals=CallSignals.from_payload(payload),
                 anchor_kind="command")
+    record_candidate_matches(store, runtime=runtime, command=command,
+                             signals=lambda: CallSignals.from_payload(payload))
     return 0
 
 

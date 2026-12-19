@@ -39,6 +39,7 @@ from .hooks import (
     _extract_edit_content,
     _log_firing,
     _log_violation_firing,
+    record_candidate_matches,
     _matched_by_of,
     CASCADE_SHAPE,
     read_payload,
@@ -62,7 +63,7 @@ RUNTIME = "windsurf"
 # `trajectory_id` (one conversation) and `execution_id` (one agent turn), and
 # neither identifies a single write or command: a turn can make several. Using
 # either as `edit_id` would be worse than leaving it out, because the firing
-# log reader collapses rows that share an `edit_id` (cli._dedup_key, #250), so
+# log reader collapses rows that share an `edit_id` (firing_log.call_identity, #250), so
 # two real edits in one turn would be merged into one. There is no transcript
 # path either. Every windsurf row therefore declares both keys absent, which is
 # a host fact and is recorded as one rather than left to look like a row that
@@ -210,8 +211,11 @@ def pre_write_code(payload: dict) -> int:
     matches, census = rank_and_census_for_edit(store, Path(target),
                                                _extract_edit_content(tool_info),
                                                firing=firing)
-    return _respond(store, _trajectory(payload), target, matches, census,
-                    anchor_kind="edit")
+    rc = _respond(store, _trajectory(payload), target, matches, census,
+                  anchor_kind="edit")
+    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: CALL_SIGNALS,
+                             targets=[(target, _extract_edit_content(tool_info))])
+    return rc
 
 
 def pre_run_command(payload: dict) -> int:
@@ -225,8 +229,11 @@ def pre_run_command(payload: dict) -> int:
     from .match import rank_and_census_for_command
     firing, _broken = store.scan()
     matches, census = rank_and_census_for_command(store, command, firing=firing)
-    return _respond(store, _trajectory(payload), command, matches, census,
-                    anchor_kind="command")
+    rc = _respond(store, _trajectory(payload), command, matches, census,
+                  anchor_kind="command")
+    record_candidate_matches(store, runtime=RUNTIME, signals=lambda: CALL_SIGNALS,
+                             command=command)
+    return rc
 
 
 def post_write_code(payload: dict) -> int:

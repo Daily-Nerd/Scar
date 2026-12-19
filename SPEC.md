@@ -301,7 +301,8 @@ what it may rely on and what may move under it.
   TTY-gated. Human-facing stdout is a separate, unpromised surface: parsing
   it is unsupported and it *will* change.
 - **Unsupported surfaces.** The `.scars/*.md` files, the raw
-  `firing-log.jsonl`, and the marker files under machine state are internal.
+  `firing-log.jsonl`, `candidate-activity.jsonl`, and the marker files under machine
+  state are internal.
   They have changed shape and will again. Consume the CLI, not the store.
 - **Where machine state lives.** Scar's code, `scar agent doctor` and these docs
   name it `~/.scar/state/`, or the folder named by `SCAR_STATE_DIR`, which wins
@@ -350,13 +351,13 @@ Top-level keys, and the keys of each object inside the listed arrays.
 
 | Command | Guaranteed top-level | Array item keys |
 |---|---|---|
-| `lint` | `files` int, `findings` array, `failed` int, `orphans`, `partial_rot`, `symbol_drift`, `revivals`, `reverse_hints`, `unreachable_evidence` arrays, `symbols_unchecked` array of int, `gates_refused` array (empty unless a requested gate refused, #492), `shallow_clone` bool. `symbols_unchecked_files` array of str names the unchecked scars that have no id | `findings[]`: `file`, `level`, `message`. `gates_refused[]`: `gate` str (`fail-orphans` or `fail-partial-rot`), `scar_ids` array of int, `files` array of str, `files_without_id` array of str, `reason` str |
-| `status` | `scars_dir` str, `active`, `challenged`, `candidates`, `amendments` (additive), `review_due, `orphan_detected`, `orphaned`, `partial_rot`, `broken` arrays, `counts` object | `active[]`: `id`, `type`, `severity`, `title`. `candidates[]` are strings and include the amendments awaiting promote; `amendments[]` names which of them are amendments (`counts.amendments` is its length, additive). `counts`: `active`, `candidates`, `orphan_detected`, `orphaned`, `partial_rot`, `broken` |
+| `lint` | `files` int, `findings` array, `failed` int, `orphans`, `partial_rot`, `symbol_drift`, `revivals`, `reverse_hints`, `unreachable_evidence` arrays, `symbols_unchecked` array of int, `gates_refused` array (empty unless a requested gate refused, #492), `shallow_clone` bool. `symbols_unchecked_files` array of str names the unchecked scars that have no id. `candidate_activity` array (additive, see "Candidate activity" below) | `findings[]`: `file`, `level`, `message`. `gates_refused[]`: `gate` str (`fail-orphans` or `fail-partial-rot`), `scar_ids` array of int, `files` array of str, `files_without_id` array of str, `reason` str |
+| `status` | `scars_dir` str, `active`, `challenged`, `candidates`, `amendments` (additive), `review_due, `orphan_detected`, `orphaned`, `partial_rot`, `broken` arrays, `counts` object | `active[]`: `id`, `type`, `severity`, `title`. `candidates[]` are strings and include the amendments awaiting promote; `amendments[]` names which of them are amendments (`counts.amendments` is its length, additive). `counts`: `active`, `candidates`, `orphan_detected`, `orphaned`, `partial_rot`, `broken`. `candidate_activity` array (additive, see "Candidate activity" below); `counts.candidate_activity_over_threshold` int **or null** (additive) |
 | `check` | `paths` array of str, `scars` array | `scars[]`: `id`, `type`, `severity`, `confidence`, `status`, `title`, `body` |
 | `sweep` | `files` int (tracked files swept), `skipped` int (tracked files with no readable content: oversized or binary), `scars` int (scars armed on at least one swept file), `hits` array | `hits[]`: `id` int, `type`, `severity`, `title`, `source` (scar file, repo-relative), `path`, `line` int (1-based), `excerpt` |
 | `why` | `path` str, `records` array | `records[]`: `id`, `type`, `status`, `title`, `file`, `body` |
 | `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count`, `violations`. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
-| `gc` | `removed_markers` int, `dropped_firings` int, `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`, `amendment` (bool, additive: the file is an amendment). `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
+| `gc` | `removed_markers` int, `dropped_firings` int, `dropped_candidate_rows` int (additive), `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`, `amendment` (bool, additive: the file is an amendment). `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
 | `orphan` | `orphan_detected`, `partial_rot` arrays (list mode). `--apply`: `orphaned` bool, `scar_id` int, `path` str, `reason` str. `--fix-renames`: `fixed`, `skipped`, `refused` arrays | `--fix-renames` `fixed[]`: `scar_id` int, `renamed` object, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `reanchor` | `proposals`, `pattern_diagnostics` arrays (list mode). `--apply`: `fixed`, `skipped`, `refused` arrays | `--apply` `fixed[]`: `anchor_kind`, `dead_anchor`, `proposed_anchor`, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `resign` | `signed` bool, `id` int. `path` str **only when `signed` is true**; `reason` str and `touch_spent` bool **only when it is false** | none |
@@ -399,6 +400,27 @@ dates were reconstructed from git history, and it is not reproducible from
 the log alone. The procedure is documented beside the one published number
 that depends on it (the methodology page), and `armed_unknown` names exactly
 the rows it applies to.
+
+**Candidate activity** (additive, not part of the guaranteed set).
+
+`status --json` and `lint --json` carry an additive `candidate_activity` array: one object per pending candidate (status `candidate`; amendments, archived and unreadable files are not listed), zero included. Keys:
+
+- `file`: repo-relative path under `.scars/`, `candidates/<name>.md`.
+- `matched`: how many times the shared matcher matched the candidate's CURRENT anchors on this machine. It counts shared-matcher matches on every runtime, the same matcher an active scar gets. It is not a firing count (Windsurf logs only blocks, while a candidate match is recorded whenever it matches). Rows keep their `runtime`, so a per-runtime view can be added later.
+- `first_seen`, `last_seen`: timestamps (naive local, like the firing log) or `null` when there is none.
+- `earlier_anchor_rows`: rows recorded against earlier anchors. Editing an anchor restarts `matched` at 0 and moves the old rows here.
+- `threshold`: `candidate_review_after_matches` (10.6), or `null` when `config.json` cannot be read or the key is invalid.
+- `over_threshold`: `threshold > 0 and matched >= threshold`, or `null` when `threshold` is `null` or the entry is not measured.
+- `breadth`: `null`, or a list of `{anchor, kind, covered, tracked, share}`. `null` means not measured (a repository with fewer than 20 tracked files, or no git); it is never `[]` for that case. A pattern anchor that may not run (it does not compile, or lint calls it ReDoS-prone) is left out of the list, and the entry's other anchors are still measured.
+- `not_measured`: the string `"no_state"`, present only when Scar writes no state on this machine (the `~/.claude` case in 9.1). It means exactly that: Scar cannot record or read matches here. `matched`, `over_threshold`, `first_seen`, `last_seen` and `earlier_anchor_rows` are then `null`, never 0, because a zero would read as a candidate that was measured and stayed quiet. The key is absent when measured, and with a real state folder and no rows `matched` is a true 0 for this machine.
+
+`counts.candidate_activity_over_threshold` counts entries with `over_threshold` true. It is `null`, not 0, when Scar writes no state on this machine.
+
+The counts are local to this machine and are empty in CI and on a fresh checkout: they come from `candidate-activity.jsonl` in the machine state folder, which no checkout carries. They are a floor: older hooks do not write the file and `scar gc` truncates it. The hook only records. It never shows a candidate to an agent, and hook, `inject`, `check` and MCP output are byte-identical with or without pending candidates. The recording runs after the hook has spoken and logged, builds nothing when no candidate matched, and any failure in it (including reading the call's signals) is a `candidate-activity` row in the hook failure log and never changes output or the exit code. One tool call that reaches Scar through two hook channels is counted once, by its `edit_id`; rows without one are never merged.
+
+`lint --review-queue` adds one row per candidate whose `over_threshold` is true, naming the file in a code span with the count, the dates and the broadest anchor share, and suggesting `scar promote` or `scar archive`. No anchor text reaches the queue, and an unmeasured candidate never gets a row. The queue's closing note says candidate match counts come from this machine's log and are empty in CI. `lint` also warns when a pending candidate's anchor covers a large share of tracked files, as it does for active scars, with no change to the exit code.
+
+`scar gc` caps `candidate-activity.jsonl` on its own with `--max-firings`; `dropped_candidate_rows` reports it, and no firing-log line is touched.
 
 ### 9.4 Both halves of the pipeline are watched
 
@@ -996,6 +1018,15 @@ A candidate never keeps an act or a receipt: `prepare_promotion` clears both.
 - `pre_signing`: an object of scar id (a decimal string) to record hash
   (`record_hash`, as lint prints it). It pins the scars that were already
   active when signing was turned on. Absent means none.
+- `candidate_review_after_matches`: a whole number of 0 or more (not `true`),
+  default 10. It is how many shared-matcher matches (9.3, candidate activity)
+  make a pending candidate worth a review. `0` turns the review-queue row and
+  `over_threshold` off. It is read at report time only, never by a hook, and
+  has nothing to do with signing. An older Scar ignores the key. An invalid
+  value never fails the load, because the same load gates signing and
+  `scar promote`: the threshold reads as `null` (not the default, a missing
+  key is not a value), reports show `threshold: null` and
+  `over_threshold: null`, and `scar lint` reports the key as an error.
 
 Under an org, every judged scar (10.13) carries an act, unless it has no act
 and its id and current record hash are both pinned in `pre_signing`. Which
@@ -1011,7 +1042,7 @@ at or after `signed_from` is refused: a scar promoted under the org carries an
 act.
 
 A file that exists and cannot be read, or has a bad `org`, `signed_from` or
-`pre_signing`, is an error. It is never read as "no org" or "no pins".
+`pre_signing`, is an error that stops the load (the preference key above is not). It is never read as "no org" or "no pins".
 `signing_problem` refuses an org without `signed_from`, a `signed_from` past
 the next free id, and a pin at or after `signed_from`. Promote and resign
 refuse a config that lint would refuse.

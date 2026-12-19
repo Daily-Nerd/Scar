@@ -73,6 +73,20 @@ def test_no_module_but_the_owner_builds_a_state_path():
     assert offenders == []
 
 
+def test_the_candidate_activity_file_name_has_one_home():
+    """#536: `candidate-activity.jsonl` is spelled only in firing_log.py, the
+    owner of that file's format, from `state_dir()`."""
+    offenders = []
+    for path in sorted(SRC.glob("*.py")):
+        if path.name == "firing_log.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                    and "candidate-activity.jsonl" in node.value:
+                offenders.append(f"{path.name}:{node.lineno}")
+    assert offenders == []
+
+
 def test_hooks_has_no_private_state_dir():
     from scar import hooks
 
