@@ -42,8 +42,8 @@ from .hooks import (
     _matched_by_of,
     CASCADE_SHAPE,
     read_payload,
-    _state_dir,
 )
+from .state import state_dir
 from .match import (MatchCensus, armed_scar_ids, find_violations,
                     has_content_signal, rank_and_census_for_edit)
 from .render import compact_block, cut_total, rule_line
@@ -81,7 +81,7 @@ def fire_state_path() -> Path:
     """Where block-once state lives, same state dir (and SCAR_STATE_DIR
     override) as the drafter markers and the firing log, so there stays one
     knob for all hook state."""
-    return _state_dir() / "cascade-fire-state.json"
+    return state_dir() / "cascade-fire-state.json"
 
 
 def _load_fire_state() -> dict[str, float]:

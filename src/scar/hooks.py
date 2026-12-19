@@ -4,8 +4,8 @@ One library code path replaces three standalone scripts (which drifted within
 two days of birth, gate 0.4 findings). Contract per handler: silent no-op on
 any problem; a hook must NEVER fail or delay the user's action.
 
-State (drafter markers, firing log, per-repo fp-log) lives in ~/.claude/scar-state/, overridable
-via SCAR_STATE_DIR for tests.
+State (drafter markers, firing log, per-repo fp-log) lives in the directory
+owned by scar.state (overridable via SCAR_STATE_DIR for tests).
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from .firing_log import read_firing_log_records
 from .match import (MatchCensus, armed_scar_ids, find_violations, has_content_signal,
                     rank_and_census_for_edit)
 from .render import injection_context
+from .state import state_dir
 from .store import ScarStore
 
 REVERT_RE = re.compile(
@@ -36,11 +37,6 @@ USER_NEG_RE = re.compile(
     r"didn'?t work|doesn'?t work|still (broken|failing|not working)|"
     r"that broke|go back|revert|undo that|no funciona|sigue (roto|fallando)|"
     r"volv[ée] al?", re.IGNORECASE)
-
-
-def _state_dir() -> Path:
-    return Path(os.environ.get("SCAR_STATE_DIR",
-                               str(Path.home() / ".claude" / "scar-state")))
 
 
 # The key precheck stamps to say "a posttool verdict is expected for this
@@ -186,14 +182,14 @@ def fp_log_path(store: ScarStore) -> Path:
     would need creating first. THE one place this path is built: the drafter
     prompt, the draft-check prompt and ``scar gc`` all call this. Pure
     computation, creates nothing."""
-    return _state_dir() / f"fp-log-{repo_key(store.root)}.txt"
+    return state_dir() / f"fp-log-{repo_key(store.root)}.txt"
 
 
 def firing_log_path() -> Path:
     """Path to the firing-observability log (#106), same state dir/override
     (SCAR_STATE_DIR) as the drafter markers, so there is one knob for all
     hook state, not two."""
-    return _state_dir() / "firing-log.jsonl"
+    return state_dir() / "firing-log.jsonl"
 
 
 HOOK_FAILURE_MESSAGE_MAX = 300
@@ -280,7 +276,7 @@ def _read_log_rows(path: Path) -> list[dict]:
 def hook_failures_path() -> Path:
     """Where internal hook failures are recorded (#420): same state dir and
     SCAR_STATE_DIR override as every other piece of hook state."""
-    return _state_dir() / "hook-failures.jsonl"
+    return state_dir() / "hook-failures.jsonl"
 
 
 def record_hook_failure(hook: str, exc: BaseException,
@@ -453,7 +449,7 @@ def malformed_payloads_path() -> Path:
     """Where payloads rejected at the boundary are recorded (#514): same state
     dir as every other piece of hook state, and a file of its own so a host
     that sends an odd value never inflates the internal-failure count."""
-    return _state_dir() / "malformed-payloads.jsonl"
+    return state_dir() / "malformed-payloads.jsonl"
 
 
 def record_malformed_payload(hook: str, field: str, got: str) -> None:
@@ -989,7 +985,7 @@ def stop_drafter() -> int:
     if payload is None or payload.get("stop_hook_active"):
         return 0
     session = payload.get("session_id", "unknown")
-    state = _state_dir()
+    state = state_dir()
     marker = state / f"drafted-{session}"
     if marker.exists():
         return 0

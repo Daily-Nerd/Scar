@@ -303,6 +303,23 @@ what it may rely on and what may move under it.
 - **Unsupported surfaces.** The `.scars/*.md` files, the raw
   `firing-log.jsonl`, and the marker files under machine state are internal.
   They have changed shape and will again. Consume the CLI, not the store.
+- **Where machine state lives.** Scar's code, `scar agent doctor` and these docs
+  name it `~/.scar/state/`, or the folder named by `SCAR_STATE_DIR`, which wins
+  and makes no filesystem call. When `~/.claude` exists,
+  `~/.scar/state` is a symlink to `~/.claude/scar-state`, where the bytes still
+  live, so an older Scar and a newer one write the same files. The bytes move
+  once, in a later release that drops support for older CLIs. When
+  ~/.claude does not exist, `~/.scar/state` is a real folder Scar made and
+  marked, and nothing under `~/.claude` is ever created. When the link cannot be made (`~/.scar` is a
+  file or unwritable, symlinks are unsupported, `~/.scar/state` already exists
+  as a real folder, or it is a link pointing somewhere else) Scar writes to
+  `~/.claude/scar-state` directly when `~/.claude` exists, never through a
+  foreign link, and moves and deletes nothing. When `~/.claude` does not exist
+  Scar writes no state at all and never creates `~/.claude`: hooks stay silent,
+  and a non-hook command repeats the notice every time. Either way
+  `scar agent doctor` says why, and a non-hook command says it on stderr. An empty
+  `SCAR_STATE_DIR` is treated as unset. The path inside `gc --json`
+  (`fp_log.path`) follows the link.
 
 ### 9.2 `null` means refused, not zero
 

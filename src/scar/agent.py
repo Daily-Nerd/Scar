@@ -152,6 +152,8 @@ def doctor(repo: Path) -> list[str]:
     findings.append("Codex hook trust: host-owned, run /hooks to confirm the "
                     "Scar plugin hooks are enabled and trusted")
     findings.append("MCP command: scar mcp")
+    from . import state
+    findings.extend(state.describe())
     # Internal hook failures (#420): hooks fail open, so this is the only place
     # a hook that crashes on every run shows up. Nothing is added when none
     # were recorded.

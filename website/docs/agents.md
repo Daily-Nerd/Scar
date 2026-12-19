@@ -39,6 +39,49 @@ With no `--runtime` and no terminal to ask on, `scar hook install` and
 `scar skill install` refuse to choose among several hosts: they write nothing,
 print the commands to run, and exit `2`. Finding nothing to install exits `0`.
 
+## Where Scar keeps its state
+
+Machine state (the firing log, hook failure log, drafter markers, Cascade
+block-once state) is named `~/.scar/state/`, not a folder inside any agent's
+config. Set `SCAR_STATE_DIR` to use another folder; it wins over everything
+else and Scar makes no filesystem call to resolve it. An empty `SCAR_STATE_DIR` is treated as unset.
+
+When `~/.claude` exists, `~/.scar/state` is a symlink. The bytes still live in
+`~/.claude/scar-state`, where older versions keep writing, so an older Scar and
+a newer one share the same files. They will move once, in a later release that
+drops support for older CLIs. Until then, be careful deleting it by hand:
+`rm -rf ~/.scar/state/` with a trailing slash follows the link and deletes the
+whole history folder behind it. To remove only the link, run
+`rm ~/.scar/state` with no trailing slash.
+
+When ~/.claude does not exist (a machine with no Claude Code), `~/.scar/state`
+is a real folder from the first run, marked as Scar's own so later runs keep
+using it. Scar never creates ~/.claude or anything inside it, in any state described here. If an older
+Scar later creates `~/.claude/scar-state` and writes there, the newer one keeps
+using `~/.scar/state`, never merges or moves the two, and `scar agent doctor`
+reports how many entries an older CLI has put in the other folder. Doctor also reports a link
+whose target is a file or not writable as `unusable`, with the steps to fix it.
+
+When Scar cannot use `~/.scar/state` and ~/.claude exists, it writes to
+`~/.claude/scar-state` directly and touches nothing else. That happens when
+`~/.scar` is a file or cannot be created, when symlinks are unsupported (on
+Windows, turn on Developer Mode), when `~/.scar/state` already exists as a real
+folder or file, and when it is a link to somewhere else (Scar never writes
+through that).
+
+When ~/.claude does not exist and `~/.scar/state` cannot be used for one of
+those reasons, no state is written at all, because writing the legacy folder
+would create ~/.claude and make Scar look like an installed Claude Code. Hooks
+stay silent and exit 0 (a Cascade block-once degrades to showing the scar as a
+note). A command you run yourself says why on
+every human command, since there is nowhere to record that it was said. Scar
+never creates ~/.claude in that case either.
+
+In every case a command you run yourself prints the reason once on stderr
+(every time when no state can be written), hooks never print, and
+`scar agent doctor` always shows a `state:` line naming the blocking path and
+the steps to fix it.
+
 ## Claude Code (reference integration)
 
 **Recommended: install the plugin** from the marketplace: hooks and the scar-authoring skill arrive together.

@@ -3557,14 +3557,15 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
 
 
 def _cmd_gc(args) -> int:
-    """Clean machine state (~/.claude/scar-state/ or SCAR_STATE_DIR), report
+    """Clean machine state (~/.scar/state/ or SCAR_STATE_DIR), report
     repo hygiene. Posture (#115): machine state is regenerable, so gc ACTS on
     it (deletes stale drafted-* markers, truncates firing-log.jsonl); .scars/
     is human-gated, so gc only ever REPORTS on it: candidate ages and a
     leftover pre-#341 fp-log.txt; never writes there (same ethos as
     promote/reanchor). The fp-log itself is state-dir data since #341 and is
     reported, never pruned."""
-    from .hooks import _state_dir, firing_log_path, fp_log_path
+    from .hooks import firing_log_path, fp_log_path
+    from . import state as state_mod
     from . import gc as gc_mod
 
     store = _require_store(args)
@@ -3572,7 +3573,7 @@ def _cmd_gc(args) -> int:
         return 1
 
     dry_run = args.dry_run
-    state_dir = _state_dir()
+    state_dir = state_mod.state_dir()
     removed_markers = gc_mod.prune_markers(state_dir, args.days, dry_run=dry_run)
     dropped_firings = gc_mod.truncate_firing_log(
         firing_log_path(), args.max_firings, dry_run=dry_run)
@@ -3618,7 +3619,8 @@ def _cmd_draft_check(args) -> int:
     hook can't gate a commit that already landed, and a direct human
     invocation should never fail a shell script that chains it."""
     from . import draftcheck
-    from .hooks import _state_dir, record_hook_failure
+    from .hooks import record_hook_failure
+    from . import state as state_mod
 
     # One outcome, one render (#489). `data` is whatever was computed: with no
     # verdict `triggered` is null (SPEC 9.2: never a confident false) and
@@ -3632,7 +3634,7 @@ def _cmd_draft_check(args) -> int:
     touch = False
 
     try:
-        state_dir = _state_dir()
+        state_dir = state_mod.state_dir()
         repo = Path.cwd()
 
         if args.from_hook and draftcheck.is_throttled(state_dir, repo):
@@ -4725,6 +4727,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _state_link_notice(args) -> None:
+    """Say once, on stderr, that Scar could not use ~/.scar/state and what to do
+    (#538). Human commands only: a hook or any machine command keeps stdout and
+    stderr clean, and never pays for the check."""
+    if output.bound() != Channel.HUMAN.value or getattr(args, "from_hook", False):
+        return
+    from . import state
+    text = state.notice()
+    if text:
+        output.diagnostic(text)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -4736,6 +4750,7 @@ def main(argv: list[str] | None = None) -> int:
     # args.command, which any same-dest flag could shadow (#180, scar 0014).
     output.bind(resolve_channel(args))
     try:
+        _state_link_notice(args)
         return args.func(args)
     except RootRefused as exc:
         # The one place a bad --root becomes a refusal, whichever command

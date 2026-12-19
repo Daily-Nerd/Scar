@@ -5236,3 +5236,76 @@ def test_lint_blocked_scar_gets_no_pattern_breadth_warning(repo, capsys):
     assert rc == 1
     assert _shape_msgs(data, "path_anchors is present but")
     assert _shape_msgs(data, "pattern anchor 'x = 1' matches") == []
+
+
+# --- the state link: doctor line and the one-time notice (#538) --------------
+# A temp HOME with SCAR_STATE_DIR removed: the real ~/.scar and ~/.claude are
+# never read or written.
+
+
+@pytest.fixture
+def linking_home(repo, tmp_path_factory, monkeypatch):
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("SCAR_STATE_DIR", raising=False)
+    (home / ".claude").mkdir()  # an installed Claude Code: the link scheme applies
+    return home
+
+
+def _no_symlinks(monkeypatch):
+    def refuse(*_a, **_k):
+        raise OSError("symlinks are not available here")
+    monkeypatch.setattr("os.symlink", refuse)
+
+
+def test_doctor_shows_the_link_and_where_the_bytes_live(linking_home, capsys):
+    assert main(["agent", "doctor"]) == 0
+    out = capsys.readouterr().out
+    legacy = linking_home / ".claude" / "scar-state"
+    assert f"state: {linking_home / '.scar' / 'state'} -> {legacy} (linked)" in out
+
+
+def test_doctor_shows_the_override(repo, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("SCAR_STATE_DIR", str(tmp_path / "elsewhere"))
+    assert main(["agent", "doctor"]) == 0
+    assert f"state: {tmp_path / 'elsewhere'} (override)" in capsys.readouterr().out
+
+
+def test_doctor_shows_the_reason_and_steps_for_a_fallback(linking_home, monkeypatch, capsys):
+    _no_symlinks(monkeypatch)
+    assert main(["agent", "doctor"]) == 0
+    out = capsys.readouterr().out
+    legacy = linking_home / ".claude" / "scar-state"
+    assert f"state: {legacy} (fallback: no-symlink" in out
+    assert "SCAR_STATE_DIR" in out and "Developer Mode" in out
+
+
+def test_doctor_reports_a_planted_link_that_points_elsewhere(linking_home, tmp_path, capsys):
+    (linking_home / ".scar").mkdir()
+    (linking_home / ".scar" / "state").symlink_to(tmp_path)
+    assert main(["agent", "doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "(fallback: foreign-link" in out and str(tmp_path) in out
+
+
+def test_a_fallback_prints_its_notice_once_on_stderr(linking_home, monkeypatch, capsys):
+    _no_symlinks(monkeypatch)
+    assert main(["init"]) == 0
+    first = capsys.readouterr()
+    assert "~/.scar/state" in first.err and "SCAR_STATE_DIR" in first.err
+    assert "~/.scar/state" not in first.out
+    assert (linking_home / ".claude" / "scar-state" / "state-link-notice").exists()
+    assert main(["status"]) == 0
+    assert "~/.scar/state" not in capsys.readouterr().err
+
+
+def test_a_working_link_prints_no_notice(linking_home, capsys):
+    assert main(["init"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_a_machine_command_never_prints_the_notice(repo, linking_home, monkeypatch, capsys):
+    _no_symlinks(monkeypatch)
+    init_scars(repo)
+    main(["inject", "--path", "x.py"])
+    assert capsys.readouterr().err == ""
