@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.41.0](https://github.com/Daily-Nerd/Scar/compare/v0.40.0...v0.41.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **model:** `scar lint` exits 1, and these shapes no longer read as before. (1) A scalar key with nothing after the colon and no deeper-indented next line: id, type, title, severity, promoted_from, status, confidence, created, promoted_by, promoted_by_source, condition, review_after, review_after_firings, violation, revives_if, amends_base. An empty `status:` no longer reads as `active`. (2) The same keys with "" or ''. (3) Comment-only values (`key: # x`) for fields that strip inline comments. (4) Empty or quoted-empty list items: path, pattern, symbol, command, commit, pr, issue, incident, note, url. (5) Malformed numbers: id, confidence, review_after_firings (abc or negative). (6) An empty column-0 promotion_act or promotion_receipt. (7) A next line at the same or lower indent after an empty key is read as its own key, not as the value. Commands that rewrite a scar with an unreadable field now refuse with a message instead of writing it.
+
+### Features
+
+* **candidates:** record when a pending candidate matches real work ([#541](https://github.com/Daily-Nerd/Scar/issues/541)) ([6cf4043](https://github.com/Daily-Nerd/Scar/commit/6cf4043e265776a35b8af1f3809bbc21ff0850e3)), closes [#536](https://github.com/Daily-Nerd/Scar/issues/536)
+* **cli:** pin the store with a global --root and let check match by directory overlap ([#537](https://github.com/Daily-Nerd/Scar/issues/537)) ([5837093](https://github.com/Daily-Nerd/Scar/commit/58370933572afc9f4cc282ac177cce13a7e1868d)), closes [#535](https://github.com/Daily-Nerd/Scar/issues/535)
+
+
+### Bug Fixes
+
+* **model:** read an empty frontmatter key as empty, never as the next line ([#533](https://github.com/Daily-Nerd/Scar/issues/533)) ([d8f6586](https://github.com/Daily-Nerd/Scar/commit/d8f6586d7d48b524eeae3b04461e5d3bc8f2d66f)), closes [#532](https://github.com/Daily-Nerd/Scar/issues/532)
+* **state:** give Scar's state its own name, ~/.scar/state, without moving any data ([#539](https://github.com/Daily-Nerd/Scar/issues/539)) ([aaf0b22](https://github.com/Daily-Nerd/Scar/commit/aaf0b224d54bf0f9fc322032283d63861386ba59)), closes [#538](https://github.com/Daily-Nerd/Scar/issues/538)
+
 ## [0.40.0](https://github.com/Daily-Nerd/Scar/compare/v0.39.0...v0.40.0) (2026-12-17)
 
 
