@@ -310,3 +310,38 @@ def test_the_raw_id_reaches_no_file_name_or_content_under_the_state_dir(
     leaks = [str(p.relative_to(repo / "state")) for p in files
              if RAW in p.name or RAW.encode() in p.read_bytes()]
     assert not leaks, f"raw id found in: {leaks}"
+
+
+# --- 5. one source for the runtime (#547) -----------------------------------
+# The runtime goes into the row AND into the key's preimage. Two literals for
+# one host is how they drift, and a drifted key is a silently different
+# session. Each host names its runtime once; every use reads that name.
+
+RUNTIME_OWNERS = [("hooks", "CLAUDE_CODE_RUNTIME", "claude-code"),
+                  ("codex", "RUNTIME", "codex"),
+                  ("cascade", "RUNTIME", "windsurf")]
+
+
+@pytest.mark.parametrize("name,argv,build,field,runtime", CASES, ids=IDS)
+def test_row_runtime_and_key_runtime_follow_one_constant(
+        name, argv, build, field, runtime, repo, monkeypatch, capsys):
+    import importlib
+    module, const, value = next(o for o in RUNTIME_OWNERS if o[2] == runtime)
+    monkeypatch.setattr(importlib.import_module(f"scar.{module}"), const, "relabelled")
+    run(argv, monkeypatch, capsys, build(repo, **{field: RAW}))
+    [row] = rows(repo)
+    assert row["runtime"] == "relabelled"
+    assert row["session_key"] == expected_key("relabelled", RAW)
+
+
+def test_each_runtime_literal_is_spelled_once_in_the_hook_modules():
+    import ast
+    from pathlib import Path
+    src = Path(__file__).resolve().parent.parent / "src" / "scar"
+    for module, const, value in RUNTIME_OWNERS:
+        spelled = []
+        for path in (src / "hooks.py", src / "codex.py", src / "cascade.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Constant) and node.value == value:
+                    spelled.append(f"{path.name}:{node.lineno}")
+        assert len(spelled) == 1, f"{value!r} is spelled at {spelled}"
