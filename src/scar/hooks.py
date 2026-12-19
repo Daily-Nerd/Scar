@@ -23,9 +23,9 @@ from pathlib import Path
 
 from . import clock
 from .atomic import atomic_write_text
+from .disposition import EDIT, dispose, render_inputs, row_fields
 from .firing_log import append_candidate_activity, append_record, read_firing_log_records
-from .match import (MatchCensus, armed_scar_ids, find_violations, has_content_signal,
-                    rank_and_census_for_edit)
+from .match import (MatchCensus, armed_scar_ids, find_violations, rank_and_census_for_edit)
 from .render import injection_context
 from .state import state_dir
 from .store import ScarStore
@@ -872,24 +872,19 @@ def precheck() -> int:
     matches, census = rank_and_census_for_edit(store, Path(target),
                                                new_content, firing=firing)
     recent = _recently_fired(str(store.root), target)
-    full, demoted = [], []
-    for m in matches:
-        if not has_content_signal(m):
-            demoted.append((m.scar, DEMOTED_PATH_ONLY))
-        elif m.scar.id is not None and m.scar.id in recent:
-            demoted.append((m.scar, DEMOTED_COOLDOWN))
-        else:
-            full.append(m.scar)
-    context = injection_context(full, broken, store.scars_dir,
-                                demoted=_demoted_for_render(demoted),
-                                matched_total=census.total if census else None)
+    decided = dispose(matches, EDIT,
+                      already_shown=lambda m: m.scar.id is not None and m.scar.id in recent)
+    shown = render_inputs(decided, census.total if census else None)
+    context = injection_context(shown.full, broken, store.scars_dir,
+                                demoted=shown.demoted,
+                                matched_total=shown.visible_total)
     hits = [m.scar for m in matches]
     if context:
         _emit("PreToolUse", context)
     if hits or _zero_hit_logging():
         _log_firing(store, target, hits,
-                    demoted_ids=[s.id for s, _ in demoted],
-                    demotion_reasons=_demotion_reasons(demoted),
+                    demoted_ids=row_fields(decided)["demoted_ids"],
+                    demotion_reasons=row_fields(decided)["demotion_reasons"],
                     matched=census,
                     matched_by=_matched_by_of(matches),
                     signals=CallSignals.from_payload(payload),
