@@ -41,6 +41,16 @@ class ConfigError(ValueError):
 
 
 @dataclass(frozen=True)
+class HoldoutExperiment:
+    id: str
+    scars: frozenset[int]
+    share: float  # fraction withheld
+    assign: str
+    prereg_sha256: str
+    enabled: bool
+
+
+@dataclass(frozen=True)
 class Config:
     org: str | None = None
     signed_from: int | None = None
@@ -61,13 +71,12 @@ class Config:
     # report threshold would stop a repository from promoting. Lint reports
     # each one as an error. Signing keys still raise.
     problems: tuple[str, ...] = ()
+    holdout: tuple[HoldoutExperiment, ...] = ()
 
     def observed_scar_ids(self) -> frozenset[int]:
-        """THE one answer to "which scars are observed" (#550): the scars whose
-        near misses are captured. Today only `near_miss.scars`; the holdout
-        slice adds every enabled experiment's scars HERE, so no caller ever
-        unions two sources. Empty means capture is off."""
-        return self.near_miss_scars or frozenset()
+        """Capture near misses for explicit opt-ins and both arms of each study."""
+        explicit = self.near_miss_scars or frozenset()
+        return explicit.union(*(e.scars for e in self.holdout if e.enabled))
 
 
 def load(scars_dir: Path) -> Config:
@@ -115,17 +124,18 @@ def load(scars_dir: Path) -> Config:
                             "whole number of 0 or more (0 turns it off)")
     near_miss_scars: frozenset[int] | None = None
     if "near_miss" in raw:
-        near_miss_scars = _near_miss_scars(raw["near_miss"])
+        near_miss_scars = _scar_ids(raw["near_miss"])
         if near_miss_scars is None:
             problems.append(f"{CONFIG_NAME}: near_miss must be an object with a `scars` "
                             "list of scar ids (whole numbers of 1 or more)")
+    holdout = _holdout(raw.get("experiments", {}), problems)
     return Config(org=org, signed_from=signed_from, pre_signing=pre_signing,
                   candidate_review_after_matches=candidate_review,
-                  near_miss_scars=near_miss_scars,
+                  near_miss_scars=near_miss_scars, holdout=holdout,
                   problems=tuple(problems))
 
 
-def _near_miss_scars(value) -> frozenset[int] | None:
+def _scar_ids(value) -> frozenset[int] | None:
     """The ids in `{"scars": [...]}`, or None when the value is unusable. Never
     raises: this is a preference key. `bool` is an int in Python and `true` is
     not a scar id. Duplicates are harmless and collapse into the set."""
@@ -135,6 +145,74 @@ def _near_miss_scars(value) -> frozenset[int] | None:
     if any(type(i) is not int or i < 1 for i in ids):
         return None
     return frozenset(ids)
+
+
+def valid_experiment_id(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", value) is not None
+
+
+def valid_share(value) -> bool:
+    return type(value) in (int, float) and 0 < value < 1
+
+
+def valid_prereg_sha256(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _holdout(experiments, problems: list[str]) -> tuple[HoldoutExperiment, ...]:
+    """Keep unrelated studies usable, but reject *all* sides of a conflict.
+
+    Check declared ids and enabled claims before filtering malformed entries.
+    Otherwise fixing a typo in a pin could silently change which study wins.
+    """
+    if not isinstance(experiments, dict):
+        problems.append(f"{CONFIG_NAME}: experiments must be an object")
+        return ()
+    entries = experiments.get("holdout", [])
+    location = f"{CONFIG_NAME}: experiments.holdout"
+    if not isinstance(entries, list):
+        problems.append(f"{location} must be a list")
+        return ()
+    owners: dict[str, int] = {}
+    conflicts: set[int] = set()
+    parsed = {}
+
+    def claim(key: str, index: int) -> None:
+        first = owners.setdefault(key, index)
+        if first != index:
+            conflicts.update((first, index))
+            problems.append(f"{location}[{index}] conflicts with [{first}] on {key}")
+
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            problems.append(f"{location}[{i}] must be an object")
+            continue
+        name = entry.get("id")
+        scars = _scar_ids(entry)
+        enabled = entry.get("enabled")
+        if valid_experiment_id(name):
+            claim(f"id {name}", i)
+        if enabled is True and scars:
+            for sid in sorted(scars):
+                claim(f"scar {sid}", i)
+        if not valid_experiment_id(name):
+            problem = "id must match [a-z0-9][a-z0-9._-]{0,63}"
+        elif not scars:
+            problem = "scars must be a nonempty list of positive integers"
+        elif not valid_share(entry.get("share")):
+            problem = "share must be a number strictly between 0 and 1"
+        elif entry.get("assign") != "v1":
+            problem = 'assign must be "v1"'
+        elif not valid_prereg_sha256(entry.get("prereg_sha256")):
+            problem = "prereg_sha256 must be 64 lowercase hex digits"
+        elif type(enabled) is not bool:
+            problem = "enabled must be a boolean"
+        else:
+            parsed[i] = HoldoutExperiment(name, scars, entry["share"], entry["assign"],
+                                          entry["prereg_sha256"], enabled)
+            continue
+        problems.append(f"{location}[{i}]: {problem}")
+    return tuple(e for i, e in parsed.items() if i not in conflicts)
 
 
 def signing_problem(cfg: Config, next_id: int) -> str | None:
