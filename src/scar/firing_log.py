@@ -217,11 +217,10 @@ def read_state_lines(path: Path, *, tail: int | None = None) -> list[bytes]:
     writes ``json.dumps`` defaults, so a raw U+2028 or U+0085 is data inside a
     row, not a row boundary. Blank lines are lines.
 
-    ``tail`` keeps only the newest N lines by reading blocks from the END of
-    the file: the window starts just after the ``tail + 1``-th newline from the
-    end, a line boundary that holds at least ``tail`` whole lines. ``tail=0``
-    is ``[]`` (never ``lines[-0:]``), a negative ``tail`` is a caller bug and
-    raises ``ValueError``.
+    ``tail`` keeps only the newest N lines by reading blocks backwards. The
+    Nth newline from the end marks the start of the window, skipping the
+    optional final newline that terminates the last row. ``tail=0`` returns
+    ``[]`` and a negative ``tail`` raises ``ValueError``.
 
     Raises ``OSError`` only when the file cannot be opened or read (missing,
     a directory, permissions). Callers decide what that means.
@@ -232,22 +231,22 @@ def read_state_lines(path: Path, *, tail: int | None = None) -> list[bytes]:
         if tail == 0:
             return []
         if tail is None:
-            data, start = f.read(), 0
+            data = f.read()
         else:
             pos = f.seek(0, 2)
-            data, start = b"", 0
-            while pos > 0:
+            blocks = []
+            remaining = tail
+            while pos > 0 and remaining > 0:
                 step = min(_TAIL_BLOCK, pos)
                 pos -= step
                 f.seek(pos)
-                data = f.read(step) + data
-                if data.count(b"\n") > tail:
-                    start = len(data)
-                    for _ in range(tail + 1):
-                        start = data.rfind(b"\n", 0, start)
-                    start += 1
-                    break
-    lines = data[start:].split(b"\n")
+                block = f.read(step)
+                if not blocks and block.endswith(b"\n"):
+                    remaining += 1  # the terminator does not start another row
+                remaining -= block.count(b"\n")
+                blocks.append(block)
+            data = b"".join(reversed(blocks))
+    lines = data.split(b"\n")
     if lines and lines[-1] == b"":
         lines.pop()  # the final newline ends a line, it does not start one
     if tail is not None:
@@ -266,7 +265,8 @@ def read_candidate_activity(path: Path) -> list[dict]:
 
 
 
-def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict]:
+def read_firing_log_records(path: Path, *, tail: int | None = None,
+                            strict: bool = False) -> list[dict]:
     """Every well-formed dict record in the firing log, oldest first.
 
     Lines that are blank, undecodable, unparseable, or parse to a non-dict are
@@ -275,9 +275,9 @@ def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict
     consumes one of the N slots exactly as it counts toward
     ``gc.truncate_firing_log``'s total. Only the tail is read from disk.
 
-    Never raises on log content or on an unreadable log: a missing file and a
-    directory in its place read as "no records". That is required, not merely
-    tidy, because one caller runs inside the fail-open precheck path.
+    A missing log always reads as "no records". Other ``OSError``s also read
+    as "no records" by default so precheck can fail open. Pass ``strict=True``
+    to report those errors to the caller. Malformed lines are still skipped.
 
     A negative ``tail`` IS refused, because it is a caller bug rather than a
     data condition: ``lines[-(-1):]`` silently returns the OLDEST rows, the
@@ -285,6 +285,10 @@ def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict
     """
     try:
         lines = read_state_lines(path, tail=tail)
+    except FileNotFoundError:
+        return []
     except OSError:
+        if strict:
+            raise
         return []
     return [rec for rec in _parse_lines(lines) if rec.get("kind") not in _NOT_FIRINGS]

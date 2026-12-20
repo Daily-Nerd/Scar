@@ -69,6 +69,22 @@ def test_missing_file_returns_empty(tmp_path):
     assert read_firing_log_records(tmp_path / "absent.jsonl") == []
 
 
+@pytest.mark.parametrize("tail", [None, 500])
+def test_strict_reader_distinguishes_an_absent_log_from_a_read_error(tmp_path, tail):
+    log = tmp_path / "firing-log.jsonl"
+    assert read_firing_log_records(log, tail=tail, strict=True) == []
+    log.mkdir()
+    with pytest.raises(OSError):
+        read_firing_log_records(log, tail=tail, strict=True)
+    assert read_firing_log_records(log, tail=tail) == []
+
+
+def test_strict_reader_still_skips_malformed_lines(tmp_path):
+    log = tmp_path / "firing-log.jsonl"
+    log.write_bytes(b'{"n":1}\n\xff\ntruncated\n[]\n{"n":2}')
+    assert read_firing_log_records(log, tail=500, strict=True) == [{"n": 1}, {"n": 2}]
+
+
 def test_tail_keeps_only_the_newest_lines(tmp_path):
     """The tail cap is line-count based and applied BEFORE parsing, so a
     malformed line still consumes one of the N slots (it counts toward the
@@ -236,15 +252,9 @@ def test_tail_read_matches_when_one_line_is_longer_than_the_block(tmp_path):
         assert read_firing_log_records(log, tail=tail) == _oracle(log, tail)
 
 
-def test_tail_read_does_not_read_the_whole_file(tmp_path, monkeypatch):
-    """The point of the change: the bytes read are bounded by the tail, not
-    by the size of the log. 20,000 rows is about a megabyte."""
-    log = tmp_path / "firing-log.jsonl"
-    _write(log, [json.dumps({"n": i, "pad": "p" * 40}) for i in range(20_000)])
-    size = log.stat().st_size
-    assert size > 1_000_000
-
-    consumed = []
+def _limit_log_reads(monkeypatch, log, byte_limit):
+    """Fail as soon as the reader crosses the budget, even with one-byte blocks."""
+    consumed = 0
     real_open = Path.open
 
     def counting_open(self, *args, **kwargs):
@@ -254,8 +264,10 @@ def test_tail_read_does_not_read_the_whole_file(tmp_path, monkeypatch):
         real_read = f.read
 
         def counted_read(n=-1):
+            nonlocal consumed
             data = real_read(n)
-            consumed.append(len(data))
+            consumed += len(data)
+            assert consumed <= byte_limit
             return data
 
         class Spy:
@@ -275,10 +287,32 @@ def test_tail_read_does_not_read_the_whole_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "open", counting_open)
 
+
+def test_tail_read_does_not_read_the_whole_file(tmp_path, monkeypatch):
+    """The point of the change: the bytes read are bounded by the tail, not
+    by the size of the log. 20,000 rows is about a megabyte."""
+    log = tmp_path / "firing-log.jsonl"
+    _write(log, [json.dumps({"n": i, "pad": "p" * 40}) for i in range(20_000)])
+    assert log.stat().st_size > 1_000_000
+    _limit_log_reads(monkeypatch, log, 128 * 1024)
     records = read_firing_log_records(log, tail=3)
 
     assert [r["n"] for r in records] == [19_997, 19_998, 19_999]
-    assert sum(consumed) <= 128 * 1024, (sum(consumed), size)
+
+
+@pytest.mark.parametrize("ending", [b"", b"\n"])
+@pytest.mark.parametrize("block", [1, 11, 64 * 1024])
+def test_tail_stops_at_the_start_of_the_requested_rows(tmp_path, monkeypatch, ending, block):
+    """An unterminated last row still counts toward the 500-line window."""
+    monkeypatch.setattr(firing_log, "_TAIL_BLOCK", block)
+    log = tmp_path / "firing-log.jsonl"
+    rows = [{"n": i} for i in range(500)]
+    suffix = b"\n".join(json.dumps(row).encode() for row in rows) + ending
+    log.write_bytes(b'{"pad":"' + b"x" * 1_000_000 + b'"}\n' + suffix)
+    # One extra byte for the preceding newline, plus at most block - 1 bytes
+    # of the long row in the block that contains that newline.
+    _limit_log_reads(monkeypatch, log, len(suffix) + block)
+    assert read_firing_log_records(log, tail=500) == rows
 
 
 def test_tail_zero_reads_no_bytes_and_negative_tail_is_still_refused(tmp_path):

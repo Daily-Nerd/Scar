@@ -14,9 +14,9 @@ Rules, per function (module level counts as `<module>`):
      folded through `+` and f-strings, or `getattr` with a function name) and
      also performs a whole-file read (`read_text`, `read_bytes`, `readlines`,
      `open` in read mode) is an offender.
-* B  a read-mode `open` anywhere in src/scar is an offender unless listed: a
-     function that is handed a path (`def f(path)`) names no state log, so A
-     cannot see it, and B can.
+* B  a read-capable `open` (including update modes) anywhere in src/scar is
+     an offender unless listed. This covers functions handed a path
+     (`def f(path)`) that name no state log and therefore escape A.
 * C  the owner has a closed set of callers; a new one is named here, with a
      reason a reviewer accepts.
 * D  importing a path function under another name hides it from A.
@@ -69,7 +69,9 @@ OWNER_CALLERS = {
 }
 
 READ_ATTRS = {"read_text", "read_bytes", "readlines"}
-WRITE_MODE_CHARS = set("wax+")
+# Only a known write-only mode is exempt. Every '+' mode permits reads.
+WRITE_ONLY_MODES = {mode for action in "wax" for kind in ("", "b", "t")
+                    for mode in (action + kind, kind + action)}
 HOLE = "\x00"
 
 
@@ -132,24 +134,40 @@ def _names_a_state_log(nodes, docs):
     return False
 
 
+def _is_function(node, name, *modules):
+    """A bare name or a function on one of the given modules."""
+    return (isinstance(node, ast.Name) and node.id == name) or (
+        isinstance(node, ast.Attribute) and node.attr == name
+        and isinstance(node.value, ast.Name) and node.value.id in modules)
+
+
 def _is_read_open(call: ast.Call) -> bool:
     f = call.func
-    is_open = (isinstance(f, ast.Name) and f.id == "open") or (
-        isinstance(f, ast.Attribute) and f.attr == "open")
-    if not is_open or (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
-                       and f.value.id == "os"):  # os.open(path, flags) is not the builtin
+    if _is_function(f, "open", "builtins", "io"):
+        pos = 1  # open(path, mode)
+    elif isinstance(f, ast.Attribute) and f.attr == "open":
+        if isinstance(f.value, ast.Name) and f.value.id == "os":
+            return False  # os.open(path, flags)
+        pos = 0  # path.open(mode)
+    else:
         return False
-    mode = None
-    pos = 1 if isinstance(f, ast.Name) else 0  # open(path, mode) vs path.open(mode)
-    if len(call.args) > pos:
-        mode = call.args[pos]
+    mode = call.args[pos] if len(call.args) > pos else None
     for kw in call.keywords:
         if kw.arg == "mode":
             mode = kw.value
-    if mode is None:
-        return True
-    text = _fold(mode)
-    return text is None or not (set(text) & WRITE_MODE_CHARS)
+    return _fold(mode) not in WRITE_ONLY_MODES
+
+
+def _uses_owner(nodes):
+    for n in nodes:
+        if isinstance(n, ast.Name) and n.id == OWNER_FN:
+            return True
+        if isinstance(n, ast.Attribute) and n.attr == OWNER_FN:
+            return True
+        if (isinstance(n, ast.Call) and _is_function(n.func, "getattr", "builtins")
+                and len(n.args) >= 2 and _fold(n.args[1]) == OWNER_FN):
+            return True
+    return False
 
 
 def _reads_whole_file(nodes):
@@ -184,11 +202,7 @@ def violations(source: str, module: str) -> list[str]:
         if key in OWNER_CALLERS and _reads_whole_file(nodes):
             found.append(f"{module}:{scope} is a listed caller of {OWNER_FN} and still "
                          f"reads a whole file itself (G)")
-        uses_owner = any(
-            (isinstance(n, ast.Name) and n.id == OWNER_FN)
-            or (isinstance(n, ast.Attribute) and n.attr == OWNER_FN)
-            for n in nodes)
-        if uses_owner and key not in OWNER_CALLERS and not (
+        if _uses_owner(nodes) and key not in OWNER_CALLERS and not (
                 module == OWNER and scope == OWNER_FN):
             found.append(f"{module}:{scope} calls {OWNER_FN} and is not a listed caller (C)")
     return found
@@ -226,9 +240,7 @@ def test_the_allow_lists_hold_no_stale_entry():
         assert _names_a_state_log(nodes, set()) and _reads_whole_file(nodes), (module, scope)
     for (module, scope), _why in OWNER_CALLERS.items():
         nodes = _scopes(ast.parse(modules[module]))[scope]
-        assert any((isinstance(n, ast.Name) and n.id == OWNER_FN)
-                   or (isinstance(n, ast.Attribute) and n.attr == OWNER_FN)
-                   for n in nodes), (module, scope)
+        assert _uses_owner(nodes), (module, scope)
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +264,20 @@ MUTATIONS = {
         "def f():\n    with open(candidate_activity_path()) as fh:\n        return fh.read()\n", "A"),
     "path.open() with an explicit read mode": (
         "def f():\n    return near_miss_path().open('r').readlines()\n", "A"),
+    "open for reading and updating": (
+        "def f():\n    return open(firing_log_path(), 'r+').read()\n", "A"),
+    "path.open for binary updating": (
+        "def f():\n    return near_miss_path().open('rb+').read()\n", "A"),
+    "write and update by keyword": (
+        "def f(p):\n    return open(p, mode='w+b').read()\n", "B"),
+    "append and update": (
+        "def f(p):\n    return p.open('a+').read()\n", "B"),
+    "exclusive create and update": (
+        "def f(p):\n    return open(p, 'x' + '+').read()\n", "B"),
+    "io.open takes a file before the update mode": (
+        "def f():\n    return io.open('data', 'a+b').read()\n", "B"),
+    "a partially dynamic mode can include an update flag": (
+        "def f(p, suffix):\n    return p.open(f'a{suffix}').read()\n", "B"),
     "a mode that is not a literal": (
         "def f(m):\n    return malformed_payloads_path().open(m).read()\n", "A"),
     "getattr with the function name": (
@@ -274,6 +300,12 @@ MUTATIONS = {
         "def g(p):\n    return b'\\n'.join(read_state_lines(p)).decode()\n", "C"),
     "a new caller through the module": (
         "def g(p):\n    return firing_log.read_state_lines(p)\n", "C"),
+    "a new caller through getattr": (
+        "def g():\n    return getattr(firing_log, 'read_state_lines')(near_miss_path())\n", "C"),
+    "a new caller through a folded getattr name": (
+        "def g(p):\n    return getattr(firing_log, 'read_state_' + 'lines')(p)\n", "C"),
+    "a new caller through builtins.getattr": (
+        "def g(p):\n    return builtins.getattr(firing_log, 'read_state_lines')(p)\n", "C"),
     "a path function imported under another name": (
         "from .hooks import firing_log_path as flp\n", "D"),
     "the owner imported under another name": (
@@ -283,6 +315,18 @@ MUTATIONS = {
 CLEAN = {
     "writing a state log": (
         "def f():\n    with open(firing_log_path(), 'a') as fh:\n        fh.write('x')\n"),
+    "appending through io.open": (
+        "def f():\n    return io.open(near_miss_path(), 'ab')\n"),
+    "writing through the qualified builtin": (
+        "def f(p):\n    return builtins.open(p, 'wt')\n"),
+    "exclusive creation through path.open": (
+        "def f(p):\n    return p.open('xb')\n"),
+    "low-level os.open uses flags": (
+        "def f(p):\n    return os.open(p, os.O_WRONLY)\n"),
+    "the owner name in prose or a getattr default": (
+        "def f(o):\n    return getattr(o, 'label', 'read_state_lines')\n"),
+    "a method named getattr": (
+        "def f(o):\n    return o.getattr(o, 'read_state_lines')\n"),
     "writing a state log with write_text": (
         "def f():\n    firing_log_path().write_text('x')\n"),
     "reading through the reader": (
