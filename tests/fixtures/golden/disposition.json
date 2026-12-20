@@ -29,7 +29,8 @@
           2
         ],
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -63,7 +64,8 @@
           2
         ],
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -125,7 +127,8 @@
           5
         ],
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -170,7 +173,8 @@
           2
         ],
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -226,7 +230,8 @@
           3
         ],
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -269,7 +274,8 @@
           3
         ],
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -334,7 +340,8 @@
           3
         ],
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -394,7 +401,8 @@
           5
         ],
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -450,7 +458,8 @@
           3
         ],
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -507,7 +516,8 @@
           3
         ],
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -552,7 +562,8 @@
           2
         ],
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -586,7 +597,8 @@
           2
         ],
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -648,7 +660,8 @@
           5
         ],
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -693,7 +706,8 @@
           2
         ],
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -749,7 +763,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -792,7 +807,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -861,7 +877,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -909,7 +926,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -946,7 +964,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -979,7 +998,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/docs/d.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -1015,7 +1035,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/ledger/c.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1080,7 +1101,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -1113,7 +1135,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/billing/b.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -1156,7 +1179,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       },
       {
         "absent_keys": [
@@ -1193,7 +1217,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/billing/b.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1258,7 +1283,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1314,7 +1340,8 @@
         ],
         "session_key": "c27566fdc8ccad35aa5f5225ce7dcc2c4ff87f2f71b10b1de02a7f6bd9b4d3a5",
         "target": "<REPO>/payments/a.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1370,7 +1397,8 @@
           3
         ],
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1541,7 +1569,10 @@
           "verdicts_unplaceable": 0,
           "verdicts_unresolved": 0,
           "violation_evidence_summarized": 0,
-          "violation_evidence_unknown": 1
+          "violation_evidence_unknown": 1,
+          "violation_origin": {
+            "per_scar": []
+          }
         }
       }
     ]
@@ -1579,7 +1610,8 @@
         ],
         "session_key": "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2",
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1636,7 +1668,8 @@
         ],
         "session_key": "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2",
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1683,7 +1716,8 @@
         ],
         "session_key": "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2",
         "target": "uv sync",
-        "verdict_expected": false
+        "verdict_expected": false,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1741,7 +1775,8 @@
         ],
         "session_key": "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2",
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1805,7 +1840,8 @@
         ],
         "session_key": "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2",
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [
@@ -1883,7 +1919,8 @@
         ],
         "session_key": "81da50cfd22a18d2ee2041103c4f559f0f8b610c7f956d70a4659b92b4a7cab2",
         "target": "<REPO>/payments/retry.py",
-        "verdict_expected": true
+        "verdict_expected": true,
+        "violation_origin": {}
       }
     ],
     "steps": [

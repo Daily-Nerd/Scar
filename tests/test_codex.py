@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from scar import clock, firing_log
+from scar import clock, codex, firing_log
 from scar.cli import main
 from scar.codex import PatchTarget, parse_apply_patch
 from scar.store import init_scars
@@ -99,10 +99,10 @@ def test_parse_apply_patch_covers_add_update_move_delete_and_multiple_files():
 *** Delete File: payments/gone.py
 *** End Patch"""
     assert parse_apply_patch(patch) == [
-        PatchTarget("payments/new.py", "time.sleep(7)"),
-        PatchTarget("payments/old.py", "time.sleep(3)"),
-        PatchTarget("payments/moved.py", "time.sleep(3)"),
-        PatchTarget("payments/gone.py", ""),
+        PatchTarget("payments/new.py", "time.sleep(7)", written="time.sleep(7)", new_file=True),
+        PatchTarget("payments/old.py", "time.sleep(3)", written=None),
+        PatchTarget("payments/moved.py", "time.sleep(3)", written="time.sleep(3)"),
+        PatchTarget("payments/gone.py", "", written=None),
     ]
 
 
@@ -144,6 +144,7 @@ def test_codex_pretool_injects_once_across_multiple_files(
         # therefore be recorded as violated. Always present, even when empty —
         # `[]` is "none armed", a MISSING key is "row predates the field".
         "armed_ids": [1],
+        "violation_origin": {},
         # #277: this row's writer can also RESOLVE the expectation. armed_ids
         # alone says a verdict is owed; this says one is actually coming, so a
         # row that predates the mechanism is unplaceable rather than unresolved.
@@ -233,6 +234,7 @@ def test_codex_zero_hit_row_carries_an_all_zero_census(repo, monkeypatch, capsys
     assert main(["hook", "codex-pretool"]) == 0
     rec = json.loads((repo / "state" / "firing-log.jsonl").read_text().strip())
     assert rec["scar_ids"] == []
+    assert rec["violation_origin"] == {}
     assert rec["matched"] == {"total": 0, "content": 0, "path_only": 0}
 
 
@@ -307,6 +309,7 @@ def test_codex_pretool_command_uses_codex_runtime_and_edit_id(
     record = json.loads((repo / "state" / "firing-log.jsonl").read_text())
     assert record["runtime"] == "codex"
     assert record["edit_id"] == "exec-command-1"
+    assert record["violation_origin"] == {}
 
 
 def test_codex_pretool_preserves_global_three_scar_budget(
@@ -349,6 +352,8 @@ def test_codex_posttool_emits_advisory_violation_and_correlates_log(
     assert record["runtime"] == "codex"
     assert record["edit_id"] == "exec-post-1"
     assert record["violation_ids"] == [1]
+    assert type(record["violation_origin_version"]) is int
+    assert record["violation_origin_version"] == 1
 
 
 SUCCESS = ("Exit code: 0\nOutput:\nSuccess. Updated the following files:\n"
@@ -360,6 +365,154 @@ def rows(repo):
     if not path.exists():
         return []
     return [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+
+
+# --- origin of the additions in an apply_patch (#561) ----------------------
+
+@pytest.mark.parametrize("directive,prior,expected", [
+    ("Update File: payments/a.py\n@@\n-old", b"time.sleep(3)\nold", "inherited"),
+    ("Update File: payments/a.py\n@@\n-old", b"time.sleep(8)\nold", "introduced"),
+    ("Update File: payments/a.py\n@@", None, "introduced"),
+    ("Update File: payments/a.py\n@@", b"\xff", "unknown"),
+    # A replay can find a file on disk even for an explicit Add (#17).
+    ("Add File: payments/a.py", b"time.sleep(3)", "introduced"),
+    ("Update File: old.py\n*** Move to: payments/a.py\n@@", b"time.sleep(3)", "inherited"),
+    ("Update File: old.py\n*** Move to: payments/a.py\n@@", None, "introduced"),
+], ids=["prior-outside-hunk", "new-match", "missing", "unreadable", "add",
+        "move-existing", "move-new"])
+def test_codex_origin_uses_the_written_target_at_pretool(
+        repo, monkeypatch, capsys, directive, prior, expected):
+    target = repo / "payments/a.py"
+    if prior is not None:
+        target.write_bytes(prior)
+    if "*** Move to:" in directive:
+        (repo / "old.py").write_text("time.sleep(8)" if prior else "time.sleep(3)")
+    patch = f"*** Begin Patch\n*** {directive}\n+time.sleep(3)  # sentinel\n*** End Patch"
+    feed(monkeypatch, codex_patch(repo, patch))
+    assert main(["hook", "codex-pretool"]) == 0
+    assert out_json(capsys)
+    (row,) = rows(repo)
+    assert row["target"] == str(target)
+    assert row["violation_origin"] == {"1": expected}
+    assert "sentinel" not in json.dumps(row)
+
+
+@pytest.fixture
+def origin_calls(monkeypatch):
+    calls = []
+
+    def capture(store, firing, rel_path, hits, written, tool_name, *, new_file=False):
+        calls.append((rel_path, [s.id for s in hits], written, tool_name, new_file))
+        return {str(s.id): "introduced" for s in hits}
+
+    monkeypatch.setattr(codex, "_edit_origins", capture, raising=False)
+    return calls
+
+
+def test_codex_origin_skips_move_sources_and_deletes_but_keeps_their_firings(
+        repo, monkeypatch, capsys, origin_calls):
+    for sid, directory in [(3, "dest"), (4, "gone")]:
+        (repo / ".scars" / f"{sid:04d}-{directory}.fence.md").write_text(
+            FENCE.replace("id: 1", f"id: {sid}").replace("payments/", directory + "/"))
+    patch = """*** Begin Patch
+*** Update File: payments/old.py
+*** Move to: dest/new.py
+@@
+-time.sleep(7)
++time.sleep(3)
+*** Delete File: gone/obsolete.py
+*** End Patch"""
+    feed(monkeypatch, codex_patch(repo, patch))
+    assert main(["hook", "codex-pretool"]) == 0
+    assert out_json(capsys)
+    assert origin_calls == [("dest/new.py", [3], "time.sleep(3)", "apply_patch", False)]
+    logged = rows(repo)
+    assert len(logged) == 3
+    assert {r["target"]: r["violation_origin"] for r in logged} == {
+        str(repo / "payments/old.py"): {},
+        str(repo / "dest/new.py"): {"3": "introduced"},
+        str(repo / "gone/obsolete.py"): {},
+    }
+
+
+def test_codex_origin_merges_only_writes_for_the_same_resolved_path(
+        repo, monkeypatch, capsys, origin_calls):
+    patch = f"""*** Begin Patch
+*** Update File: payments/a.py
+*** Move to: other.py
+@@
++time.sleep(3)
+*** Add File: payments/a.py
++time.sleep(4)
+*** Update File: {repo / 'payments/a.py'}
+@@
+ context
+-unrelated()
++time.sleep(5)
+*** End Patch"""
+    feed(monkeypatch, codex_patch(repo, patch))
+    assert main(["hook", "codex-pretool"]) == 0
+    assert out_json(capsys)
+    assert origin_calls == [
+        ("payments/a.py", [1], "time.sleep(4)\ntime.sleep(5)", "apply_patch", True)]
+    (row,) = rows(repo)
+    assert row["violation_origin"] == {"1": "introduced"}
+
+
+def test_codex_origin_does_not_move_a_firing_to_the_destination(
+        repo, monkeypatch, capsys, origin_calls):
+    """When both names tie, ranking still selects the source for this scar."""
+    patch = """*** Begin Patch
+*** Update File: payments/old.py
+*** Move to: payments/new.py
+@@
++time.sleep(3)  # lower the sleep
+*** End Patch"""
+    feed(monkeypatch, codex_patch(repo, patch))
+    assert main(["hook", "codex-pretool"]) == 0
+    assert out_json(capsys)
+    (row,) = rows(repo)
+    assert row["target"] == str(repo / "payments/old.py")
+    assert row["matched_by"] == {"1": ["path", "content_pattern"]}
+    assert row["violation_origin"] == {}
+    assert origin_calls == []
+
+
+def test_codex_origin_only_on_the_selected_precheck_of_a_multi_file_patch(
+        repo, monkeypatch, capsys):
+    (repo / "payments/a.py").write_text("time.sleep(3)  # vendor")
+    (repo / "payments/b.py").write_text("time.sleep(8)  # vendor")
+    patch = """*** Begin Patch
+*** Update File: payments/a.py
+@@
+-time.sleep(3)  # vendor
++time.sleep(3)  # note
+*** Update File: payments/b.py
+@@
+-time.sleep(8)  # vendor
++time.sleep(3)  # note
+*** End Patch"""
+    feed(monkeypatch, codex_patch(repo, patch))
+    assert main(["hook", "codex-pretool"]) == 0
+    assert out_json(capsys)
+    feed(monkeypatch, codex_patch(repo, patch, SUCCESS))
+    assert main(["hook", "codex-posttool"]) == 0
+    assert out_json(capsys)
+    pre, first, second = rows(repo)
+    assert pre["target"] == first["target"] == str(repo / "payments/a.py")
+    assert second["target"] == str(repo / "payments/b.py")
+    assert pre["edit_id"] == first["edit_id"] == second["edit_id"]
+    assert pre["violation_origin"] == {"1": "inherited"}
+    for verdict in (first, second):
+        assert verdict["violation_ids"] == [1]
+        assert verdict["violation_origin_version"] == 1
+        assert "violation_origin" not in verdict
+    assert main(["stats", "--json"]) == 0
+    report = out_json(capsys)
+    assert report["compliance"]["V"] == 1
+    assert report["violation_origin"]["per_scar"] == [
+        {"repo": str(repo.resolve()), "id": 1, "introduced": 0,
+         "inherited": 1, "unknown": 0, "unjoined": 1}]
 
 
 # --- the clean verdict (#293) ---------------------------------------------
@@ -378,6 +531,7 @@ def test_codex_posttool_records_a_verdict_on_a_clean_edit(
     logged = rows(repo)
     assert len(logged) == 1
     assert logged[0]["verdict_observed"] is True
+    assert logged[0]["violation_origin_version"] == 1
     assert logged[0]["violation_ids"] == []
     assert logged[0]["verdict_armed_ids"] == [1]
     assert logged[0]["runtime"] == "codex"

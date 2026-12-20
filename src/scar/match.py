@@ -259,9 +259,13 @@ def _read_source(abs_path: str, *, before_edit: bool = False) -> str | None:
     if not stat.S_ISREG(info.st_mode):
         return None
     try:
-        with Path(abs_path).open(encoding="utf-8") as stream:
-            return stream.read(MAX_ANCHOR_SCAN)
-    except (OSError, UnicodeDecodeError):
+        # Preserve CRLF. The decoder may read ahead, so reject bad bytes
+        # only if they occur inside the returned sample.
+        with Path(abs_path).open(encoding="utf-8", newline="", errors="surrogateescape") as stream:
+            sample = stream.read(MAX_ANCHOR_SCAN)
+        sample.encode("utf-8")  # strict validation of the sampled characters
+        return sample
+    except (OSError, UnicodeError):
         return None
 
 
@@ -627,8 +631,8 @@ def _armed_candidates(firing: list, root: Path, rel_path: str):
     on rel_path: armed with a violation regex, not the scar's own file, and
     anchored here.
 
-    ONE definition with two consumers, the violation matcher below and the
-    verdict-expectation check (#277). Kept shared on purpose: if the two ever
+    Shared by the matcher, origin classification and the verdict-expectation
+    check (#277). Kept shared on purpose: if the matcher and expectation ever
     disagreed, the tool would either expect a verdict for a scar the matcher
     never evaluates (an expectation that can never resolve) or evaluate one it
     never expected (a violation with no matching expectation).
@@ -666,14 +670,23 @@ def violation_origins(firing: list, root: Path, rel_path: str, written: str,
     empty string for a new file. None means the host cannot tell us."""
     if not ids:
         return {}
-    selected = [(path, scar) for path, scar in firing if scar.id in ids]
-    origins = {}
+    # Even checking eligibility can read source for a symbol anchor.
+    selected = [(path, scar) for path, scar in firing
+                if scar.id in ids and scar.violation
+                and _violation_details(scar.violation, written) is not None]
+    rules: dict[str, str | None] = {}
     for scar, _ in _armed_candidates(selected, root, rel_path):
-        if _violation_details(scar.violation, written) is None:
+        # Two promoted files can share an id. A log key cannot distinguish
+        # them, so leave this verdict unjoined instead of picking a winner.
+        key = str(scar.id)
+        rules[key] = scar.violation if key not in rules else None
+    origins = {}
+    for key, pattern in rules.items():
+        if pattern is None:
             continue
         if isinstance(prior_source, Path):
             prior_source = _read_source(str(prior_source), before_edit=True)
-        origins[str(scar.id)] = classify_origin(scar.violation, written, prior_source)
+        origins[key] = classify_origin(pattern, written, prior_source)
     return origins
 
 

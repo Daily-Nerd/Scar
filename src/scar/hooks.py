@@ -26,7 +26,8 @@ from .atomic import atomic_write_text
 from .disposition import COMMAND, EDIT, dispose, render_inputs, row_fields
 from .firing_log import (append_candidate_activity, append_record, read_firing_log_records,
                          read_state_lines)
-from .match import (MatchCensus, armed_scar_ids, find_violations, rank_and_census_for_edit)
+from .match import (ORIGIN_SOURCE, MatchCensus, armed_scar_ids, find_violations,
+                    rank_and_census_for_edit, violation_origins)
 from .render import injection_context
 from .state import state_dir
 from .store import ScarStore
@@ -646,6 +647,62 @@ def _extract_edit_content(tool_input: dict) -> str:
     return " ".join(parts)
 
 
+def _origin_texts(tool_input: dict, tool_name: str) -> tuple[str | None, str | None]:
+    """Only supplied fields contribute to an exact match. The ranking
+    buffer includes spaces for absent fields, which a regex can consume."""
+    if tool_name in ("MultiEdit", "pre_write_code"):
+        edits = tool_input.get("edits")
+        if isinstance(edits, list) and edits:
+            def joined(key: str) -> str | None:
+                if all(isinstance(e, dict) and isinstance(e.get(key), str) for e in edits):
+                    return " ".join(e[key] for e in edits)
+                return None  # a missing old_string makes the prior incomplete
+
+            return joined("new_string"), joined("old_string") if tool_name == "MultiEdit" else None
+        if tool_name == "MultiEdit":
+            return None, None
+    field = {"Write": "content", "Edit": "new_string", "NotebookEdit": "new_source"}.get(tool_name)
+    if not field:
+        # Some hosts provide only the payload. Without the tool name we
+        # cannot claim a prior, even when one written field is unambiguous.
+        fields = [k for k in ("content", "new_string", "new_source") if k in tool_input]
+        if len(fields) != 1:
+            return None, None
+        field = fields[0]
+    written = tool_input.get(field)
+    old_text = tool_input.get("old_string") if tool_name == "Edit" else None
+    return (written if isinstance(written, str) else None,
+            old_text if isinstance(old_text, str) else None)
+
+
+def _edit_origins(store: ScarStore, firing: list, rel_path: str, hits: list,
+                  edit: dict | str, tool_name: str, *,
+                  new_file: bool = False) -> dict[str, str]:
+    """One dispatch for the three hosts. A failure here must never lose the
+    firing or change what the host sees. The failure text could contain code."""
+    try:
+        ids = {s.id for s in hits if s.violation and s.id is not None}
+        if not ids:
+            return {}
+        written, old_text = _origin_texts(edit, tool_name) if isinstance(edit, dict) else (edit, None)
+        if written is None:
+            return {}
+        source = ORIGIN_SOURCE.get(tool_name)
+        prior: Path | str | None = None
+        if source == "disk":
+            prior = "" if new_file else store.root / rel_path
+        elif source == "old_string":
+            prior = old_text
+        # Two files can share an id. A rule outside the top-k must not
+        # borrow the identity of a shown one (#561).
+        shown = [(path, s) for path, s in firing if any(s is hit for hit in hits)]
+        return violation_origins(shown, store.root, rel_path, written, prior, ids)
+    except Exception as exc:
+        record_hook_failure("violation-origin", exc, store.root,
+                            message="could not classify an edit")
+        return {}
+
+
 def _emit(event: str, context: str) -> None:
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": event, "additionalContext": context}}))
@@ -679,6 +736,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
                 block_capable: bool = False,
                 matched: MatchCensus | None = None,
                 anchor_kind: str | None = None,
+                violation_origin: dict[str, str] | None = None,
                 matched_by: dict[str, list[str]] | None = None) -> dict | None:
     """Append one line to the firing log when precheck actually injects scars.
     Best-effort only: this is a hot path (#91) and must NEVER raise or delay
@@ -711,6 +769,8 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             # a MISSING key means "this row predates the field". Those are
             # different facts, and the second must never be read as the first.
             "armed_ids": [s.id for s in hits if getattr(s, "violation", "")],
+            # Empty includes commands and zero-hit edits. Older rows have no key.
+            "violation_origin": {},
             # Written by every version that can also RESOLVE the expectation.
             # See VERDICT_EXPECTED_KEY.
             VERDICT_EXPECTED_KEY: any(getattr(s, "violation", "") for s in hits),
@@ -736,6 +796,11 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             # fail in the direction that makes it look weaker.
             "block_capable": bool(block_capable),
         }
+        if isinstance(violation_origin, dict):
+            for sid in record["armed_ids"]:
+                label = violation_origin.get(str(sid))
+                if label in firing_log.VIOLATION_ORIGINS:
+                    record["violation_origin"][str(sid)] = label
         # Correlation key (#217), omitted rather than nulled when the harness
         # does not supply one, ts is second-resolution and cannot order a
         # same-second precheck/posttool pair on its own.
@@ -820,6 +885,7 @@ def _log_violation_firing(store: ScarStore, target: str, violations: list,
             "repo": str(store.root),
             "target": target,
             "violation_ids": [v.scar.id for v in violations],
+            "violation_origin_version": firing_log.VIOLATION_ORIGIN_VERSION,
             "violation_evidence": {str(violation.scar.id): violation.evidence
                                    for violation in violations},
             "count": len(violations),
@@ -971,7 +1037,12 @@ def precheck() -> int:
     if context:
         _emit("PreToolUse", context)
     if hits or _zero_hit_logging():
+        tool = payload.get("tool_name")
+        if not isinstance(tool, str):
+            tool = ""
+        origins = _edit_origins(store, firing, matches[0].path, hits, tool_input, tool) if hits else {}
         _log_firing(store, target, hits,
+                    violation_origin=origins,
                     demoted_ids=fields["demoted_ids"],
                     demotion_reasons=fields["demotion_reasons"],
                     matched=census,

@@ -15,6 +15,7 @@ from pathlib import Path
 from .disposition import EDIT, dispose, render_inputs, row_fields
 from .hooks import (
     CallSignals,
+    _edit_origins,
     _matched_by_of,
     _emit,
     _log_firing,
@@ -48,6 +49,20 @@ _MOVE = "*** Move to: "
 class PatchTarget:
     path: str
     added_content: str
+    # Ranking and verdicts see both ends of a move. Origin compares only
+    # additions written here. None means a delete or a move source.
+    written: str | None
+    new_file: bool = False
+
+
+def _merge_target(path: str, parts: list[PatchTarget]) -> PatchTarget:
+    """Combine repeated directives and, after resolution, aliases of one path."""
+    if len(parts) == 1 and parts[0].path == path:
+        return parts[0]
+    additions = "\n".join(p.added_content for p in parts if p.added_content)
+    writes = [p.written for p in parts if p.written is not None]
+    written = "\n".join(filter(None, writes)) if writes else None
+    return PatchTarget(path, additions, written, new_file=any(p.new_file for p in parts))
 
 
 def parse_apply_patch(command: str) -> list[PatchTarget]:
@@ -64,7 +79,7 @@ def parse_apply_patch(command: str) -> list[PatchTarget]:
     if len(lines) < 3 or lines[0] != _BEGIN or lines[-1] != _END:
         return []
 
-    targets: list[PatchTarget] = []
+    targets: dict[str, list[PatchTarget]] = {}
     kind: str | None = None
     path: str | None = None
     move_to: str | None = None
@@ -74,9 +89,11 @@ def parse_apply_patch(command: str) -> list[PatchTarget]:
         if path is None:
             return
         content = "\n".join(added)
-        targets.append(PatchTarget(path, content))
+        written = None if kind == "delete" or move_to is not None else content
+        targets.setdefault(path, []).append(
+            PatchTarget(path, content, written, new_file=kind == "add"))
         if move_to is not None:
-            targets.append(PatchTarget(move_to, content))
+            targets.setdefault(move_to, []).append(PatchTarget(move_to, content, content))
 
     for line in lines[1:-1]:
         directive = next(
@@ -115,41 +132,35 @@ def parse_apply_patch(command: str) -> list[PatchTarget]:
             return []
 
     flush()
-    if not targets:
-        return []
-
-    merged: dict[str, list[str]] = {}
-    for target in targets:
-        merged.setdefault(target.path, []).append(target.added_content)
-    return [PatchTarget(path, "\n".join(filter(None, contents)))
-            for path, contents in merged.items()]
+    return [_merge_target(path, parts) for path, parts in targets.items()]
 
 
-def _targets(payload: dict) -> tuple[ScarStore | None, list[tuple[Path, str]]]:
+def _targets(payload: dict) -> tuple[ScarStore | None, list[tuple[Path, str]],
+                                     dict[str, PatchTarget]]:
+    """The store, the usual matching inputs, and the writes by repo-relative path."""
     tool_input = payload.get("tool_input", {})
     parsed = parse_apply_patch(tool_input.get("command", ""))
     if not parsed:
-        return None, []
+        return None, [], {}
 
     cwd = Path(payload.get("cwd") or os.getcwd()).resolve()
     store = ScarStore.discover(cwd)
     if store is None:
-        return None, []
+        return None, [], {}
 
-    resolved: dict[Path, list[str]] = {}
+    resolved: dict[Path, list[PatchTarget]] = {}
     for target in parsed:
         candidate = Path(target.path)
         candidate = candidate if candidate.is_absolute() else cwd / candidate
         candidate = candidate.resolve()
         try:
-            candidate.relative_to(store.root)
+            rel = candidate.relative_to(store.root)
         except ValueError:
             continue
-        resolved.setdefault(candidate, []).append(target.added_content)
-    return store, [
-        (path, "\n".join(filter(None, contents)))
-        for path, contents in resolved.items()
-    ]
+        resolved.setdefault(rel, []).append(target)
+    by_path = {str(rel): _merge_target(str(rel), parts) for rel, parts in resolved.items()}
+    targets = [(store.root / rel, part.added_content) for rel, part in by_path.items()]
+    return store, targets, by_path
 
 
 def pretool() -> int:
@@ -162,7 +173,7 @@ def pretool() -> int:
     if tool_name != "apply_patch":
         return 0
 
-    store, targets = _targets(payload)
+    store, targets, writes = _targets(payload)
     if store is None or not targets:
         return 0
     firing, broken = store.scan()
@@ -203,7 +214,13 @@ def pretool() -> int:
     for rel_path, scars in by_path.items():
         target = str((store.root / rel_path).resolve())
         row_ids = [s.id for s in scars if s.id in demoted_ids]
+        part = writes.get(rel_path)
+        origins = {}
+        if part is not None and part.written is not None:
+            origins = _edit_origins(store, firing, rel_path, scars, part.written,
+                                    tool_name, new_file=part.new_file)
         _log_firing(store, target, scars,
+                    violation_origin=origins,
                     demoted_ids=row_ids,
                     demotion_reasons={str(i): reasons[str(i)] for i in row_ids
                                       if str(i) in reasons},
@@ -253,7 +270,7 @@ def posttool() -> int:
         return 0
     if not _tool_succeeded(payload.get("tool_response")):
         return 0
-    store, targets = _targets(payload)
+    store, targets, _ = _targets(payload)
     if store is None or not targets:
         return 0
     armed = armed_scar_ids_for_targets(store, targets)
