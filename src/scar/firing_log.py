@@ -144,9 +144,8 @@ def append_near_miss(record: dict) -> bool:
 
     The row is a closed set of fields (``NEAR_MISS_FIELDS``) and ``grade`` and
     ``command_class`` come from closed sets; anything else raises ``ValueError``
-    and nothing is written. ``firing_arm`` is absent until the holdout slice
-    assigns arms, and an absent key is DECLARED absent (``absent_keys``), never
-    written as a placeholder: a missing key is not a value.
+    and nothing is written. An unknown prior arm is declared absent in
+    ``absent_keys``. The value "none" requires a measured nonexperimental row.
 
     Returns False and writes and creates nothing under ``NO_STATE``. Any other
     failure raises, exactly as ``append_record`` does: the caller in hooks owns

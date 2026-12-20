@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from .disposition import EDIT, dispose, render_inputs, row_fields
+from .disposition import EDIT, dispose, render_inputs, row_fields, visible_matches
 from .hooks import (
     CallSignals,
     _edit_origins,
@@ -21,6 +21,7 @@ from .hooks import (
     _log_firing,
     _log_violation_firing,
     _precheck_command_payload,
+    arm_resolver,
     read_payload,
     record_candidate_matches,
     _recently_fired,
@@ -189,7 +190,10 @@ def pretool() -> int:
             recent_by_target[target] = _recently_fired(str(store.root), target)
         return match.scar.id is not None and match.scar.id in recent_by_target[target]
 
-    decided = dispose(matches, EDIT, already_shown=already_shown)
+    # Every target shares this call's session, edit id and context size.
+    signals = CallSignals.from_payload(payload, RUNTIME)
+    decided = dispose(matches, EDIT, already_shown=already_shown,
+                      arm_of=arm_resolver(store, signals))
     shown = render_inputs(decided, distinct_total)
     context = injection_context(shown.full, broken, store.scars_dir,
                                 demoted=shown.demoted,
@@ -197,37 +201,30 @@ def pretool() -> int:
     if context:
         _emit("PreToolUse", context)
 
-    fields = row_fields(decided)
-    demoted_ids = set(fields["demoted_ids"])
-    # #284: one row per path, so the reasons are sliced per row exactly
-    # the way demoted_ids is, and the two can never disagree about which
-    # ids a row carries.
-    reasons = fields["demotion_reasons"]
+    # Group before filtering. A file with only withheld matches still owns
+    # a precheck row and may be the only file with a qualifying origin.
     by_path: dict[str, list] = {}
-    matches_by_path: dict[str, list] = {}
-    for match in matches:
-        by_path.setdefault(match.path, []).append(match.scar)
-        matches_by_path.setdefault(match.path, []).append(match)
-    # #279/#310: read once per apply_patch; every per-path row below is
-    # the same call, so they share one id and one context size.
-    signals = CallSignals.from_payload(payload, RUNTIME)
-    for rel_path, scars in by_path.items():
+    for decision in decided:
+        by_path.setdefault(decision.match.path, []).append(decision)
+    for rel_path, decisions in by_path.items():
         target = str((store.root / rel_path).resolve())
-        row_ids = [s.id for s in scars if s.id in demoted_ids]
+        visible = visible_matches(decisions)
+        fields = row_fields(decisions)
         part = writes.get(rel_path)
         origins = {}
         if part is not None and part.written is not None:
-            origins = _edit_origins(store, firing, rel_path, scars, part.written,
+            rules = [d.match.scar for d in decisions]
+            origins = _edit_origins(store, firing, rel_path, rules, part.written,
                                     tool_name, new_file=part.new_file)
-        _log_firing(store, target, scars,
+        _log_firing(store, target, [m.scar for m in visible],
                     violation_origin=origins,
-                    demoted_ids=row_ids,
-                    demotion_reasons={str(i): reasons[str(i)] for i in row_ids
-                                      if str(i) in reasons},
+                    holdout=fields["holdout"],
+                    demoted_ids=fields["demoted_ids"],
+                    demotion_reasons=fields["demotion_reasons"],
                     # #286: THIS file's census, keyed the same way the
                     # rows are, so a row never carries another file's count.
                     matched=census.get(rel_path),
-                    matched_by=_matched_by_of(matches_by_path[rel_path]),
+                    matched_by=_matched_by_of(visible),
                     runtime=RUNTIME, signals=signals,
                     anchor_kind="edit")
     if not matches and _zero_hit_logging():

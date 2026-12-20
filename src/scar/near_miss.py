@@ -8,19 +8,40 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from . import clock
+from . import clock, firing_log
 from .disposition import COMMAND, EDIT
 from .match import MAX_ANCHOR_SCAN, _path_anchor_overlaps
 
 WINDOW_SECONDS = 30 * 60
 
 
+class RecentFiring(NamedTuple):
+    seconds: int
+    arm: str | None
+
+
+def _prior_arms(row: dict) -> dict[int, str | None]:
+    """A showing needs a shown id. A hidden match needs a valid assignment.
+    A known nonexperimental showing is distinct from missing evidence."""
+    ids = row.get("scar_ids")
+    if not isinstance(ids, list):
+        return {}
+    entries = firing_log.holdout_entries(row)
+    arms = {sid: None if entries is None else "none" for sid in ids if type(sid) is int}
+    for sid, entry in (entries or {}).items():
+        if sid in arms:
+            arms[sid] = "treated" if entry and entry["arm"] == "treated" else None
+        elif entry and entry["arm"] == "held_out":
+            arms[sid] = "held_out"
+    return arms
+
+
 def recent_firings(rows: list[dict], *, repo: str, session_key: str,
-                   edit_id: str | None, observed: frozenset[int], now: str) -> dict[int, int]:
-    """Seconds since the latest distinct reminder for each observed scar.
+                   edit_id: str | None, observed: frozenset[int], now: str) -> dict[int, RecentFiring]:
+    """Elapsed time and arm from the latest distinct event for each scar.
     A one-liner is a showing too. Armedness and post-tool verdicts answer a
     different question. A duplicate channel cannot restart the clock (#250)."""
-    ages: dict[int, int] = {}
+    recent: dict[int, RecentFiring] = {}
     seen: set[tuple[str, int]] = set()
     checked_at = clock.parse_timestamp(now)
     if checked_at is None:
@@ -31,25 +52,23 @@ def recent_firings(rows: list[dict], *, repo: str, session_key: str,
                 or row.get("anchor_kind") not in (EDIT, COMMAND)
                 or row.get("verdict_observed") or (edit_id and call == edit_id)):
             continue
-        ids = row.get("scar_ids")
-        if not isinstance(ids, list):
-            continue
         fired_at = clock.parse_timestamp(row.get("ts"))
         if fired_at is None or fired_at > checked_at:
             continue
         age = int((checked_at - fired_at).total_seconds())
-        for scar_id in ids:
-            if type(scar_id) is not int or scar_id not in observed:
+        for scar_id, arm in _prior_arms(row).items():
+            if scar_id not in observed:
                 continue
-            # This measures the first showing *in one call*, even when the
+            # This measures the first match *in one call*, even when the
             # next delivery has different targets or cooldown demotions.
             if isinstance(call, str) and call:
                 if (call, scar_id) in seen:
                     continue
                 seen.add((call, scar_id))
-            if age <= WINDOW_SECONDS:
-                ages[scar_id] = min(age, ages.get(scar_id, age))
-    return ages
+            # Records are in append order. A later distinct call wins ties.
+            if age <= WINDOW_SECONDS and (scar_id not in recent or age <= recent[scar_id].seconds):
+                recent[scar_id] = RecentFiring(age, arm)
+    return recent
 
 
 class CommandCheck(NamedTuple):

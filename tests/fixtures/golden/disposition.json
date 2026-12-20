@@ -13,6 +13,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -48,6 +49,7 @@
           "2": "cooldown"
         },
         "edit_id": "toolu-2",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -103,6 +105,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 5,
           "path_only": 0,
@@ -157,6 +160,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -209,6 +213,7 @@
           "3": "path-only"
         },
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -253,6 +258,7 @@
           "3": "path-only"
         },
         "edit_id": "toolu-2",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -319,6 +325,7 @@
           "3": "path-only"
         },
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -374,6 +381,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 5,
           "path_only": 0,
@@ -437,6 +445,7 @@
           "3": "path-only"
         },
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -496,6 +505,7 @@
           "3": "path-only"
         },
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 0,
           "path_only": 2,
@@ -546,6 +556,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -581,6 +592,7 @@
           "2": "cooldown"
         },
         "edit_id": "exec-2",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -636,6 +648,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 5,
           "path_only": 0,
@@ -690,6 +703,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -741,6 +755,7 @@
           "3": "path-only"
         },
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -785,6 +800,7 @@
           "3": "path-only"
         },
         "edit_id": "exec-2",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -849,6 +865,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 5,
           "path_only": 0,
@@ -908,6 +925,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -946,6 +964,7 @@
           "1": "cooldown"
         },
         "edit_id": "exec-2",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -980,6 +999,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "exec-2",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -1018,6 +1038,7 @@
           "6": "path-only"
         },
         "edit_id": "exec-2",
+        "holdout": {},
         "matched": {
           "content": 0,
           "path_only": 1,
@@ -1079,6 +1100,7 @@
           "3": "path-only"
         },
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -1117,6 +1139,7 @@
         "demoted_ids": [],
         "demotion_reasons": {},
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -1157,6 +1180,7 @@
           "3": "path-only"
         },
         "edit_id": "exec-2",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -1199,6 +1223,7 @@
           "5": "cooldown"
         },
         "edit_id": "exec-2",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -1261,6 +1286,7 @@
           "3": "path-only"
         },
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -1318,6 +1344,7 @@
           "3": "path-only"
         },
         "edit_id": "exec-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -1376,6 +1403,7 @@
           "3": "path-only"
         },
         "edit_id": "toolu-1",
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -1593,6 +1621,7 @@
         "count": 1,
         "demoted_ids": [],
         "demotion_reasons": {},
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -1643,6 +1672,7 @@
         "count": 3,
         "demoted_ids": [],
         "demotion_reasons": {},
+        "holdout": {},
         "matched": {
           "content": 5,
           "path_only": 0,
@@ -1699,6 +1729,7 @@
         "count": 1,
         "demoted_ids": [],
         "demotion_reasons": {},
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 0,
@@ -1757,6 +1788,7 @@
         "count": 1,
         "demoted_ids": [],
         "demotion_reasons": {},
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
@@ -1812,6 +1844,7 @@
         "count": 3,
         "demoted_ids": [],
         "demotion_reasons": {},
+        "holdout": {},
         "matched": {
           "content": 5,
           "path_only": 0,
@@ -1901,6 +1934,7 @@
         "count": 1,
         "demoted_ids": [],
         "demotion_reasons": {},
+        "holdout": {},
         "matched": {
           "content": 1,
           "path_only": 1,
