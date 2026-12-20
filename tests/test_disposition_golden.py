@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from scar import cascade
+from scar import cascade, firing_log
 from scar.cli import main
 from scar.store import init_scars
 
@@ -521,16 +521,20 @@ def _stats_rows(repo):
     ]
 
 
-def test_stats_json_on_a_fixture_log(repo, monkeypatch, capsys):
+@pytest.fixture
+def stats_run(repo, monkeypatch, capsys):
     _freeze_age(monkeypatch)
     state = repo / "state"
     state.mkdir(parents=True, exist_ok=True)
     with (state / "firing-log.jsonl").open("w", encoding="utf-8") as fh:
         for rec in _stats_rows(repo):
             fh.write(json.dumps(rec) + "\n")
-    r = Run(repo, monkeypatch, capsys)
-    r.call(["stats", "--json"])
-    obs = r.observed()
+    return Run(repo, monkeypatch, capsys)
+
+
+def test_stats_json_on_a_fixture_log(stats_run):
+    stats_run.call(["stats", "--json"])
+    obs = stats_run.observed()
     obs.pop("rows")  # the fixture log is an input here, not an output
     # Key ORDER of `stats --json` follows set iteration and changes with the
     # interpreter's hash seed, so the contract pinned is the parsed object.
@@ -539,17 +543,26 @@ def test_stats_json_on_a_fixture_log(repo, monkeypatch, capsys):
     check("stats_json", obs)
 
 
-def test_stats_human_reason_counts_on_a_fixture_log(repo, monkeypatch, capsys):
+def test_near_miss_preserves_stats_json_golden(stats_run):
+    assert firing_log.append_near_miss({
+        "ts": "2026-08-30T09:02:00", "repo": str(stats_run.repo), "scar_id": 1,
+        "session_key": "a" * 64, "grade": "area_check", "seconds_since_firing": 60,
+        "command_class": "search", "path_overlap_count": 1,
+    })
+    assert firing_log.read_near_misses(firing_log.near_miss_path())
+    assert stats_run.call(["stats", "--json"]) == 0
+    actual = json.loads(stats_run.steps[0]["stdout"])
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["stats_json"]["steps"][0]["stdout"]
+    # The 1a golden sorts keys. Compare the same bytes regardless of hash seed.
+    for key in ("compliance", "injection_rate"):
+        assert json.dumps(actual[key], sort_keys=True).encode() == (
+            json.dumps(golden[key], sort_keys=True).encode())
+
+
+def test_stats_human_reason_counts_on_a_fixture_log(stats_run):
     """The ~3133 reason-count output: the human report that counts path-only
     and cooldown demotions out of the same constants the hooks write."""
-    _freeze_age(monkeypatch)
-    state = repo / "state"
-    state.mkdir(parents=True, exist_ok=True)
-    with (state / "firing-log.jsonl").open("w", encoding="utf-8") as fh:
-        for rec in _stats_rows(repo):
-            fh.write(json.dumps(rec) + "\n")
-    r = Run(repo, monkeypatch, capsys)
-    r.call(["stats"])
-    obs = r.observed()
+    stats_run.call(["stats"])
+    obs = stats_run.observed()
     obs.pop("rows")
     check("stats_human", obs)

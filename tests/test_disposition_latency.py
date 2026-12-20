@@ -1,17 +1,18 @@
-"""Latency of the two push hooks around the disposition refactor (#545).
+"""Latency of the two push hooks (#545) and Bash near-miss capture (#550).
 Reported, not a CI gate.
 
-Run with `uv run pytest tests/test_disposition_latency.py -s` on `main` and on
-the branch to see the medians. This file imports nothing from the refactor, so
-the same file runs unchanged on both. It asserts only that the work really
-happened (every run produced output), never a time: wall clocks on shared CI
-runners would make a bound flaky, and the numbers go in the PR body.
+Run with `uv run pytest tests/test_disposition_latency.py -s` to see the
+medians. Assert the effects of each hook, never a time. Wall clocks on shared
+CI runners would make a bound flaky, and the numbers go in the PR body.
 """
 import io
 import json
 import statistics
 import time
 
+import pytest
+
+from scar import firing_log, hooks
 from scar.cli import main
 from scar.store import init_scars
 
@@ -89,3 +90,55 @@ def test_report_hook_latency(tmp_path, monkeypatch, capsys):
     with capsys.disabled():
         print(f"\nhook precheck (4 matches), median of {RUNS} runs: {pre:.2f} ms; "
               f"hook precheck-command (1 match): {cmd:.2f} ms")
+
+
+@pytest.mark.parametrize("label,config", [
+    ("no config", None),
+    ("config without near_miss", {"candidate_review_after_matches": 5}),
+    ("near_miss", {"near_miss": {"scars": [1]}}),
+])
+def test_report_bash_near_miss_latency(tmp_path, monkeypatch, capsys, label, config):
+    (tmp_path / ".git").mkdir()
+    scars = init_scars(tmp_path)
+    (scars / "0001-s.fence.md").write_text(FENCE.format(i=1))
+    if config is not None:
+        (scars / "config.json").write_text(json.dumps(config))
+    (tmp_path / "payments").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    # Keep the same 10,000-line active log in every case. The latest row is
+    # a real firing in this session. Everything before it is another session.
+    edit = {"session_id": "s", "tool_input": {
+        "file_path": str(tmp_path / "payments" / "x.py"), "new_string": "lower the sleep to 3"}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(edit)))
+    assert main(["hook", "precheck"]) == 0
+    assert capsys.readouterr().out.strip()
+    log = hooks.firing_log_path()
+    (firing,) = firing_log.read_firing_log_records(log)
+    other = {**firing, "session_key": "0" * 64}
+    log.write_text((json.dumps(other) + "\n") * 9_999 + json.dumps(firing) + "\n",
+                   encoding="utf-8")
+
+    # This search matches no command anchor, so it emits no advice and the
+    # firing log stays fixed. Only the opted-in path writes a near miss.
+    payload = json.dumps({"session_id": "s", "cwd": str(tmp_path), "tool_name": "Bash",
+                          "tool_input": {"command": "rg retry payments/"}})
+    times = []
+    for _ in range(RUNS):
+        monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+        t0 = time.perf_counter()
+        assert main(["hook", "precheck-command"]) == 0
+        times.append((time.perf_counter() - t0) * 1000)
+        assert capsys.readouterr() == ("", "")
+
+    assert not hooks.hook_failures_path().exists()
+    assert len(firing_log.read_state_lines(log)) == 10_000
+    path = firing_log.near_miss_path()
+    if config and "near_miss" in config:
+        rows = firing_log.read_near_misses(path)
+        assert [(row["scar_id"], row["grade"]) for row in rows] == [(1, "area_check")] * RUNS
+    else:
+        assert not path.exists()
+    with capsys.disabled():
+        print(f"\nBash ({label}, 10,000-line log), median of {RUNS} runs: "
+              f"{statistics.median(times):.2f} ms")
