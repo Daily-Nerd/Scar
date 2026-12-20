@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from scar import gc, hooks
 from scar.firing_log import (read_candidate_activity, read_firing_log_records,
                              read_state_lines)
 
@@ -81,3 +82,51 @@ def test_the_owner_returns_byte_lines_split_on_newline_only(log):
 def test_the_owner_raises_only_for_an_unreadable_file(tmp_path):
     with pytest.raises(OSError):
         read_state_lines(tmp_path / "absent.jsonl")
+# ---- gc ---------------------------------------------------------------------
+
+def test_truncation_finishes_on_a_bad_line_and_keeps_the_bytes(log):
+    _log(log, 4)
+    assert gc.truncate_firing_log(log, 3) == 4
+    kept = log.read_bytes().split(b"\n")
+    assert kept == [BAD, GOOD[4], GOOD[5], b""]
+
+
+def test_truncation_dry_run_counts_a_log_with_a_bad_line(log):
+    _log(log, 2)
+    assert gc.truncate_firing_log(log, 2, dry_run=True) == 5
+    assert gc.truncate_firing_log(log, 99) == 0
+
+
+def test_a_raw_separator_does_not_inflate_the_truncation_count(log):
+    log.write_bytes("".join(json.dumps({"n": i, "s": "a\u2028b"}, ensure_ascii=False) + "\n"
+                            for i in range(4)).encode())
+    assert gc.truncate_firing_log(log, 3) == 1
+    assert len(log.read_bytes().split(b"\n")) == 4
+
+
+def test_fp_log_report_counts_a_log_with_a_bad_byte(tmp_path):
+    from scar.store import ScarStore, init_scars
+    root = tmp_path / "r"
+    root.mkdir()
+    init_scars(root)
+    path = tmp_path / "fp-log.txt"
+    path.write_bytes(b"a\n\xff\nb\n")
+    assert gc.fp_log_report(ScarStore.discover(root), path)["lines"] == 3
+
+
+# ---- hook logs keep their own decode policy, per line ------------------------
+
+def test_a_hook_log_decodes_a_bad_line_with_replacement_and_keeps_the_rest(tmp_path):
+    path = tmp_path / "hook-failures.jsonl"
+    path.write_bytes(b'{"hook": "a"}\n{"hook": "b", "m": "\xff"}\n\xff\xff\n{"hook": "c"}\n')
+    assert hooks._read_log_rows(path) == [
+        {"hook": "a"}, {"hook": "b", "m": "\ufffd"}, {"hook": "c"}]
+
+
+def test_halving_a_hook_log_keeps_bad_lines_decoded_with_replacement(tmp_path, monkeypatch):
+    path = tmp_path / "hook-failures.jsonl"
+    monkeypatch.setattr(hooks, "HOOK_FAILURE_LOG_MAX_BYTES", 40)
+    path.write_bytes(b'{"i": 0}\n' * 3 + b'\xff\n' + b'{"i": 1, "pad": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}\n')
+    hooks._append_capped_row(path, {"i": 2})
+    assert path.read_bytes().decode("utf-8")  # still valid UTF-8 after the rewrite
+    assert hooks._read_log_rows(path)[-1] == {"i": 2}

@@ -229,9 +229,10 @@ def test_fp_log_report_ignores_in_repo_file_as_the_current_log(tmp_path):
     assert old.read_text(encoding="utf-8").count("\n") == 3  # never moved
 
 
-def test_fp_log_report_unreadable_log_is_present_with_zero_lines(tmp_path):
-    """A log that is not valid UTF-8 still reports as present (with its byte
-    size); the line count falls back to 0 instead of raising."""
+def test_fp_log_report_counts_the_lines_of_a_log_that_is_not_utf8(tmp_path):
+    """A log that is not valid UTF-8 reports as present with its byte size and
+    its line count: lines are counted as bytes, a bad byte is not a reason to
+    report 0 (it used to be, via a decode error)."""
     init_scars(tmp_path)
     store = ScarStore(root=tmp_path, scars_dir=tmp_path / ".scars")
     path = tmp_path / "state" / "fp-log-x.txt"
@@ -241,13 +242,14 @@ def test_fp_log_report_unreadable_log_is_present_with_zero_lines(tmp_path):
     report = gc.fp_log_report(store, path)
 
     assert report["present"] is True
-    assert report["lines"] == 0
+    assert report["lines"] == 1
     assert report["size"] == path.stat().st_size
 
 
-def test_fp_log_report_legacy_unreadable_reports_zero_lines(tmp_path):
+def test_fp_log_report_legacy_with_a_bad_byte_counts_its_lines(tmp_path):
     """The legacy in-repo file is still reported when it cannot be decoded,
-    with lines 0, so a human can find and move it."""
+    with its line count (bytes are counted, not decoded), so a human can find
+    and move it."""
     init_scars(tmp_path)
     store = ScarStore(root=tmp_path, scars_dir=tmp_path / ".scars")
     old = store.scars_dir / "candidates" / "fp-log.txt"
@@ -255,7 +257,7 @@ def test_fp_log_report_legacy_unreadable_reports_zero_lines(tmp_path):
 
     report = gc.fp_log_report(store, tmp_path / "state" / "fp-log-x.txt")
 
-    assert report["legacy"] == {"path": str(old), "lines": 0}
+    assert report["legacy"] == {"path": str(old), "lines": 1}
 
 
 # --- structural guarantee: .scars/ is never touched -------------------------

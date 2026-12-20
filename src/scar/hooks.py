@@ -24,7 +24,8 @@ from pathlib import Path
 from . import clock
 from .atomic import atomic_write_text
 from .disposition import COMMAND, EDIT, dispose, render_inputs, row_fields
-from .firing_log import append_candidate_activity, append_record, read_firing_log_records
+from .firing_log import (append_candidate_activity, append_record, read_firing_log_records,
+                         read_state_lines)
 from .match import (MatchCensus, armed_scar_ids, find_violations, rank_and_census_for_edit)
 from .render import injection_context
 from .state import state_dir
@@ -311,7 +312,7 @@ def _append_capped_row(path: Path, row: dict) -> None:
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
         if path.stat().st_size > HOOK_FAILURE_LOG_MAX_BYTES:
-            lines = path.read_bytes().decode("utf-8", "replace").splitlines()
+            lines = [ln.decode("utf-8", "replace") for ln in read_state_lines(path)]
             atomic_write_text(path, "\n".join(lines[len(lines) // 2:]) + "\n")
     except Exception:
         pass
@@ -320,15 +321,18 @@ def _append_capped_row(path: Path, row: dict) -> None:
 def _read_log_rows(path: Path) -> list[dict]:
     """Rows of a machine-local hook log, oldest first. Blanket per line
     (scar 12): a reader that escapes on one bad row, or one undecodable byte,
-    would hide every row after it. Non-object lines are skipped."""
+    would hide every row after it. The log is read as byte lines by the one
+    state-log reader and each line is decoded on its own with replacement
+    (this log's own policy: a damaged line keeps its readable part).
+    Non-object lines are skipped."""
     try:
-        text = path.read_bytes().decode("utf-8", "replace")
-    except Exception:
+        lines = read_state_lines(path)
+    except OSError:
         return []
     rows = []
-    for line in text.splitlines():
+    for line in lines:
         try:
-            row = json.loads(line)
+            row = json.loads(line.decode("utf-8", "replace"))
         except Exception:
             continue
         if isinstance(row, dict):
