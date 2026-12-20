@@ -121,21 +121,76 @@ def test_dispose_is_pure():
     assert called == ms  # asked once per match, nothing else observable
 
 
-# --- group 2: no holdout exists in 1a ----------------------------------------
+# --- group 2: apply holdout only to reminders the host would deliver ----------
+
+def assignment(arm="held_out"):
+    return d.Assignment("retry-v1", arm, 0.25, "v1", "ab" * 32)
 
 def test_pull_rejects_an_arm_resolver():
     with pytest.raises(ValueError):
-        dispose([m(1)], "pull", arm_of=lambda match: "treated")
+        dispose([m(1)], "pull", arm_of=lambda match: assignment("treated"))
 
 
-@pytest.mark.parametrize("channel", ["edit", "command", "windsurf"])
-def test_no_channel_accepts_an_arm_resolver_in_1a(channel):
-    with pytest.raises(ValueError):
-        dispose([m(1)], channel, arm_of=lambda match: "held_out")
+@pytest.mark.parametrize(("channel", "kinds_in", "recent"), [
+    ("edit", CONTENT, False), ("edit", PATH_ONLY, False), ("edit", CONTENT, True),
+    ("command", ("command",), False), ("command", ("command",), True),
+    ("windsurf", CONTENT, False),
+])
+def test_holdout_suppresses_an_eligible_match_and_its_demotion(channel, kinds_in, recent):
+    match = m(1, kinds_in)
+    called = []
+    ds = dispose([match], channel, already_shown=lambda _: recent,
+                 arm_of=lambda item: called.append(item) or assignment())
+    assert called == [match]
+    assert kinds(ds) == [(1, HELD_OUT, None)]
+    assert ds[0].arm == "held_out"
+    assert d.visible_matches(ds) == []
+    assert row_fields(ds) == {
+        "demoted_ids": [], "demotion_reasons": {},
+        "holdout": {"1": {"experiment": "retry-v1", "arm": "held_out", "share": 0.25,
+                          "assign": "v1", "prereg_sha256": "ab" * 32, "armed": False}},
+    }
+
+
+def test_surface_only_never_asks_for_an_arm():
+    ds = dispose([m(1), m(2, PATH_ONLY)], "windsurf", already_shown=shown(1),
+                 arm_of=lambda _: pytest.fail("surface-only is not an exposure"))
+    assert kinds(ds) == [(1, SURFACE_ONLY, None), (2, SURFACE_ONLY, None)]
+    assert all(x.arm is None for x in ds)
+    assert row_fields(ds)["holdout"] == {}
+    assert d.visible_matches(ds) == []
+
+
+@pytest.mark.parametrize("arm", ["treated", "unassigned"])
+def test_shown_experimental_match_keeps_the_normal_demotion(arm):
+    match = m(1, PATH_ONLY)
+    ds = dispose([match], "edit", arm_of=lambda _: assignment(arm))
+    assert kinds(ds) == [(1, DEMOTED, "path-only")]
+    assert d.visible_matches(ds) == [match]
+    assert row_fields(ds)["holdout"]["1"]["arm"] == arm
+    assert row_fields(ds)["demotion_reasons"] == {"1": "path-only"}
+
+
+@pytest.mark.parametrize("channel", ["edit", "windsurf"])
+def test_header_excludes_the_hidden_slot_even_at_the_cap(channel):
+    from scar.cascade import _block_text
+    from scar.render import injection_context
+    ds = dispose([m(1), m(2)], channel, arm_of=lambda x: assignment() if x.scar.id == 1 else None)
+    assert [x.scar.id for x in d.visible_matches(ds)] == [2]
+    visible = render_inputs(ds, 2)
+    if channel == "windsurf":
+        text = _block_text(visible.block, visible.visible_total)
+    else:
+        text = injection_context(visible.full, [], Path(".scars"), matched_total=visible.visible_total)
+    assert "of 2" not in text and "Scar 1" not in text and "Scar 2" in text
+    # Two top slots, one hidden. A third (capped) scar never takes its place.
+    capped = render_inputs(ds, 3)
+    assert capped.visible_total == 2
+    assert len(capped.block + capped.full) == 1
 
 
 @pytest.mark.parametrize("channel", ["edit", "command", "windsurf", "pull"])
-def test_no_input_produces_held_out(channel):
+def test_no_experiment_produces_no_held_out(channel):
     ms = [m(1), m(3, PATH_ONLY), m(2, ("command",))]
     for shown_ids in ((), (1, 2, 3)):
         assert all(x.kind != HELD_OUT
@@ -167,9 +222,8 @@ def test_cooldown_prose_matches_the_golden_text():
 
 
 def test_visible_total_never_counts_a_held_out_match():
-    # No caller makes held_out yet; the header must be safe the day one does.
     ds = [Disposition(m(1), FULL, None, None),
-          Disposition(m(2), HELD_OUT, None, "held_out")]
+          Disposition(m(2), HELD_OUT, None, assignment())]
     assert render_inputs(ds, 2).visible_total == 1
     assert render_inputs(ds, 5).visible_total == 4
 
@@ -179,7 +233,7 @@ def test_visible_total_none_stays_none():
 
 
 def test_a_held_out_match_is_in_no_render_list():
-    ds = [Disposition(m(1), HELD_OUT, None, "held_out")]
+    ds = [Disposition(m(1), HELD_OUT, None, assignment())]
     r = render_inputs(ds, 1)
     assert r.full == [] and r.demoted == [] and r.block == []
 
@@ -195,15 +249,16 @@ def test_row_fields_equal_what_the_golden_rows_carry(golden, ms, channel, shown_
     row = GOLDEN[golden]["rows"][step_row]
     got = row_fields(dispose(ms, channel, already_shown=shown(*shown_ids)))
     assert got == {"demoted_ids": row["demoted_ids"],
-                   "demotion_reasons": row["demotion_reasons"]}
+                   "demotion_reasons": row["demotion_reasons"], "holdout": {}}
 
 
 def test_row_fields_only_report_what_was_demoted():
-    ds = [Disposition(m(1), HELD_OUT, "cooldown", "held_out"),
+    ds = [Disposition(m(1), HELD_OUT, "cooldown", assignment()),
           Disposition(m(3, PATH_ONLY), SURFACE_ONLY, "path-only", None),
           Disposition(m(4), FULL, None, None),
           Disposition(m(5, PATH_ONLY), DEMOTED, "path-only", None)]
-    assert row_fields(ds) == {"demoted_ids": [5], "demotion_reasons": {"5": "path-only"}}
+    assert row_fields(ds)["demoted_ids"] == [5]
+    assert row_fields(ds)["demotion_reasons"] == {"5": "path-only"}
 
 
 def test_row_fields_skip_a_scar_without_an_id_in_the_reasons():

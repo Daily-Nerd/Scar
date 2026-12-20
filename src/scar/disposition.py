@@ -8,8 +8,8 @@ module owns the rule. A caller supplies what is host specific, the
 Pure: no I/O, no clock, no config. `already_shown` and `arm_of` are callables
 the caller passes. Stdlib plus `match` only, so the hook hot path stays light.
 
-`held_out` exists in the type so the header arithmetic is safe the day a caller
-produces one, but in slice 1a no input can: `arm_of` is rejected everywhere.
+Apply the experiment after ranking and capping. Hiding a slot never promotes
+a lower-ranked match. Pull requests for information always bypass assignment.
 """
 from __future__ import annotations
 
@@ -60,11 +60,28 @@ DEMOTION_PROSE = {
 
 
 @dataclass(frozen=True)
+class Assignment:
+    experiment: str
+    arm: str
+    share: float
+    assign: str
+    prereg_sha256: str
+
+    def as_row(self, armed: bool) -> dict:
+        return {"experiment": self.experiment, "arm": self.arm, "share": self.share,
+                "assign": self.assign, "prereg_sha256": self.prereg_sha256, "armed": armed}
+
+
+@dataclass(frozen=True)
 class Disposition:
     match: ScarMatch
     kind: str
     reason: str | None  # a DEMOTED_* code when kind is `demoted`, else None
-    arm: str | None     # holdout arm; always None in slice 1a
+    assignment: Assignment | None
+
+    @property
+    def arm(self) -> str | None:
+        return self.assignment.arm if self.assignment else None
 
 
 @dataclass(frozen=True)
@@ -81,7 +98,7 @@ def _never(match: ScarMatch) -> bool:
 
 def dispose(matches: list[ScarMatch], channel: str, *,
             already_shown: Callable[[ScarMatch], bool] = _never,
-            arm_of: Callable[[ScarMatch], str] | None = None) -> list[Disposition]:
+            arm_of: Callable[[ScarMatch], Assignment | None] | None = None) -> list[Disposition]:
     """One Disposition per match, in input order.
 
     edit: no content signal -> demoted(path-only); shown recently -> demoted
@@ -92,13 +109,18 @@ def dispose(matches: list[ScarMatch], channel: str, *,
     full; `already_shown` is not consulted, a pull has no cooldown."""
     if channel not in CHANNELS:
         raise ValueError(f"unknown channel {channel!r}")
-    if arm_of is not None:
-        raise ValueError("no holdout exists yet: arm_of must be None"
-                         + (" (and a pull channel is never controlled)"
-                            if channel == PULL else ""))
+    if channel == PULL and arm_of is not None:
+        raise ValueError("a pull channel is never controlled")
     out: list[Disposition] = []
     for match in matches:
-        out.append(_one(match, channel, already_shown))
+        base = _one(match, channel, already_shown)
+        assignment = arm_of(match) if arm_of is not None and base.kind != SURFACE_ONLY else None
+        if assignment is None:
+            out.append(base)
+        elif assignment.arm == HELD_OUT:
+            out.append(Disposition(match, HELD_OUT, None, assignment))
+        else:
+            out.append(Disposition(match, base.kind, base.reason, assignment))
     return out
 
 
@@ -130,18 +152,21 @@ def render_inputs(dispositions: list[Disposition],
         visible_total=None if census_total is None else census_total - held)
 
 
+def visible_matches(dispositions: list[Disposition]) -> list[ScarMatch]:
+    """Only reminders delivered to the agent can supply shown row fields."""
+    return [x.match for x in dispositions if x.kind in (FULL, DEMOTED, BLOCK)]
+
+
 def row_fields(dispositions: list[Disposition]) -> dict:
-    """The firing-row fields this decision owns: `demoted_ids` and
-    `demotion_reasons` keyed by str(id). Only a `demoted` disposition counts;
-    a scar with no id cannot be counted by stats and stays out of the reasons.
-    `scar_ids` is not here: every caller already holds its own match list, and
-    nothing needs the owner to repeat it (slice 2 adds it back when held-out
-    matches must be kept out of it)."""
+    """Demotions concern shown matches. Assignment covers both arms, including
+    hidden matches for which the shown-only armed_ids says nothing."""
     demoted = [x for x in dispositions if x.kind == DEMOTED]
     return {
         "demoted_ids": [x.match.scar.id for x in demoted],
         "demotion_reasons": {str(x.match.scar.id): x.reason
                              for x in demoted if x.match.scar.id is not None},
+        "holdout": {str(x.match.scar.id): x.assignment.as_row(bool(x.match.scar.violation))
+                    for x in dispositions if x.assignment and x.match.scar.id is not None},
     }
 
 
@@ -149,5 +174,5 @@ def unblock(dispositions: list[Disposition]) -> list[Disposition]:
     """The Windsurf fallback when the fire state cannot be remembered: a block
     could never be let through on retry, so nothing blocks and everything goes
     to the human only."""
-    return [Disposition(x.match, SURFACE_ONLY, None, x.arm) if x.kind == BLOCK else x
+    return [Disposition(x.match, SURFACE_ONLY, None, None) if x.kind == BLOCK else x
             for x in dispositions]
