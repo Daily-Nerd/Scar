@@ -35,7 +35,7 @@ inputs:
   version:
     description: "Kept for compatibility. The release this action ships in is the only one that can be installed, from the lock at the ref you pin; any other value fails the install. To use another release, pin the action ref to it (pin the action ref, not this input)."
     required: false
-    default: '0.41.0' # x-release-please-version
+    default: '0.42.0' # x-release-please-version
   symbols:
     description: "Install scar with the [symbols] extra so symbol anchors are checked. Set false only when the extra cannot be installed: lint then passes --allow-unchecked-symbols (scar-cli newer than 0.37.3; older versions have no such gate) and counts symbol anchors as live."
     required: false
