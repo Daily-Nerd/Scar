@@ -80,6 +80,9 @@ def test_invalid_entry_never_hides_a_scar_or_disables_an_unrelated_study(tmp_pat
     experiment(scars=[3], enabled=False),  # duplicate id, even if disabled
     experiment(id="overlap", scars=[2, 3]),  # two enabled claims on one scar
     experiment(id="broken", scars=[1], prereg_sha256=""),  # ambiguous even with a typo
+    experiment(id="partial", scars=[1, "2"]),  # malformed list still claims 1
+    experiment(id="partial", scars=[1, False]),
+    experiment(id="partial", scars=[1, 0]),
 ])
 def test_conflicts_drop_both_entire_entries_in_either_order(tmp_path, other):
     for pair in ([experiment(), other], [other, experiment()]):
@@ -93,6 +96,12 @@ def test_a_chain_of_overlaps_has_no_winner(tmp_path):
     entries = [experiment(), experiment(id="b", scars=[2, 3]), experiment(id="c", scars=[3])]
     cfg = write(tmp_path, {"holdout": entries})
     assert cfg.holdout == () and cfg.problems
+
+
+def test_a_boolean_cannot_claim_a_different_studys_numeric_id(tmp_path):
+    cfg = write(tmp_path, {"holdout": [experiment(), experiment(id="bad", scars=[True])]})
+    assert [e.id for e in cfg.holdout] == ["retry-v1"]
+    assert cfg.problems
 
 
 def test_signing_errors_still_raise(tmp_path):

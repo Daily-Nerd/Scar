@@ -192,8 +192,10 @@ def _holdout(experiments, problems: list[str]) -> tuple[HoldoutExperiment, ...]:
         enabled = entry.get("enabled")
         if valid_experiment_id(name):
             claim(f"id {name}", i)
-        if enabled is True and scars:
-            for sid in sorted(scars):
+        declared = entry.get("scars")
+        if enabled is True and isinstance(declared, list):
+            # Even a partly malformed list can name a real overlapping id.
+            for sid in sorted({i for i in declared if type(i) is int and i > 0}):
                 claim(f"scar {sid}", i)
         if not valid_experiment_id(name):
             problem = "id must match [a-z0-9][a-z0-9._-]{0,63}"
