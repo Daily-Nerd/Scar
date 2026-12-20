@@ -34,7 +34,10 @@ import time
 from pathlib import Path
 
 from .atomic import atomic_write_text
-from .disposition import BLOCK, SURFACE_ONLY, WINDSURF, dispose, render_inputs, unblock
+from .disposition import (
+    BLOCK, HELD_OUT, SURFACE_ONLY, WINDSURF, dispose, render_inputs, row_fields,
+    unblock, visible_matches,
+)
 from .hooks import (
     CallSignals,
     _edit_origins,
@@ -43,6 +46,7 @@ from .hooks import (
     _log_violation_firing,
     MIGRATION_FAILURE_MESSAGE,
     SESSION_FORMAT,
+    arm_resolver,
     has_format_version,
     record_hook_failure,
     record_candidate_matches,
@@ -96,8 +100,9 @@ def _load_fire_state() -> dict[str, float]:
     or unreadable file reads as empty, worst case a scar blocks once more
     than it strictly had to, never a crash.
 
-    Keys are `s1:<bucket>|<scar id>|<target>`, the bucket from
-    `CallSignals.bucket()`. An entry with NO format version was written
+    Keys are `s1:<bucket>|<scar id>|<target>` for blocks and
+    `s1:h|<bucket>|<scar id>|<target>` for withheld blocks. The bucket comes
+    from `CallSignals.bucket()`. An entry with NO format version was written
     before #547 under the raw `trajectory_id` (or the literal "unknown"). This
     module owns the file, so it removes those itself: they are not returned
     and, if there were any, the file is rewritten without them on this call.
@@ -170,11 +175,12 @@ def _block_text(scars: list, matched_total: int | None = None) -> str:
         + f"\n\n{shown}Full records in .scars/ (`scar why <path>`).")
 
 
-def _fire_key(bucket: str, scar_id: int | None, target: str) -> str:
+def _fire_key(bucket: str, scar_id: int | None, target: str, *, held_out: bool = False) -> str:
     """`bucket` is `CallSignals.bucket()`: the hashed session key, or the shared
     no-session bucket. Never the raw trajectory id. The key starts with the
     format version, which is how `_load_fire_state` tells it from an old one."""
-    return f"{SESSION_FORMAT}:{bucket}|{scar_id}|{target}"
+    namespace = "h|" if held_out else ""
+    return f"{SESSION_FORMAT}:{namespace}{bucket}|{scar_id}|{target}"
 
 
 def _respond(store: ScarStore, target: str,
@@ -190,47 +196,51 @@ def _respond(store: ScarStore, target: str,
         return 0
     fired = _load_fire_state()
     trajectory = signals.bucket()
-    decided = dispose(matches, WINDSURF,
+    decided = dispose(matches, WINDSURF, arm_of=arm_resolver(store, signals),
                       already_shown=lambda m: _fire_key(trajectory, m.scar.id, target) in fired)
-    blocked = [x for x in decided if x.kind == BLOCK]
-    if blocked and not _remember_fired(
-            [_fire_key(trajectory, x.match.scar.id, target) for x in blocked]):
+    # Only an actual block can turn a retry into a human-facing UI line.
+    # A withheld retry stays silent and is counted once in its own namespace,
+    # leaving the normal block available if the study is switched off.
+    fresh = []
+    keys = []
+    for decision in decided:
+        if decision.kind in (BLOCK, HELD_OUT):
+            key = _fire_key(trajectory, decision.match.scar.id, target,
+                            held_out=decision.kind == HELD_OUT)
+            if key not in fired:
+                fresh.append(decision)
+                keys.append(key)
+    if keys and not _remember_fired(keys):
         decided = unblock(decided)
+        fresh = []
     for x in decided:
         if x.kind == SURFACE_ONLY:
             m = x.match
             # UI-only channel: the model never sees exit-0 output, so this is a
             # note for the human, not injection. Kept to one line per scar.
             print(f"scar [#{m.scar.id}] {m.scar.title}, {rule_line(m.scar.body)}")
-    shown = render_inputs(decided, census.total if census else None)
-    if not shown.block:
+    if not fresh:
         return 0
-    scars = shown.block
-    # Only a cap cut counts: matches the partition above sent to stdout instead
-    # of the block were not cut, so the census must exceed the whole list.
-    capped = (shown.visible_total
-              if shown.visible_total is not None and shown.visible_total > len(matches)
-              else None)
-    print(_block_text(scars, capped), file=sys.stderr)
-    # Firing log parity (#106) records what the AGENT saw, and here only a
-    # block reaches it, a stdout line went to the human. So the surface-only
-    # matches are NOT logged, and in particular not as `demoted_ids`: that
-    # field means "shown to the model, collapsed to one line" and stays a
-    # subset of scar_ids. Logging UI-only showings either way would inflate
-    # every count downstream of `scar stats`.
-    # Reached only past `if not to_block: return 0`, so this firing DID
-    # refuse the action. Surface-only matches never reach the log at all
-    # (see the comment above), so every windsurf row is block-capable.
+    shown = render_inputs(decided, census.total if census else None)
+    if shown.block:
+        # Detect the cap before excluding withheld matches from the header.
+        # A UI line or a withheld slot alone never means the cap cut anything.
+        capped = shown.visible_total if census and census.total > len(matches) else None
+        print(_block_text(shown.block, capped), file=sys.stderr)
+
+    # Only blocks reached the model. Withheld matches can supply origin
+    # evidence for a later verdict. UI-only matches contribute to neither.
     origins = {}
     if edit is not None:
         firing, tool_info = edit
-        origins = _edit_origins(store, firing, matches[0].path, scars, tool_info, "pre_write_code")
-    _log_firing(store, target, scars, runtime=RUNTIME, block_capable=True,
-                violation_origin=origins,
+        rules = [d.match.scar for d in fresh]
+        origins = _edit_origins(store, firing, matches[0].path, rules, tool_info, "pre_write_code")
+    _log_firing(store, target, shown.block, runtime=RUNTIME, block_capable=bool(shown.block),
+                violation_origin=origins, holdout=row_fields(fresh)["holdout"],
                 signals=signals,
                 matched=census, anchor_kind=anchor_kind,
-                matched_by=_matched_by_of([x.match for x in decided if x.kind == BLOCK]))
-    return BLOCK_EXIT
+                matched_by=_matched_by_of(visible_matches(fresh)))
+    return BLOCK_EXIT if shown.block else 0
 
 
 def pre_write_code(payload: dict) -> int:
