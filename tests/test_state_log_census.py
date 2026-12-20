@@ -57,11 +57,11 @@ OPEN_READS = {
     ("hooks.py", "_analyze_transcript"): "a host transcript the user's agent wrote, not a state log",
 }
 
-# C: the only callers of the owner. A new one (the near-miss reader in slice 1c)
-# is added here with its reason.
+# C: the only callers of the owner. A new one is added here with its reason.
 OWNER_CALLERS = {
     ("firing_log.py", "read_firing_log_records"): "parses the firing log, per line",
     ("firing_log.py", "read_candidate_activity"): "parses candidate activity, per line",
+    ("firing_log.py", "read_near_misses"): "parses the near-miss file, per line",
     ("gc.py", "truncate_firing_log"): "keeps the last N byte lines, rewrites unchanged",
     ("gc.py", "_count_lines"): "counts byte lines",
     ("hooks.py", "_read_log_rows"): "hook logs: per-line decode with replacement",

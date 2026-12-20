@@ -130,13 +130,21 @@ def test_promote_still_succeeds_with_a_bad_near_miss_value(scars, capsys):
 
 
 def test_near_miss_key_has_one_parser(scars):
-    """One parser: the key name is spelled in config.py and nowhere else in src."""
+    """One parser: the config key name is spelled in config.py and nowhere else
+    in src. The one other spelling is the row `kind` value, firing_log's
+    NEAR_MISS_KIND, which is a different thing (a value in a log row)."""
     import ast
     from pathlib import Path
     src = Path(config.__file__).parent
     for path in sorted(src.glob("*.py")):
         if path.name == "config.py":
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Constant) and node.value == "near_miss":
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        kind_values = {id(n.value) for n in ast.walk(tree)
+                       if isinstance(n, ast.Assign) and path.name == "firing_log.py"
+                       and any(isinstance(t, ast.Name) and t.id == "NEAR_MISS_KIND"
+                               for t in n.targets)}
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant) and node.value == "near_miss"
+                    and id(node) not in kind_values):
                 raise AssertionError(f"{path.name}:{node.lineno} spells the near_miss key")

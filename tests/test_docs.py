@@ -1336,3 +1336,15 @@ def test_spec_documents_the_near_miss_config_key():
     for needle in ("`near_miss`", "`scars`", "opt-in", "capture is off",
                    "never fails the load", "`scar lint` reports"):
         assert needle in section, needle
+
+
+def test_spec_documents_the_near_miss_file():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    assert "`near-miss.jsonl`" in spec[spec.index("Unsupported surfaces"):spec.index("Where machine state lives")]
+    section = spec[spec.index("### 9.15 "):spec.index("## 10. Signed promotion")]
+    for needle in ("near-miss.jsonl", "kind: near_miss", "session_key", "scar_id", "grade",
+                   "area_check", "echo", "seconds_since_firing", "firing_arm",
+                   "command_class", "path_overlap_count", "absent_keys",
+                   "no command text", "no hash of one", "Nothing in Scar reads it",
+                   "closed set"):
+        assert needle in section, needle

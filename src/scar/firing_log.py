@@ -29,11 +29,28 @@ _TAIL_BLOCK = 64 * 1024
 
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
            "call_identity", "candidate_activity_measured", "candidate_activity_path",
-           "read_candidate_activity", "read_firing_log_records", "read_state_lines"]
+           "read_candidate_activity", "read_firing_log_records", "read_state_lines",
+           "NEAR_MISS_KIND", "append_near_miss", "near_miss_path", "read_near_misses"]
 
 # The `kind` a candidate-activity row carries (#536). A row without `kind` is
 # never a candidate row: a missing key is not a value.
 CANDIDATE_KIND = "candidate"
+
+# The `kind` a near-miss row carries (#550). Near misses live in their own file
+# (`near_miss_path()`), and the firing-log reader drops these rows too, so a
+# near-miss row can never be counted as a firing even if the files are mixed.
+NEAR_MISS_KIND = "near_miss"
+_NOT_FIRINGS = {CANDIDATE_KIND, NEAR_MISS_KIND}
+
+# A near-miss row has a CLOSED set of fields and closed value sets for the two
+# enumerations. No command text, no hash of one, no argv, no path: a field
+# outside this set is refused, so a later edit cannot add one without changing
+# this module (and the SPEC that documents it).
+NEAR_MISS_FIELDS = frozenset({
+    "kind", "ts", "repo", "session_key", "scar_id", "grade", "seconds_since_firing",
+    "firing_arm", "command_class", "path_overlap_count", "absent_keys"})
+NEAR_MISS_GRADES = frozenset({"area_check", "echo"})
+NEAR_MISS_COMMAND_CLASSES = frozenset({"search", "read", "scar", "other", "unparsed"})
 
 
 def append_record(path: Path, record: dict) -> None:
@@ -74,6 +91,52 @@ def append_candidate_activity(record: dict) -> bool:
         return False
     append_record(candidate_activity_path(), {**record, "kind": CANDIDATE_KIND})
     return True
+
+
+def near_miss_path() -> Path:
+    """THE one owner of where near misses live (#550), built only from
+    ``state_dir()``. Pure computation, creates nothing."""
+    return state_dir() / "near-miss.jsonl"
+
+
+def append_near_miss(record: dict) -> bool:
+    """Append one near-miss row, stamped ``kind: near_miss``, to
+    ``near_miss_path()``. It takes no path, so it cannot be pointed at the
+    firing log.
+
+    The row is a closed set of fields (``NEAR_MISS_FIELDS``) and ``grade`` and
+    ``command_class`` come from closed sets; anything else raises ``ValueError``
+    and nothing is written. ``firing_arm`` is absent until the holdout slice
+    assigns arms, and an absent key is DECLARED absent (``absent_keys``), never
+    written as a placeholder: a missing key is not a value.
+
+    Returns False and writes and creates nothing under ``NO_STATE``. Any other
+    failure raises, exactly as ``append_record`` does: the caller in hooks owns
+    fail-open handling and ``record_hook_failure``."""
+    extra = sorted(set(record) - NEAR_MISS_FIELDS)
+    if extra:
+        raise ValueError(f"not a near-miss field: {', '.join(extra)}")
+    if record.get("grade") not in NEAR_MISS_GRADES:
+        raise ValueError(f"near-miss grade must be one of {sorted(NEAR_MISS_GRADES)}")
+    if record.get("command_class") not in NEAR_MISS_COMMAND_CLASSES:
+        raise ValueError("near-miss command_class must be one of "
+                         f"{sorted(NEAR_MISS_COMMAND_CLASSES)}")
+    if not candidate_activity_measured():
+        return False
+    absent = sorted(set(record.get("absent_keys", ())) | (
+        set() if "firing_arm" in record else {"firing_arm"}))
+    append_record(near_miss_path(), {**record, "kind": NEAR_MISS_KIND, "absent_keys": absent})
+    return True
+
+
+def read_near_misses(path: Path) -> list[dict]:
+    """Rows of ``kind: near_miss`` only, oldest first. Never raises on content
+    or on an unreadable file."""
+    try:
+        lines = read_state_lines(path)
+    except OSError:
+        return []
+    return [r for r in _parse_lines(lines) if r.get("kind") == NEAR_MISS_KIND]
 
 
 def call_identity(rec: dict) -> tuple | None:
@@ -222,4 +285,4 @@ def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict
         lines = read_state_lines(path, tail=tail)
     except OSError:
         return []
-    return [rec for rec in _parse_lines(lines) if rec.get("kind") != CANDIDATE_KIND]
+    return [rec for rec in _parse_lines(lines) if rec.get("kind") not in _NOT_FIRINGS]

@@ -67,6 +67,7 @@ Always run uv sync --all-extras.
 """
 
 RAW = "SENTINEL-raw-session-id-7f3a"
+COMMAND_SENTINEL = "SENTINEL-command-text-5c1e"
 PATCH = """*** Begin Patch
 *** Update File: payments/a.py
 @@
@@ -302,14 +303,25 @@ def test_the_raw_id_reaches_no_file_name_or_content_under_the_state_dir(
         run(argv, monkeypatch, capsys, build(repo, **{field: RAW}))
     run(["hook", "stop-drafter"], monkeypatch, capsys,
         stop_drafter_payload(repo, session_id=RAW))
+    # The near-miss file (#550): a row carries the hashed key, never the raw id,
+    # and a command's text has no field to live in (the writer refuses one).
+    from scar.firing_log import append_near_miss
+    near_miss_row = {"ts": "2026-12-19T10:00:00", "repo": str(repo), "scar_id": 19,
+                     "session_key": expected_key("claude-code", RAW), "grade": "echo",
+                     "seconds_since_firing": 5, "command_class": "search",
+                     "path_overlap_count": 0}
+    assert append_near_miss(near_miss_row) is True
+    with pytest.raises(ValueError):
+        append_near_miss({**near_miss_row, "command": f"rg {RAW} {COMMAND_SENTINEL}"})
     files = state_files(repo)
     names = {p.name for p in files}
-    assert {"firing-log.jsonl", "cascade-fire-state.json", "drafter-log.jsonl"} <= names, \
-        "the scan must actually have something to look at"
+    assert {"firing-log.jsonl", "cascade-fire-state.json", "drafter-log.jsonl",
+            "near-miss.jsonl"} <= names, "the scan must actually have something to look at"
     assert any(n.startswith("drafted-") for n in names)
     leaks = [str(p.relative_to(repo / "state")) for p in files
              if RAW in p.name or RAW.encode() in p.read_bytes()]
     assert not leaks, f"raw id found in: {leaks}"
+    assert not [p.name for p in files if COMMAND_SENTINEL.encode() in p.read_bytes()]
 
 
 # --- 5. one source for the runtime (#547) -----------------------------------

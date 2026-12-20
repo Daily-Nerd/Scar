@@ -301,7 +301,7 @@ what it may rely on and what may move under it.
   TTY-gated. Human-facing stdout is a separate, unpromised surface: parsing
   it is unsupported and it *will* change.
 - **Unsupported surfaces.** The `.scars/*.md` files, the raw
-  `firing-log.jsonl`, `candidate-activity.jsonl`, and the marker files under machine
+  `firing-log.jsonl`, `candidate-activity.jsonl`, `near-miss.jsonl`, and the marker files under machine
   state are internal.
   They have changed shape and will again. Consume the CLI, not the store.
 - **Where machine state lives.** Scar's code, `scar agent doctor` and these docs
@@ -918,6 +918,27 @@ The descendant direction (anchor inside the query) needs a `/` boundary. The
 ancestor direction is the long-standing prefix rule: there is no `/` boundary,
 so anchor `src/a` also covers `src/ab.py`. That is existing behavior, shared
 with orphan detection and injection, and this section does not change it.
+
+### 9.15 Near misses are recorded in their own file
+
+A repository that opts in (10.6, `near_miss.scars`) has the commands an agent
+runs shortly after a scar fired on a command recorded in `near-miss.jsonl` in
+the machine state folder. It is a separate file, never the firing log, so no
+firing count, cooldown, review or `scar stats` figure can include it, and the
+firing-log reader drops a `kind: near_miss` row even if one is found there. It
+is internal like the other state files. Nothing in Scar reads it for any
+decision; it is evidence for a later measurement.
+
+A row is one JSON object with a closed set of fields and no others:
+`kind: near_miss`, `ts`, `repo`, `session_key` (the hashed key of 9.6),
+`scar_id`, `grade` (`area_check` or `echo`), `seconds_since_firing`,
+`firing_arm`, `command_class` (`search`, `read`, `scar`, `other` or
+`unparsed`), `path_overlap_count` (a count, never a path) and `absent_keys`.
+There is no command text and no hash of one: the writer refuses any field
+outside the set, so a command's words have no place to go. `firing_arm` is
+absent until arms are assigned and is then listed in `absent_keys`; it is never
+written as a placeholder, because a missing key is not a value. Under no state
+folder the writer writes and creates nothing. `scar gc` does not truncate this file yet.
 
 ## 10. Signed promotion
 
