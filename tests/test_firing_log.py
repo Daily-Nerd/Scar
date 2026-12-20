@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from scar import firing_log
-from scar.firing_log import CANDIDATE_KIND, _parse_lines, read_firing_log_records
+from scar.firing_log import CANDIDATE_KIND, read_firing_log_records
 
 
 def _write(path, lines):
@@ -122,22 +122,40 @@ def test_negative_tail_is_refused(tmp_path, tail):
 # ---------------------------------------------------------------------------
 
 def _oracle(path: Path, tail: int | None) -> list[dict]:
-    """The algorithm read_firing_log_records had before the seek-from-end
-    read, kept verbatim as the oracle. Do not 'simplify' it."""
+    """The reader's rule, written the slow independent way. Lines split on
+    "\\n" only (so a raw U+2028 or U+0085 inside a row is data), a trailing
+    "\\r" is dropped, and every line is decoded on its own: a line that is not
+    UTF-8 is dropped like one that is not JSON. This replaces the earlier
+    oracle (read everything, str.splitlines(), any bad byte blinds the whole
+    read); on logs without those separators and without bad bytes the two
+    agree, and tests/test_state_log_pins.py pins that."""
     if tail is not None and tail < 0:
         raise ValueError(f"tail must be non-negative, got {tail}")
     try:
-        text = path.read_text(encoding="utf-8")
-    except Exception:
+        data = path.read_bytes()
+    except OSError:
         return []
-    lines = text.splitlines()
+    text = data.decode("utf-8", "surrogateescape")
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    lines = [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
     if tail is not None:
         lines = lines[-tail:] if tail > 0 else []
-    return [rec for rec in _parse_lines(lines) if rec.get("kind") != CANDIDATE_KIND]
+    rows = []
+    for ln in lines:
+        try:
+            ln.encode("utf-8")  # a surrogate means the line had a bad byte
+            rec = json.loads(ln.strip())
+        except Exception:
+            continue
+        if isinstance(rec, dict) and rec.get("kind") != CANDIDATE_KIND:
+            rows.append(rec)
+    return rows
 
 
-# Every separator str.splitlines() honours, plus the multi-byte ones whose
-# bytes are not ASCII (\x85 is c2 85, U+2028 is e2 80 a8).
+# Every separator str.splitlines() honours (all but "\\n" are plain data
+# now), including the multi-byte ones (\x85 is c2 85, U+2028 is e2 80 a8).
 _SEPARATORS = ["\n", "\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e",
                "\x85", "\u2028", "\u2029"]
 _FILLER = ["", " ", "   ", "\t", "null", "[]", "42", '"s"', "not json",
@@ -164,7 +182,11 @@ def _random_log(rng: random.Random) -> bytes:
                      else rng.choice(_FILLER))
     if rng.random() < 0.5 and parts:
         parts.pop()  # often no trailing separator
-    return "".join(parts).encode("utf-8")
+    data = "".join(parts).encode("utf-8")
+    for _ in range(rng.choice([0, 0, 1, 2, 3])):  # bytes that are not UTF-8
+        at = rng.randrange(0, len(data) + 1)
+        data = data[:at] + rng.choice([b"\xff", b"\xc2", b"\xe2\x80", b"\x80"]) + data[at:]
+    return data
 
 
 TAILS = [None, 0, 1, 2, 3, 4, 7, 50]
@@ -177,10 +199,13 @@ def test_tail_read_matches_the_old_algorithm(tmp_path, monkeypatch, block):
     Input space: 0 to 13 segments, each a JSON row (some of kind candidate,
     some with raw U+2028 / U+0085 / emoji inside strings) or filler (blank,
     whitespace, null, arrays, truncated JSON, non-ASCII), each followed by
-    any one of the 11 separators str.splitlines() honours or no separator;
-    the trailing separator is dropped half the time; CRLF pairs and lone CR
-    occur, so a pair can straddle a block edge; block sizes 1, 3 and 8
-    force every boundary case, 64 KiB is the shipped size. Tails: None, 0,
+    any one of the 11 separators str.splitlines() honours or no separator
+    (only "\\n" ends a line now); the trailing separator is dropped half the
+    time; CRLF pairs occur, so a pair can straddle a block edge; 0 to 3 bytes
+    that are not UTF-8 (a lone 0xff, 0xc2, 0x80, a cut multi-byte sequence)
+    are spliced in at random offsets, so they land at the start, middle and
+    inside the tail window, and can cut a multi-byte character; block sizes
+    1, 3 and 8 force every boundary case, 64 KiB is the shipped size. Tails: None, 0,
     1, 2, 3, 4, 7 and 50 (larger than any log here).
     """
     monkeypatch.setattr(firing_log, "_TAIL_BLOCK", block)
@@ -252,21 +277,3 @@ def test_tail_zero_reads_no_bytes_and_negative_tail_is_still_refused(tmp_path):
     assert read_firing_log_records(log, tail=0) == []
     with pytest.raises(ValueError):
         read_firing_log_records(log, tail=-1)
-
-
-def test_a_tail_window_that_is_not_utf8_reads_as_no_records(tmp_path):
-    log = tmp_path / "firing-log.jsonl"
-    log.write_bytes(b'{"n": 1}\n\xff\xfe not utf-8\n')
-    assert read_firing_log_records(log, tail=2) == []
-    assert read_firing_log_records(log, tail=2) == _oracle(log, 2)
-
-
-def test_undecodable_bytes_before_the_window_do_not_hide_the_tail(tmp_path):
-    """The one documented difference from the read-everything algorithm: it
-    returned no records for a log with a bad byte ANYWHERE, so a single
-    corrupt old line blinded every tail reader. A bounded read cannot see
-    bytes it does not read, and the rows inside the window are well formed."""
-    log = tmp_path / "firing-log.jsonl"
-    log.write_bytes(b'\xff\xfe corrupt\n{"n": 1}\n{"n": 2}\n')
-    assert read_firing_log_records(log, tail=2) == [{"n": 1}, {"n": 2}]
-    assert read_firing_log_records(log) == []  # no tail: unchanged
