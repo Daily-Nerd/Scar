@@ -161,11 +161,14 @@ def row_fields(dispositions: list[Disposition]) -> dict:
     """Demotions concern shown matches. Assignment covers both arms, including
     hidden matches for which the shown-only armed_ids says nothing."""
     demoted = [x for x in dispositions if x.kind == DEMOTED]
+    # Two selected files can share an id. Either rule can trigger a verdict,
+    # independent of rank. Origin attribution still requires a unique match.
+    armed = {x.match.scar.id for x in dispositions if x.assignment and x.match.scar.violation}
     return {
         "demoted_ids": [x.match.scar.id for x in demoted],
         "demotion_reasons": {str(x.match.scar.id): x.reason
                              for x in demoted if x.match.scar.id is not None},
-        "holdout": {str(x.match.scar.id): x.assignment.as_row(bool(x.match.scar.violation))
+        "holdout": {str(x.match.scar.id): x.assignment.as_row(x.match.scar.id in armed)
                     for x in dispositions if x.assignment and x.match.scar.id is not None},
     }
 

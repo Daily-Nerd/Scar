@@ -55,6 +55,22 @@ def test_a_rule_without_an_id_cannot_discard_origin_for_the_other_rule(
     assert row["violation_origin"] == {"1": "introduced"}
 
 
+@pytest.mark.parametrize("severity", ["low", "critical"])
+def test_an_unarmed_copy_cannot_erase_the_armed_match_with_the_same_id(
+        repo, monkeypatch, capsys, severity):
+    configure(repo)
+    copy = "\n".join(line for line in test_session_key.FENCE.splitlines()
+                     if not line.startswith("violation:"))
+    (repo / ".scars/0001-copy.fence.md").write_text(copy.replace("critical", severity))
+    payload = claude_edit(repo, session_id=HELD, tool_name="Edit")
+    payload["tool_input"].update(old_string="time.sleep(7)", new_string="time.sleep(3)")
+    assert not precheck(monkeypatch, capsys, payload)
+    (row,) = rows()
+    assert row["matched"]["total"] == 2
+    assert row["holdout"]["1"]["armed"] is True
+    assert row["violation_origin"] == {"1": "introduced"}
+
+
 @pytest.mark.parametrize("invalid", [{"share": 2}, {"prereg_sha256": ""}, {"assign": "v2"}])
 def test_bad_opt_in_leaves_reminder_on_and_reports_an_error(repo, monkeypatch, capsys, invalid):
     configure(repo, **invalid)
