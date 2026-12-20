@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.42.0](https://github.com/Daily-Nerd/Scar/compare/v0.41.0...v0.42.0) (2026-12-20)
+
+
+### Features
+
+* **hooks:** compare sessions with and without automatic reminders ([#564](https://github.com/Daily-Nerd/Scar/issues/564)) ([1008e1c](https://github.com/Daily-Nerd/Scar/commit/1008e1c9e356210d15d0761292e0b98a2676146e)), closes [#563](https://github.com/Daily-Nerd/Scar/issues/563)
+* **hooks:** distinguish new violation matches from text already present ([#562](https://github.com/Daily-Nerd/Scar/issues/562)) ([84ef8ee](https://github.com/Daily-Nerd/Scar/commit/84ef8ee6980ade0d772b86685d23770ebda62110)), closes [#561](https://github.com/Daily-Nerd/Scar/issues/561)
+* **hooks:** record a hashed session key, and keep the raw session id out of Scar state ([#548](https://github.com/Daily-Nerd/Scar/issues/548)) ([0322a15](https://github.com/Daily-Nerd/Scar/commit/0322a152de6ea1d2197a036741d78c23b31374e9))
+* **hooks:** record opt-in Bash checks after a scar fires ([#560](https://github.com/Daily-Nerd/Scar/issues/560)) ([6e60c23](https://github.com/Daily-Nerd/Scar/commit/6e60c23d1497d042187a474ccdf5c88b233738bb)), closes [#550](https://github.com/Daily-Nerd/Scar/issues/550)
+
 ## [0.41.0](https://github.com/Daily-Nerd/Scar/compare/v0.40.0...v0.41.0) (2026-12-19)
 
 
