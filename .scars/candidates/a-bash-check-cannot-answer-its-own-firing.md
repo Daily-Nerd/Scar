@@ -22,8 +22,9 @@ reminders (#550). A search can itself match a command anchor. Counting
 its fresh row as an earlier reminder fabricates a response to advice
 the agent had not seen when it chose the command.
 
-Exclude the current call, including delivery through a second hook. Keep
-the no-id case covered too. Dropping all zero-second ages loses genuine
+Exclude the current call id, including delivery through a second hook.
+Without an id, exclude the row just written. A second delivery with no id
+cannot be identified. Dropping all zero-second ages loses genuine
 checks after a separate edit in the same second. Dropping the last line
 blindly loses unrelated firings when the write failed or another hook
 appended. Test both paths in tests/test_near_miss.py.

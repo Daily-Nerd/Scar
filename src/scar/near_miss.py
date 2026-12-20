@@ -1,15 +1,16 @@
-"""Classify an explicit Bash check without running it or retaining its words."""
+"""Classify an explicit Bash check without running it or logging its words."""
 from __future__ import annotations
 
 import os
 import shlex
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 from . import clock
-from .firing_log import call_identity
-from .match import _path_anchor_overlaps
+from .disposition import COMMAND, EDIT
+from .match import MAX_ANCHOR_SCAN, _path_anchor_overlaps
 
 WINDOW_SECONDS = 30 * 60
 
@@ -20,26 +21,34 @@ def recent_firings(rows: list[dict], *, repo: str, session_key: str,
     A one-liner is a showing too. Armedness and post-tool verdicts answer a
     different question. A duplicate channel cannot restart the clock (#250)."""
     ages: dict[int, int] = {}
-    seen = set()
+    seen: set[tuple[str, int]] = set()
+    checked_at = clock.parse_timestamp(now)
+    if checked_at is None:
+        raise ValueError("invalid check timestamp")
     for row in rows:
+        call = row.get("edit_id")
         if (row.get("repo") != repo or row.get("session_key") != session_key
-                or row.get("verdict_observed") or (edit_id and row.get("edit_id") == edit_id)):
+                or row.get("anchor_kind") not in (EDIT, COMMAND)
+                or row.get("verdict_observed") or (edit_id and call == edit_id)):
             continue
         ids = row.get("scar_ids")
         if not isinstance(ids, list):
             continue
-        age = clock.seconds_since(row.get("ts"), now=now)
-        if age is None:
+        fired_at = clock.parse_timestamp(row.get("ts"))
+        if fired_at is None or fired_at > checked_at:
             continue
-        identity = call_identity(row)
-        if identity is not None:
-            if identity in seen:
+        age = int((checked_at - fired_at).total_seconds())
+        for scar_id in ids:
+            if type(scar_id) is not int or scar_id not in observed:
                 continue
-            seen.add(identity)
-        if 0 <= age <= WINDOW_SECONDS:
-            for scar_id in ids:
-                if type(scar_id) is int and scar_id in observed:
-                    ages[scar_id] = min(age, ages.get(scar_id, age))
+            # This measures the first showing *in one call*, even when the
+            # next delivery has different targets or cooldown demotions.
+            if isinstance(call, str) and call:
+                if (call, scar_id) in seen:
+                    continue
+                seen.add((call, scar_id))
+            if age <= WINDOW_SECONDS:
+                ages[scar_id] = min(age, ages.get(scar_id, age))
     return ages
 
 
@@ -49,13 +58,26 @@ class CommandCheck(NamedTuple):
     path_overlap_count: int
 
 
+@dataclass(frozen=True, repr=False)
+class ParsedCommand:
+    """Transient input shared by all observed scars in one hook. Never cached
+    or serialized. Only the fields of CommandCheck can reach the writer."""
+    command_class: str
+    paths: tuple[str, ...]
+    texts: tuple[str, ...]
+
+
+_UNPARSED = ParsedCommand("unparsed", (), ())
+
+
 def _first_command(command: str) -> list[str]:
     """Only the first simple command. A redirection, a pipeline or another
     command must not donate a path to this one. Never evaluate shell text."""
-    operators = "();<>|&\n"
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=operators)
+    # shlex's comment handling consumes the newline too. Give it only the
+    # first line so a trailing comment cannot join two commands.
+    operators = "();<>|&"
+    lexer = shlex.shlex(command.partition("\n")[0], posix=True, punctuation_chars=operators)
     lexer.whitespace_split = True
-    lexer.whitespace = " \t\r"
     words = []
     for word in lexer:
         if word and all(c in operators for c in word):
@@ -64,24 +86,39 @@ def _first_command(command: str) -> list[str]:
     return words
 
 
-def _command_class(tool: str, args: list[str]) -> str:
-    if tool in ("rg", "grep", "git grep", "find", "fd"):
-        return "search"
-    if tool in ("cat", "head", "tail", "less") or (tool == "sed" and "-n" in args):
-        return "read"
-    if tool in ("scar check", "scar inject", "scar lint"):
-        return "scar"
-    return "other"
+_CLASSES = {
+    "rg": "search", "grep": "search", "git grep": "search", "find": "search", "fd": "search",
+    "cat": "read", "head": "read", "tail": "read", "less": "read", "sed": "read",
+    "scar check": "scar", "scar inject": "scar", "scar lint": "scar",
+}
 
 
 # Option values are not paths to check. In particular a glob, a search term
 # and a sed script can all look exactly like a path anchor.
-_TAKES_VALUE = {
-    "-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not",
-    "--include", "--exclude", "--exclude-dir", "--exclude-from", "--ignore-file",
+_CONTEXT_VALUES = {
     "-A", "-B", "-C", "-m", "--after-context", "--before-context", "--context",
-    "--max-count", "--max-depth", "--color", "--content", "--command", "--diff",
-    "--hook-event", "--top-k",
+    "--max-count",
+}
+_VALUES = {
+    "rg": _CONTEXT_VALUES | {
+        "-g", "--glob", "-G", "--glob-not", "--iglob", "-t", "--type", "-T", "--type-not",
+        "-r", "--replace", "--ignore-file", "--type-add", "--type-clear", "-d", "--max-depth",
+        "--color", "--colors", "--sort", "--sortr", "-j", "--threads", "-E", "--encoding",
+        "--max-filesize", "-M", "--max-columns", "--engine", "--pre", "--pre-glob",
+        "--dfa-size-limit", "--regex-size-limit", "--max-bytes", "--context-separator",
+        "--field-context-separator", "--field-match-separator", "--path-separator",
+        "--hostname-bin", "--hyperlink-format", "--in",
+    },
+    "grep": _CONTEXT_VALUES | {
+        "--include", "--exclude", "--exclude-dir", "--exclude-from", "-d", "--directories",
+        "-D", "--devices", "--binary-files", "--label", "--group-separator",
+    },
+    "git grep": _CONTEXT_VALUES | {"--max-depth", "--threads"},
+    "head": {"-n", "-c", "--lines", "--bytes"},
+    "tail": {"-n", "-c", "--lines", "--bytes", "-s", "--sleep-interval", "--pid"},
+    "fd": {"-e", "--extension", "-t", "--type", "-d", "--max-depth", "-E", "--exclude"},
+    "scar check": {"--content", "--diff", "--top-k"},
+    "scar inject": {"--content", "--command", "--diff", "--top-k", "--hook-event"},
 }
 
 
@@ -94,7 +131,12 @@ def _paths(tool: str, args: list[str]) -> Iterator[str]:
             yield arg
         return
 
-    needs_pattern = tool in ("rg", "grep", "git grep", "fd", "sed")
+    accepts_pattern = tool in ("rg", "grep", "git grep", "sed")
+    needs_pattern = accepts_pattern or tool == "fd"
+    # Before a git grep separator, operands after the pattern are revisions.
+    # A separator following flags alone still leaves the pattern to consume.
+    git_separator = tool == "git grep" and "--" in args
+    takes_value = _VALUES.get(tool, ())
     options = True
     rest = iter(args)
     for arg in rest:
@@ -106,47 +148,84 @@ def _paths(tool: str, args: list[str]) -> Iterator[str]:
                 yield value if eq else next(rest, "")
             elif flag == "--files" and tool == "rg":
                 needs_pattern = False
-            elif flag in ("-e", "-f", "--regexp", "--file", "--expression"):
-                if tool != "fd":  # fd -e takes an extension, not the search term
-                    needs_pattern = False
+            elif accepts_pattern and (flag in ("--regexp", "--file", "--expression")
+                                      or flag.startswith(("-e", "-f"))):
+                needs_pattern = False
+                if not eq and (len(flag) == 2 or flag.startswith("--")):
+                    next(rest, None)
+            elif flag in takes_value:
                 if not eq:
                     next(rest, None)
-            elif not eq and (flag in _TAKES_VALUE or
-                             (tool in ("head", "tail") and flag in ("-n", "-c", "--lines", "--bytes"))):
-                next(rest, None)
         elif needs_pattern:
             needs_pattern = False
-        else:
+        elif tool != "scar inject" and not (git_separator and options):
             yield arg
 
 
-def classify_command(command: str, path_anchors: Sequence[str], *scar_patterns: str,
-                     root: Path = Path("."), cwd: Path | None = None) -> CommandCheck:
-    """Grade one command against one scar. Sources are literal strings, never
-    regexes to run against the command. A literal echo wins a tie. Paths are
-    lexical: no filesystem probes, glob expansion or symlink resolution."""
+def _relative_paths(paths: Iterator[str], root: Path, cwd: Path) -> Iterator[str]:
+    """Lexical only: no filesystem probes, glob expansion or symlink resolution."""
+    for path in paths:
+        if not path or path == "-":
+            continue
+        absolute = Path(os.path.normpath(cwd / path))
+        try:
+            rel = absolute.relative_to(root).as_posix()
+        except ValueError:
+            continue
+        if rel != ".." and not rel.startswith("../"):
+            yield rel
+
+
+def parse_command(command: str | Sequence[str], *, root: Path = Path("."),
+                  cwd: Path | None = None) -> ParsedCommand:
+    """Preserve argv boundaries. Only shell source goes through shlex, once
+    per call. Never classify a truncated prefix as if it were a full command."""
+    texts = (command,) if isinstance(command, str) else tuple(command)
+    if sum(map(len, texts)) + len(texts) - 1 > MAX_ANCHOR_SCAN:
+        return _UNPARSED
     try:
-        words = _first_command(command)
+        words = _first_command(command) if isinstance(command, str) else list(command)
+        if (len(words) >= 3 and os.path.basename(words[0]) in ("bash", "sh", "zsh")
+                and words[1] in ("-c", "-lc")):
+            words = _first_command(words[2])
     except ValueError:  # shlex: unterminated quoting or a dangling escape
-        words = []
+        return _UNPARSED
     if not words:
-        return CommandCheck("unparsed", None, 0)
-    tool, *args = words
+        return _UNPARSED
+    tool, args = os.path.basename(words[0]), words[1:]
+    pinned = None
+    if tool == "scar" and args:
+        if args[0] == "--root" and len(args) >= 2:
+            pinned, args = args[1], args[2:]
+        elif args[0].startswith("--root="):
+            pinned, args = args[0].partition("=")[2], args[1:]
     if tool in ("git", "scar") and args:
         tool += " " + args.pop(0)
-    kind = _command_class(tool, args)
-    count = 0
-    if kind != "other" and path_anchors:
-        for path in _paths(tool, args):
-            if not path or path == "-":
-                continue
-            absolute = Path(os.path.normpath((cwd or root) / path))
-            try:
-                rel = absolute.relative_to(root).as_posix()
-            except ValueError:
-                continue
-            if rel != ".." and not rel.startswith("../") and any(
-                    _path_anchor_overlaps(anchor, rel) for anchor in path_anchors):
-                count += 1
-    echo = any(source and source in command for source in scar_patterns)
-    return CommandCheck(kind, "echo" if echo else "area_check" if count else None, count)
+    kind = _CLASSES.get(tool, "other")
+    if tool == "sed" and ("-n" not in args or any(a.startswith("-i") for a in args)):
+        kind = "other"
+    if kind == "other":
+        return ParsedCommand(kind, (), texts)
+    base = cwd or root
+    if pinned is not None:
+        # --root selects both a store and the base of its relative paths.
+        if not pinned or Path(os.path.normpath(base / pinned)) != root:
+            return ParsedCommand(kind, (), texts)
+        base = root
+    if tool == "scar lint":
+        return ParsedCommand(kind, (".",) if pinned else (), texts)
+    paths = tuple(_relative_paths(_paths(tool, args), root, base))
+    return ParsedCommand(kind, paths, texts)
+
+
+def classify_command(command: str | Sequence[str] | ParsedCommand, path_anchors: Sequence[str],
+                     *scar_patterns: str) -> CommandCheck:
+    """Grade a command against one scar. A literal echo wins a tie. Sources
+    are never executed as regexes against command text."""
+    if not isinstance(command, ParsedCommand):
+        command = parse_command(command)
+    count = sum(any(_path_anchor_overlaps(anchor, path) for anchor in path_anchors)
+                for path in command.paths)
+    echo = any(source and source in text for source in scar_patterns for text in command.texts)
+    grade = "echo" if echo else "area_check" if count else None
+    return CommandCheck(command.command_class, grade, count)

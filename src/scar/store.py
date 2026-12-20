@@ -530,9 +530,20 @@ class ScarStore:
             return None
         return rel.as_posix()
 
+    def _inventory(self) -> tuple[list[Path], bool]:
+        """One listing supplies both the scar files and config presence. A
+        command hook with no config needs no extra filesystem operation."""
+        files = []
+        has_config = False
+        for f in self.scars_dir.glob("*"):
+            if f.name == config.CONFIG_NAME:
+                has_config = True
+            elif f.match("*.md") and f.name.lower() not in SKIP_NAMES and not f.name.startswith("_"):
+                files.append(f)
+        return sorted(files), has_config
+
     def _scar_files(self):
-        return [f for f in sorted(self.scars_dir.glob("*.md"))
-                if f.name.lower() not in SKIP_NAMES and not f.name.startswith("_")]
+        return self._inventory()[0]
 
     def rel(self, source: Path) -> str:
         """A scar file's key: repo-relative, always present, so a scar with no
@@ -603,9 +614,16 @@ class ScarStore:
         and re-parses every scar file a second time per edit. Deliberately a
         fresh read, not an instance cache, commands that write scars and
         re-read through the same store must never see stale results."""
+        firing, broken, _ = self.scan_with_config()
+        return firing, broken
+
+    def scan_with_config(self) -> tuple[list[tuple[Path, Scar]], list[Path], bool]:
+        """Like scan(), also reporting whether the listing included a config
+        file. Only config.load reads its contents, and only if needed."""
+        files, has_config = self._inventory()
         firing: list[tuple[Path, Scar]] = []
         broken: list[Path] = []
-        for f in self._scar_files():
+        for f in files:
             try:
                 scar = read_scar(f)
             except (ParseError, OSError):
@@ -619,7 +637,7 @@ class ScarStore:
                 # Parsed, but a field a person vouched for is unreadable (#532):
                 # not injected, and named with the unparseable files.
                 broken.append(f)
-        return firing, broken
+        return firing, broken, has_config
 
     def broken(self) -> list[Path]:
         out = []

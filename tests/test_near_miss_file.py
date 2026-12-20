@@ -1,7 +1,7 @@
 """The near-miss file (#550): its one path owner, its one writer, its reader.
 
 `near-miss.jsonl` holds rows about what an agent ran shortly after a scar
-fired on a command. It is a separate file from the firing log so no firing-log
+fired on an edit or command. It is a separate file from the firing log so no firing-log
 reader (stats, cooldown, reviews) can ever see it, and a row has a CLOSED set
 of fields so no command text, and no hash of one, can be put in it.
 """
@@ -89,6 +89,27 @@ def test_a_present_firing_arm_is_not_declared_absent(sdir):
     assert rec["firing_arm"] == "held_out" and rec["absent_keys"] == []
 
 
+@pytest.mark.parametrize("key", list(ROW))
+def test_each_observation_requires_all_its_fields(sdir, key):
+    with pytest.raises(ValueError):
+        append_near_miss({k: v for k, v in ROW.items() if k != key})
+    assert not near_miss_path().exists()
+
+
+@pytest.mark.parametrize("bad", [
+    {"ts": "2026-12-19"}, {"repo": ""}, {"repo": "rg payments"},
+    {"session_key": None}, {"session_key": "raw-session-id"},
+    {"scar_id": True}, {"scar_id": 0}, {"seconds_since_firing": -1},
+    {"path_overlap_count": "rg payments"}, {"path_overlap_count": False},
+    {"firing_arm": "rg payments"}, {"absent_keys": ["rg payments"]},
+    {"grade": ["echo"]}, {"command_class": {}}, {"kind": "candidate"},
+])
+def test_metadata_cannot_be_used_to_append_free_text(sdir, bad):
+    with pytest.raises(ValueError):
+        append_near_miss({**ROW, **bad})
+    assert not near_miss_path().exists()
+
+
 @pytest.mark.parametrize("extra", [
     {"command": "rg SENTINEL-command-text src/payments"},
     {"command_hash": "ab" * 32},
@@ -160,7 +181,7 @@ def test_no_firing_log_reader_yields_a_near_miss_row(tmp_path):
 def _fire(repo, ts, target, scar_ids, armed, edit_id):
     return {"ts": ts, "repo": str(repo), "target": target, "scar_ids": scar_ids,
             "count": len(scar_ids), "armed_ids": armed, "edit_id": edit_id,
-            "verdict_expected": True}
+            "anchor_kind": "edit", "verdict_expected": bool(armed)}
 
 
 def test_stats_cooldown_and_reviews_are_unchanged_by_a_near_miss_file(
@@ -175,7 +196,8 @@ def test_stats_cooldown_and_reviews_are_unchanged_by_a_near_miss_file(
     log = sdir / "firing-log.jsonl"
     log.write_text("".join(json.dumps(r) + "\n" for r in [
         _fire(repo.resolve(), "2026-08-30T09:00:00", "a.py", [1], [1], "e1"),
-        _fire(repo.resolve(), "2026-08-30T09:01:00", "b.py", [1, 2], [1, 2], "e2")]))
+        _fire(repo.resolve(), "2026-08-30T09:01:00", "b.py", [1, 2], [1, 2], "e2"),
+        _fire(repo.resolve(), "2026-08-30T09:02:00", "c.py", [], [], "e3")]))
 
     def snapshot():
         capsys.readouterr()
@@ -185,6 +207,7 @@ def test_stats_cooldown_and_reviews_are_unchanged_by_a_near_miss_file(
                 read_firing_log_records(log), log.read_bytes())
 
     before = snapshot()
+    assert before[0] == 0 and before[1]["injection_rate"] == 0.667
     for _ in range(3):
         append_near_miss({**ROW, "repo": str(repo.resolve())})
     assert (sdir / "near-miss.jsonl").exists()

@@ -259,7 +259,11 @@ def test_codex_pretool_ignores_path_outside_repo(repo, monkeypatch, capsys, tmp_
     assert not (repo / "state" / "firing-log.jsonl").exists()
 
 
-def test_codex_bash_checks_a_prior_patch_in_its_own_session(repo, monkeypatch, capsys):
+@pytest.mark.parametrize("command", [
+    "rg retry payments/", ["bash", "-lc", "rg retry payments/"],
+    ["/bin/zsh", "-c", "rg retry payments/"], ["rg", "retry", "payments/"],
+])
+def test_codex_bash_checks_a_prior_patch_in_its_own_session(repo, monkeypatch, capsys, command):
     (repo / ".scars" / "config.json").write_text('{"near_miss": {"scars": [1]}}')
     monkeypatch.setattr(clock, "now", lambda: "2026-12-19T10:00:00")
     patch = "*** Begin Patch\n*** Update File: payments/a.py\n@@\n+retry()\n*** End Patch"
@@ -268,11 +272,16 @@ def test_codex_bash_checks_a_prior_patch_in_its_own_session(repo, monkeypatch, c
     assert out_json(capsys)
     (firing,) = rows(repo)
     monkeypatch.setattr(clock, "now", lambda: "2026-12-19T10:01:00")
-    bash = {"tool_name": "Bash", "tool_input": {"command": "rg retry payments/"},
+    bash = {"tool_name": "Bash", "tool_input": {"command": command},
             "tool_use_id": "exec-search", "session_id": "session-test", "cwd": str(repo)}
     # The same raw session id on another host must not join the Codex firing.
     feed(monkeypatch, bash)
     assert main(["hook", "precheck-command"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert not firing_log.near_miss_path().exists()
+    # An argv search term is one argument, even when it contains a space.
+    feed(monkeypatch, {**bash, "tool_input": {"command": ["rg", "needle payments/", "docs/"]}})
+    assert main(["hook", "codex-pretool"]) == 0
     assert capsys.readouterr() == ("", "")
     assert not firing_log.near_miss_path().exists()
     feed(monkeypatch, bash)

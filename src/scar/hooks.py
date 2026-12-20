@@ -490,8 +490,9 @@ class PayloadShape:
     A field is "wrong" only when it is present, not null, and not the listed
     type. Absent and null are the host's way of saying "none" and every
     handler already treats them that way. `argv_fields` accept either text or
-    a list of text (a shell tool's argv) and arrive as one space-joined
-    string. These are the types our code needs, not a claim about each host's
+    a list of text (a shell tool's argv). Command anchors see the space-joined
+    string. Argument-aware code can still use the validated words. These
+    are the types our code needs, not a claim about each host's
     published schema."""
     strings: tuple[str, ...]
     nested: str
@@ -509,6 +510,10 @@ TOOL_INPUT_SHAPE = PayloadShape(
     nested="tool_input",
     nested_strings=("file_path", "notebook_path"),
     argv_fields=("command",))
+
+# A private key that cannot come from JSON. Joining argv for command-anchor
+# matching loses the difference between a path and part of a search term.
+_ARGV = object()
 
 # Windsurf/Cascade names the same things differently. `trajectory_id` is not
 # listed: it is only ever passed through str().
@@ -579,6 +584,7 @@ def validate_payload(payload: object, shape: PayloadShape, hook: str,
             continue
         if name in shape.argv_fields and isinstance(value, list) \
                 and all(isinstance(x, str) for x in value):
+            inner[_ARGV, name] = tuple(value)
             inner[name] = " ".join(value)
             continue
         if not isinstance(value, str):
@@ -1000,10 +1006,10 @@ def record_near_miss(store: ScarStore, payload: dict, command: str, runtime: str
             return  # lint reports an unreadable config, capture stays off
         if not observed:
             return
-        from .near_miss import classify_command, recent_firings
+        from .near_miss import classify_command, parse_command, recent_firings
         repo = str(store.root)
         now = clock.now()
-        rows = read_firing_log_records(firing_log_path(), tail=NEAR_MISS_TAIL_LINES)
+        rows = read_firing_log_records(firing_log_path(), tail=NEAR_MISS_TAIL_LINES, strict=True)
         # When no id was supplied, exclude just the row we successfully
         # appended. A different call in this same second is still eligible.
         if current is not None and not signals.edit_id and current in rows:
@@ -1013,15 +1019,17 @@ def record_near_miss(store: ScarStore, payload: dict, command: str, runtime: str
         if not ages:
             return
         cwd = Path(payload.get("cwd") or os.getcwd())
+        source = payload["tool_input"].get((_ARGV, "command"), command)
+        parsed = parse_command(source, root=store.root, cwd=cwd)
         for _, scar in firing:
-            if scar.id not in ages:
+            age = ages.pop(scar.id, None)
+            if age is None:
                 continue
-            check = classify_command(command, scar.path_anchors, *scar.pattern_anchors,
-                                     scar.violation, root=store.root, cwd=cwd)
+            check = classify_command(parsed, scar.path_anchors, *scar.pattern_anchors, scar.violation)
             if check.grade is not None:
                 firing_log.append_near_miss({
                     "ts": now, "repo": repo, SESSION_KEY_KEY: signals.session_key,
-                    "scar_id": scar.id, "seconds_since_firing": ages.pop(scar.id),
+                    "scar_id": scar.id, "seconds_since_firing": age,
                     "grade": check.grade, "command_class": check.command_class,
                     "path_overlap_count": check.path_overlap_count,
                 })
@@ -1039,7 +1047,7 @@ def _precheck_command_payload(payload: dict,
     if store is None:
         return 0
     from .match import rank_and_census_for_command
-    firing, broken = store.scan()  # one directory pass, not two (#186)
+    firing, broken, has_config = store.scan_with_config()
     matches, census = rank_and_census_for_command(store, command, firing=firing)
     current = None
     if matches:
@@ -1059,7 +1067,8 @@ def _precheck_command_payload(payload: dict,
                               matched=census, matched_by=_matched_by_of(matches),
                               signals=CallSignals.from_payload(payload, runtime),
                               anchor_kind="command")
-    record_near_miss(store, payload, command, runtime, firing=firing, current=current)
+    if has_config:
+        record_near_miss(store, payload, command, runtime, firing=firing, current=current)
     record_candidate_matches(store, runtime=runtime, command=command,
                              signals=lambda: CallSignals.from_payload(payload, runtime))
     return 0

@@ -21,8 +21,10 @@ where the log lives, including the ``SCAR_STATE_DIR`` override).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
+from . import clock
 from .state import NO_STATE, state_dir
 
 _TAIL_BLOCK = 64 * 1024
@@ -44,15 +46,17 @@ NEAR_MISS_KIND = "near_miss"
 # or object, hiding the other rows from every reader (scar 0012).
 _NOT_FIRINGS = (CANDIDATE_KIND, NEAR_MISS_KIND)
 
-# A near-miss row has a CLOSED set of fields and closed value sets for the two
-# enumerations. No command text, no hash of one, no argv, no path: a field
+# A near-miss row has a CLOSED set of fields and closed enumerations.
+# No command text, no hash of one, no argv, no checked path: a field
 # outside this set is refused, so a later edit cannot add one without changing
 # this module (and the SPEC that documents it).
-NEAR_MISS_FIELDS = frozenset({
-    "kind", "ts", "repo", "session_key", "scar_id", "grade", "seconds_since_firing",
-    "firing_arm", "command_class", "path_overlap_count", "absent_keys"})
+_REQUIRED_CHECK_FIELDS = frozenset({
+    "ts", "repo", "session_key", "scar_id", "grade", "seconds_since_firing",
+    "command_class", "path_overlap_count"})
+NEAR_MISS_FIELDS = _REQUIRED_CHECK_FIELDS | {"kind", "absent_keys", "firing_arm"}
 NEAR_MISS_GRADES = frozenset({"area_check", "echo"})
 NEAR_MISS_COMMAND_CLASSES = frozenset({"search", "read", "scar", "other", "unparsed"})
+_FIRING_ARMS = frozenset({"treated", "held_out", "unassigned", "none"})
 
 
 def append_record(path: Path, record: dict) -> None:
@@ -101,6 +105,29 @@ def near_miss_path() -> Path:
     return state_dir() / "near-miss.jsonl"
 
 
+def _validate_near_miss(record: dict) -> None:
+    """Keep free text out of the metadata too. Only the writer can stamp
+    kind and absent_keys. Never put a rejected value into a diagnostic."""
+    if record.keys() - _REQUIRED_CHECK_FIELDS - {"firing_arm"}:
+        raise ValueError("not a near-miss field")
+    if _REQUIRED_CHECK_FIELDS - record.keys():
+        raise ValueError("missing near-miss field")
+    if clock.parse_timestamp(record["ts"]) is None:
+        raise ValueError("invalid near-miss timestamp")
+    repo, key = record["repo"], record["session_key"]
+    if not isinstance(repo, str) or not Path(repo).is_absolute():
+        raise ValueError("near-miss repo must be an absolute path")
+    if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key):
+        raise ValueError("invalid near-miss session key")
+    for name in ("scar_id", "seconds_since_firing", "path_overlap_count"):
+        if type(record[name]) is not int or record[name] < (1 if name == "scar_id" else 0):
+            raise ValueError(f"invalid near-miss {name}")
+    for name, choices in (("grade", NEAR_MISS_GRADES), ("command_class", NEAR_MISS_COMMAND_CLASSES),
+                          ("firing_arm", _FIRING_ARMS)):
+        if name in record and (not isinstance(record[name], str) or record[name] not in choices):
+            raise ValueError(f"invalid near-miss {name}")
+
+
 def append_near_miss(record: dict) -> bool:
     """Append one near-miss row, stamped ``kind: near_miss``, to
     ``near_miss_path()``. It takes no path, so it cannot be pointed at the
@@ -115,18 +142,10 @@ def append_near_miss(record: dict) -> bool:
     Returns False and writes and creates nothing under ``NO_STATE``. Any other
     failure raises, exactly as ``append_record`` does: the caller in hooks owns
     fail-open handling and ``record_hook_failure``."""
-    extra = sorted(set(record) - NEAR_MISS_FIELDS)
-    if extra:
-        raise ValueError(f"not a near-miss field: {', '.join(extra)}")
-    if record.get("grade") not in NEAR_MISS_GRADES:
-        raise ValueError(f"near-miss grade must be one of {sorted(NEAR_MISS_GRADES)}")
-    if record.get("command_class") not in NEAR_MISS_COMMAND_CLASSES:
-        raise ValueError("near-miss command_class must be one of "
-                         f"{sorted(NEAR_MISS_COMMAND_CLASSES)}")
+    _validate_near_miss(record)
     if not candidate_activity_measured():
         return False
-    absent = sorted(set(record.get("absent_keys", ())) | (
-        set() if "firing_arm" in record else {"firing_arm"}))
+    absent = [] if "firing_arm" in record else ["firing_arm"]
     append_record(near_miss_path(), {**record, "kind": NEAR_MISS_KIND, "absent_keys": absent})
     return True
 

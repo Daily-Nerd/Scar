@@ -25,18 +25,16 @@ def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def seconds_since(ts: object, *, now: str) -> int | None:
-    """Signed age at a single sample of now(). Only accept the firing log's
-    exact local format, never a bare date, a timezone or a partial time."""
+def parse_timestamp(ts: object) -> datetime | None:
+    """Read only the firing log's exact local format, never a bare date,
+    a timezone or a partial time."""
     if not isinstance(ts, str) or len(ts) != 19:
         return None
     try:
         when = datetime.fromisoformat(ts)
     except ValueError:
         return None
-    if when.isoformat() != ts:
-        return None
-    return int((datetime.fromisoformat(now) - when).total_seconds())
+    return when if when.isoformat() == ts else None
 
 
 def month_index() -> int:
