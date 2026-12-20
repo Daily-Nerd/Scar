@@ -47,8 +47,8 @@ class Config:
     # Scar id to the record hash it had when signing was turned on.
     pre_signing: dict[int, str] = field(default_factory=dict)
     # How many shared-matcher matches make a pending candidate worth a review
-    # (#536). 0 turns the review-queue row off. Read at report time only, never
-    # by a hook. None means the key is present but invalid: a missing key is
+    # (#536). 0 turns the review-queue row off. Applied only when reporting.
+    # None means the key is present but invalid: a missing key is
     # not a value, so it is NOT the default, and reports show a null threshold.
     candidate_review_after_matches: int | None = DEFAULT_CANDIDATE_REVIEW_AFTER_MATCHES
     # Scars whose near misses are captured (#550): `near_miss.scars`. Opt-in.

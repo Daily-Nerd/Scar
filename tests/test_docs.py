@@ -1348,3 +1348,16 @@ def test_spec_documents_the_near_miss_file():
                    "no command text", "no hash of one", "Nothing in Scar reads it",
                    "closed set"):
         assert needle in section, needle
+
+
+def test_near_miss_window_and_check_classes_match_the_hook():
+    from scar import firing_log, hooks, near_miss
+    from scar.match import MAX_ANCHOR_SCAN
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    section = spec[spec.index("### 9.15 "):spec.index("## 10. Signed promotion")]
+    for needle in (f"{near_miss.WINDOW_SECONDS // 60} minutes",
+                   f"{hooks.NEAR_MISS_TAIL_LINES} lines", "same session", "scar_ids",
+                   "Claude Code", "Codex", "Bash", "first simple command",
+                   "git grep", "sed -n", "scar inject", "scar lint", f"{MAX_ANCHOR_SCAN:,} characters",
+                   *firing_log.NEAR_MISS_GRADES, *firing_log.NEAR_MISS_COMMAND_CLASSES):
+        assert needle in section, needle

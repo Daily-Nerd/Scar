@@ -921,24 +921,60 @@ with orphan detection and injection, and this section does not change it.
 
 ### 9.15 Near misses are recorded in their own file
 
-A repository that opts in (10.6, `near_miss.scars`) has the commands an agent
-runs shortly after a scar fired on a command recorded in `near-miss.jsonl` in
-the machine state folder. It is a separate file, never the firing log, so no
-firing count, cooldown, review or `scar stats` figure can include it, and the
-firing-log reader drops a `kind: near_miss` row even if one is found there. It
-is internal like the other state files. Nothing in Scar reads it for any
-decision; it is evidence for a later measurement.
+In a repository that opts in (10.6), the Claude Code and Codex Bash hooks
+record a summary of a check in `near-miss.jsonl` in the machine state folder.
+This runs before Bash executes. It records an attempt to check something,
+without claiming the command succeeded or the agent followed the advice.
+Windsurf and the hosts' own read and search tools are outside this measurement.
+
+The hook considers the last 500 lines of the firing log. A check has to follow
+a reminder in the same repository and the same session (`session_key`), within
+30 minutes inclusive. A missing session key disables capture. A reminder that
+has scrolled past those lines is invisible. For each configured scar the hook
+uses its latest prior showing in `scar_ids` on an edit or command, including a
+one-line reminder, whether or not it had a violation rule. Only rows marked
+as edits or commands qualify. Repeat deliveries of one call id cannot reset
+the window. The hook excludes its own firing even without an id, but it
+cannot distinguish two deliveries without ids from two separate calls.
+Separate calls can be zero seconds apart.
+
+At most one row per observed scar is written on each hook invocation. The
+grades use the scar's current anchors and violation rule.
+
+- `area_check` requires an explicit path argument overlapping a path anchor
+  under the directory rule of 9.14. Search commands are `rg`, `grep`, `git grep`,
+  `find` and `fd`. Read commands are `cat`, `head`, `tail`, `sed -n` and `less`.
+  The Scar commands are `scar check`, `scar inject --path` and `scar lint`
+  with an explicit root (`scar --root . lint`). A bare `scar lint` has no
+  explicit path. A pinned `--root` must name this repository. It is the base
+  for relative paths in `check` and `inject`. Without a pin, the base is the
+  working directory. Only the first simple command on the first line is checked
+  for paths. The hook preserves argument boundaries and recognizes scripts
+  passed to `bash`, `sh` and `zsh` with `-c` or `-lc`. It compares paths
+  without running anything, expanding globs or resolving
+  symlinks. Other wrappers and complex shell syntax can go unrecognized.
+- `echo` means the command text contains the literal source of a pattern
+  anchor or violation rule. This grade wins if both apply. An otherwise
+  unlisted command can produce an echo with class `other`. A command with
+  unreadable quoting or more than 65,536 characters (the anchor scan limit)
+  is `unparsed`. The hook skips it without grading a truncated prefix.
+
+The file is separate from the firing log. No firing count, cooldown, review or
+`scar stats` figure includes it. The firing-log reader drops a `kind: near_miss`
+row even if one is found there. Nothing in Scar reads it for any decision.
+Capture errors leave the hook output and exit code unchanged. The hook failure
+log records an unexpected error with a fixed message.
 
 A row is one JSON object with a closed set of fields and no others:
 `kind: near_miss`, `ts`, `repo`, `session_key` (the hashed key of 9.6),
 `scar_id`, `grade` (`area_check` or `echo`), `seconds_since_firing`,
 `firing_arm`, `command_class` (`search`, `read`, `scar`, `other` or
 `unparsed`), `path_overlap_count` (a count, never a path) and `absent_keys`.
-There is no command text and no hash of one: the writer refuses any field
-outside the set, so a command's words have no place to go. `firing_arm` is
-absent until arms are assigned and is then listed in `absent_keys`; it is never
-written as a placeholder, because a missing key is not a value. Under no state
-folder the writer writes and creates nothing. `scar gc` does not truncate this file yet.
+This file contains no command text and no hash of one. Existing firing and
+candidate logs can independently record a matching command as their `target`.
+The writer lists `firing_arm` in `absent_keys` until arms are assigned.
+Without a usable state folder it creates nothing. `scar gc` does not truncate
+this file yet.
 
 ## 10. Signed promotion
 
@@ -1089,16 +1125,18 @@ A candidate never keeps an act or a receipt: `prepare_promotion` clears both.
 - `candidate_review_after_matches`: a whole number of 0 or more (not `true`),
   default 10. It is how many shared-matcher matches (9.3, candidate activity)
   make a pending candidate worth a review. `0` turns the review-queue row and
-  `over_threshold` off. It is read at report time only, never by a hook, and
+  `over_threshold` off. It is applied at report time only and
   has nothing to do with signing. An older Scar ignores the key. An invalid
   value never fails the load, because the same load gates signing and
   `scar promote`: the threshold reads as `null` (not the default, a missing
   key is not a value), reports show `threshold: null` and
   `over_threshold: null`, and `scar lint` reports the key as an error.
-- `near_miss`: an object with `scars`, a list of scar ids (whole numbers of 1
-  or more, not `true`). It is opt-in: only the scars listed have their near
-  misses captured (the commands an agent runs shortly after a scar fired on a
-  command), and a repository without the key pays no extra reads in the hook.
+- `near_miss` is an object with `scars`, a list of scar ids (whole numbers of 1
+  or more, excluding `true`). Capture is opt-in. For example,
+  `{"near_miss": {"scars": [19]}}` enables checks after reminders for scar 19
+  only (9.15). The existing scar directory listing identifies whether the
+  config file exists. With a session key, the hook reads a present config
+  to find the key. Without observed scars, capture skips the firing log.
   Absent means capture is off. Duplicate ids collapse. An empty list is valid
   and captures nothing. An older Scar ignores the key. An invalid value (not an
   object, `scars` missing or not a list, an entry that is not a whole number of
