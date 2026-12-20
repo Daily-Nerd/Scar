@@ -21,7 +21,9 @@ from typing import Callable
 from rich_argparse import RichHelpFormatter
 
 from .disposition import PULL, dispose, render_inputs
-from .firing_log import call_identity, read_firing_log_records
+from .firing_log import (
+    VIOLATION_ORIGINS, VIOLATION_ORIGIN_VERSION, call_identity, read_firing_log_records,
+)
 from .lint import Finding, _is_redos_prone, lint_text, render_fit_findings
 from .record import apply_amendment, escape_display, render_fit
 from .match import (
@@ -2668,7 +2670,8 @@ def _cmd_why(args) -> int:
     return 0
 
 
-def _read_firing_log(log_path: Path) -> list[dict]:
+def _read_firing_log(log_path: Path, *,
+                     duplicates: dict[tuple, list[dict]] | None = None) -> list[dict]:
     """Read the machine-global firing log, deduplicated for reporting.
 
     Line-shape defence (landmine #12: blanket per-line guard, keep only dicts,
@@ -2677,6 +2680,8 @@ def _read_firing_log(log_path: Path) -> list[dict]:
     what the landmine records.
 
     Rows describing the same tool call are collapsed (#250), see firing_log.call_identity.
+    Stats can keep the other deliveries for origin reconciliation. The first
+    row still determines the time window and every existing metric.
     """
     records = []
     seen: set[tuple] = set()
@@ -2684,6 +2689,8 @@ def _read_firing_log(log_path: Path) -> list[dict]:
         key = call_identity(rec)
         if key is not None:
             if key in seen:
+                if duplicates is not None:
+                    duplicates.setdefault(key, []).append(rec)
                 continue
             seen.add(key)
         records.append(rec)
@@ -3282,6 +3289,100 @@ def _aggregate_firings(records: list[dict]) -> dict:
             "total": sum(counts.values())}
 
 
+def _origin_ids(value: object) -> set[int]:
+    """Each scar contributes at most once per target on a verdict row."""
+    if not isinstance(value, list):
+        return set()
+    return {sid for sid in value if type(sid) is int and sid > 0}
+
+
+@dataclass
+class _OriginLink:
+    """Evidence for one (repo, edit, target, scar) across hook deliveries."""
+    runtime: str | None = None
+    session: str | None = None
+    precheck: int | None = None
+    label: str | None = None
+    observed: bool = False
+    conflict: bool = False
+
+    def add(self, row: dict, sid: int, precheck: int | None) -> None:
+        # Neither runtime nor session is in call_identity. Every delivery
+        # must agree before the verdict can inherit a label.
+        runtime = row.get("runtime")
+        if not isinstance(runtime, str) or not runtime or self.runtime not in (None, runtime):
+            self.conflict = True
+        else:
+            self.runtime = runtime
+        if "session_key" in row:
+            session = row["session_key"]
+            if not isinstance(session, str) or not session or self.session not in (None, session):
+                self.conflict = True
+            else:
+                self.session = session
+
+        if precheck is None:
+            self.observed = True
+            return
+        if self.precheck not in (None, precheck):
+            self.conflict = True
+        self.precheck = precheck
+        # A legacy delivery makes no claim. A new empty map explicitly
+        # reports no label, which conflicts with a labeled delivery.
+        if "violation_origin" not in row:
+            return
+        origins = row.get("violation_origin")
+        label = origins.get(str(sid)) if isinstance(origins, dict) else None
+        if label not in VIOLATION_ORIGINS or self.label not in (None, label):
+            self.conflict = True
+        else:
+            self.label = label
+
+
+def _origin_block(by_repo: dict[str, list[dict]],
+                  duplicates: dict[tuple, list[dict]] | None = None) -> dict:
+    """#561: count observed violations after the usual dedup and scope filters.
+
+    Origin requires a unique precheck for this edit, target and scar. The
+    earlier firing that suffices for compliance.V can belong to another edit.
+    """
+    per_scar = []
+    for repo, records in sorted(by_repo.items()):
+        links: dict[tuple, _OriginLink] = {}
+        for index, first in enumerate(records):
+            # Codex shares an edit id across every file in a patch. Without
+            # an id or target, each retained verdict stands alone (Windsurf).
+            call = (first.get("repo"), first.get("edit_id"), first.get("target"))
+            joinable = all(isinstance(part, str) and part for part in call)
+            others = duplicates.get(call_identity(first), ()) if duplicates else ()
+            for row in (first, *others):
+                version = row.get("violation_origin_version")
+                if (type(version) is int and version == VIOLATION_ORIGIN_VERSION
+                        and row.get("verdict_observed") is True):
+                    ids = _origin_ids(row.get("violation_ids"))
+                    source = None
+                elif (joinable and row.get("anchor_kind") == "edit"
+                      and "verdict_observed" not in row and "violation_ids" not in row):
+                    ids = _origin_ids(row.get("armed_ids")) & _origin_ids(row.get("scar_ids"))
+                    source = index  # two distinct prechecks make the link ambiguous
+                else:
+                    continue
+                for sid in ids:
+                    key = (call if joinable else index, sid)
+                    links.setdefault(key, _OriginLink()).add(row, sid, source)
+
+        counts: dict[int, dict[str, int]] = {}
+        for (_, sid), link in links.items():
+            if not link.observed:
+                continue
+            label = link.label if link.label and not link.conflict else "unjoined"
+            bucket = counts.setdefault(sid, dict.fromkeys((*VIOLATION_ORIGINS, "unjoined"), 0))
+            bucket[label] += 1
+        per_scar.extend({"repo": repo, "id": sid, **bucket}
+                        for sid, bucket in sorted(counts.items()))
+    return {"per_scar": per_scar}
+
+
 def _compliance_block(parts: list[tuple[str, dict]]) -> dict:
     """The compliance result (#373): F armed firings, V violations that
     followed an armed firing, V/F, verdict completeness, and the dominant-scar
@@ -3384,7 +3485,8 @@ def _cmd_stats(args) -> int:
                              "repositories from the log", stderr=True)
 
     log_path = firing_log_path()
-    records = _read_firing_log(log_path)
+    duplicates: dict[tuple, list[dict]] = {}
+    records = _read_firing_log(log_path, duplicates=duplicates)
 
     # Window BEFORE any metric runs, so injection_rate and retrieval_misses are
     # computed by the same code that computes them unwindowed (#258). A bad
@@ -3412,10 +3514,10 @@ def _cmd_stats(args) -> int:
               if (lo is not None or hi is not None) else None)
 
     if getattr(args, "all_repos", False):
-        return _stats_all_repos(records, log_path, args, window)
+        return _stats_all_repos(records, log_path, args, window, duplicates=duplicates)
 
     if getattr(args, "repo", None):
-        return _stats_repo_set(records, log_path, args, window)
+        return _stats_repo_set(records, log_path, args, window, duplicates=duplicates)
 
     store = _require_store(args)
     if store is None:
@@ -3425,7 +3527,8 @@ def _cmd_stats(args) -> int:
     # (resolved), so exact string match is the same resolution on both sides.
     # Records missing the field can't be attributed, excluded, not guessed.
     repo_key = str(store.root)
-    agg = _aggregate_firings([r for r in records if r.get("repo") == repo_key])
+    scoped = [r for r in records if r.get("repo") == repo_key]
+    agg = _aggregate_firings(scoped)
     counts, per_scar, last_fired = agg["counts"], agg["per_scar"], agg["last_fired"]
     fired_scars = [e for e in per_scar if e["count"] > 0]
     most_fired = fired_scars[0]["id"] if fired_scars else None
@@ -3453,6 +3556,7 @@ def _cmd_stats(args) -> int:
         **_stage_block(agg),
         **_health_block(agg),
         "compliance": _compliance_block([(repo_key, agg)]),
+        "violation_origin": _origin_block({repo_key: scoped}, duplicates),
         "advisories": advisories,
     }
     if window is not None:
@@ -3491,7 +3595,8 @@ def _cmd_stats(args) -> int:
 
 
 def _stats_all_repos(records: list[dict], log_path: Path, args,
-                     window: dict | None = None) -> int:
+                     window: dict | None = None, *,
+                     duplicates: dict[tuple, list[dict]] | None = None) -> int:
     """Machine-global stats view (#137): one group per repo recorded in the
     log, each aggregated independently. Ids are NEVER merged across repos,
     a foreign repo's #1 is a different scar than this repo's #1. Repo-local
@@ -3510,7 +3615,8 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
                        "per_scar": agg["per_scar"],
                        "last_fired": agg["last_fired"],
                        **_stage_block(agg), **_health_block(agg),
-                       "compliance": _compliance_block([(repo_key, agg)])})
+                       "compliance": _compliance_block([(repo_key, agg)]),
+                       "violation_origin": _origin_block({repo_key: by_repo[repo_key]}, duplicates)})
     groups.sort(key=lambda g: (-g["total_firings"], g["repo"]))
     data = {"all_repos": True, "repos": groups}
     if window is not None:
@@ -3549,7 +3655,8 @@ def _resolve_repo_key(path_text: str) -> str:
 
 
 def _stats_repo_set(records: list[dict], log_path: Path, args,
-                    window: dict | None = None) -> int:
+                    window: dict | None = None, *,
+                    duplicates: dict[tuple, list[dict]] | None = None) -> int:
     """Repository-set scope (#373): `--repo PATH` (repeatable). Records are
     filtered to the set BEFORE any metric runs, the same way the window is, so
     the compliance block is computed by the code that computes it for one repo.
@@ -3573,6 +3680,7 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
         "total_firings": sum(a["total"] for _k, a in parts),
         "last_fired": max(last) if last else None,
         "compliance": _compliance_block(parts),
+        "violation_origin": _origin_block(by_repo, duplicates),
     }
     if window is not None:
         data["window"] = window

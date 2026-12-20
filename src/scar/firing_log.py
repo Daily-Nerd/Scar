@@ -30,6 +30,7 @@ from .state import NO_STATE, state_dir
 _TAIL_BLOCK = 64 * 1024
 
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
+           "VIOLATION_ORIGIN_VERSION", "VIOLATION_ORIGINS",
            "call_identity", "candidate_activity_measured", "candidate_activity_path",
            "read_candidate_activity", "read_firing_log_records", "read_state_lines",
            "NEAR_MISS_KIND", "append_near_miss", "near_miss_path", "read_near_misses"]
@@ -37,6 +38,13 @@ __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
 # The `kind` a candidate-activity row carries (#536). A row without `kind` is
 # never a candidate row: a missing key is not a value.
 CANDIDATE_KIND = "candidate"
+
+# A verdict can outlive its precheck (gc, reporting windows). Its own
+# marker distinguishes a missing link from an older, unmeasured row.
+VIOLATION_ORIGIN_VERSION = 1
+# Only these labels may cross the log boundary. A tuple also tolerates
+# malformed JSON values such as a list during a membership check.
+VIOLATION_ORIGINS = ("introduced", "inherited", "unknown")
 
 # The `kind` a near-miss row carries (#550). Near misses live in their own file
 # (`near_miss_path()`), and the firing-log reader drops these rows too, so a

@@ -37,6 +37,7 @@ from .atomic import atomic_write_text
 from .disposition import BLOCK, SURFACE_ONLY, WINDSURF, dispose, render_inputs, unblock
 from .hooks import (
     CallSignals,
+    _edit_origins,
     _extract_edit_content,
     _log_firing,
     _log_violation_firing,
@@ -179,7 +180,7 @@ def _fire_key(bucket: str, scar_id: int | None, target: str) -> str:
 def _respond(store: ScarStore, target: str,
              matches: list, census: MatchCensus | None = None,
              anchor_kind: str | None = None, *,
-             signals: CallSignals) -> int:
+             signals: CallSignals, edit: tuple[list, dict] | None = None) -> int:
     """The shared tail of both pre-hooks: decide, render, log, exit.
 
     `anchor_kind` is what tells the two pre-hooks apart on disk (#294). They
@@ -220,7 +221,12 @@ def _respond(store: ScarStore, target: str,
     # Reached only past `if not to_block: return 0`, so this firing DID
     # refuse the action. Surface-only matches never reach the log at all
     # (see the comment above), so every windsurf row is block-capable.
+    origins = {}
+    if edit is not None:
+        firing, tool_info = edit
+        origins = _edit_origins(store, firing, matches[0].path, scars, tool_info, "pre_write_code")
     _log_firing(store, target, scars, runtime=RUNTIME, block_capable=True,
+                violation_origin=origins,
                 signals=signals,
                 matched=census, anchor_kind=anchor_kind,
                 matched_by=_matched_by_of([x.match for x in decided if x.kind == BLOCK]))
@@ -236,15 +242,14 @@ def pre_write_code(payload: dict) -> int:
     if store is None:
         return 0
     firing, _broken = store.scan()  # one directory pass, not two (#186)
-    matches, census = rank_and_census_for_edit(store, Path(target),
-                                               _extract_edit_content(tool_info),
-                                               firing=firing)
+    written = _extract_edit_content(tool_info)
+    matches, census = rank_and_census_for_edit(store, Path(target), written, firing=firing)
     signals = CallSignals.from_cascade(payload, RUNTIME)
     rc = _respond(store, target, matches, census,
-                  anchor_kind="edit", signals=signals)
+                  anchor_kind="edit", signals=signals, edit=(firing, tool_info))
     record_candidate_matches(store, runtime=RUNTIME,
                              signals=lambda: signals,
-                             targets=[(target, _extract_edit_content(tool_info))])
+                             targets=[(target, written)])
     return rc
 
 

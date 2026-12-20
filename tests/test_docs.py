@@ -1341,7 +1341,7 @@ def test_spec_documents_the_near_miss_config_key():
 def test_spec_documents_the_near_miss_file():
     spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
     assert "`near-miss.jsonl`" in spec[spec.index("Unsupported surfaces"):spec.index("Where machine state lives")]
-    section = spec[spec.index("### 9.15 "):spec.index("## 10. Signed promotion")]
+    section = spec[spec.index("### 9.15 "):spec.index("### 9.16 ")]
     for needle in ("near-miss.jsonl", "kind: near_miss", "session_key", "scar_id", "grade",
                    "area_check", "echo", "seconds_since_firing", "firing_arm",
                    "command_class", "path_overlap_count", "absent_keys",
@@ -1354,10 +1354,25 @@ def test_near_miss_window_and_check_classes_match_the_hook():
     from scar import firing_log, hooks, near_miss
     from scar.match import MAX_ANCHOR_SCAN
     spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
-    section = spec[spec.index("### 9.15 "):spec.index("## 10. Signed promotion")]
+    section = spec[spec.index("### 9.15 "):spec.index("### 9.16 ")]
     for needle in (f"{near_miss.WINDOW_SECONDS // 60} minutes",
                    f"{hooks.NEAR_MISS_TAIL_LINES} lines", "same session", "scar_ids",
                    "Claude Code", "Codex", "Bash", "first simple command",
                    "git grep", "sed -n", "scar inject", "scar lint", f"{MAX_ANCHOR_SCAN:,} characters",
                    *firing_log.NEAR_MISS_GRADES, *firing_log.NEAR_MISS_COMMAND_CLASSES):
+        assert needle in section, needle
+
+
+def test_spec_documents_origin_at_write_time_and_in_stats():
+    from scar.firing_log import VIOLATION_ORIGIN_VERSION
+    from scar.match import MAX_ANCHOR_SCAN, ORIGIN_SOURCE
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    section = " ".join(spec[spec.index("### 9.16 "):spec.index("## 10. Signed promotion")].split())
+    for needle in ("`violation_origin`", "`{}`", "`armed_ids`", "old_string",
+                   f"`violation_origin_version: {VIOLATION_ORIGIN_VERSION}`",
+                   f"{MAX_ANCHOR_SCAN:,} characters", "SHA-256", "in memory",
+                   "introduced", "inherited", "unknown", "unjoined",
+                   "`edit_id`", "`session_key`", "`target`", "`runtime`",
+                   "`violation_origin.per_scar`", "`per_scar: []`", "`compliance.V`",
+                   *ORIGIN_SOURCE):
         assert needle in section, needle

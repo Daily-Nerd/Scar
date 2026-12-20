@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -243,12 +244,29 @@ def _pattern_anchor_matches(pattern: str, text: str,
     return bool(rx.search(text if limit is None else text[:limit]))
 
 
-def _read_source(abs_path: str) -> str | None:
+def _read_source(abs_path: str, *, before_edit: bool = False) -> str | None:
+    """A missing destination has empty prior text. A failed read, including
+    disappearance after stat, cannot establish that. Symbols need the full
+    source, but an edit only needs a fresh, bounded sample (#561)."""
     try:
-        mtime = os.stat(abs_path).st_mtime_ns
+        info = os.stat(abs_path)
+    except FileNotFoundError:
+        return "" if before_edit else None
     except OSError:
         return None
-    return _read_source_cached(abs_path, mtime)
+    if not before_edit:
+        return _read_source_cached(abs_path, info.st_mtime_ns)
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    try:
+        # Preserve CRLF. The decoder may read ahead, so reject bad bytes
+        # only if they occur inside the returned sample.
+        with Path(abs_path).open(encoding="utf-8", newline="", errors="surrogateescape") as stream:
+            sample = stream.read(MAX_ANCHOR_SCAN)
+        sample.encode("utf-8")  # strict validation of the sampled characters
+        return sample
+    except (OSError, UnicodeError):
+        return None
 
 
 @functools.lru_cache(maxsize=256)
@@ -553,6 +571,31 @@ def _violation_details(pattern: str, text: str) -> tuple[str, dict] | None:
     return summarize_match(m)
 
 
+def classify_origin(pattern: str, written: str, prior: str | None) -> str:
+    """Compare distinct full matches in the two bounded samples (#561).
+
+    A rule can match case-insensitively, but the text it matched is exact.
+    Repeating an old match is still inherited. Only the label leaves here.
+    """
+    if prior is None:
+        return "unknown"
+    rx = _compile_anchor(pattern)
+    if rx is None:
+        return "unknown"
+
+    def digest(hit: re.Match[str]) -> bytes:
+        return hashlib.sha256(hit.group().encode("utf-8", errors="surrogatepass")).digest()
+
+    missing = {digest(hit) for hit in rx.finditer(written[:MAX_ANCHOR_SCAN])}
+    if not missing:
+        return "unknown"  # callers only ask about rules that matched
+    for hit in rx.finditer(prior[:MAX_ANCHOR_SCAN]):
+        missing.discard(digest(hit))
+        if not missing:
+            return "inherited"
+    return "introduced"
+
+
 def _violation_lines(pattern: str, text: str) -> list[tuple[int, str]]:
     """Every (1-based line number, trimmed line) where `pattern` matches.
     Each line is reported once however many times it matches. Invalid regex ->
@@ -588,8 +631,8 @@ def _armed_candidates(firing: list, root: Path, rel_path: str):
     on rel_path: armed with a violation regex, not the scar's own file, and
     anchored here.
 
-    ONE definition with two consumers, the violation matcher below and the
-    verdict-expectation check (#277). Kept shared on purpose: if the two ever
+    Shared by the matcher, origin classification and the verdict-expectation
+    check (#277). Kept shared on purpose: if the matcher and expectation ever
     disagreed, the tool would either expect a verdict for a scar the matcher
     never evaluates (an expectation that can never resolve) or evaluate one it
     never expected (a violation with no matching expectation).
@@ -610,6 +653,41 @@ def _armed_candidates(firing: list, root: Path, rel_path: str):
         if strength <= 0:
             continue
         yield scar, rel_source
+
+
+# Every installed editing tool declares what can be known before the write.
+# A missing or malformed payload never implies an empty prior.
+ORIGIN_SOURCE = {
+    "Edit": "old_string", "MultiEdit": "old_string", "Write": "disk",
+    "apply_patch": "disk", "NotebookEdit": "unknown", "pre_write_code": "unknown",
+}
+
+
+def violation_origins(firing: list, root: Path, rel_path: str, written: str,
+                      prior_source: Path | str | None, ids: set[int]) -> dict[str, str]:
+    """Origins only for armed scars shown on this target. A Path requests
+    a lazy disk read. A string is supplied prior text, including a known
+    empty string for a new file. None means the host cannot tell us."""
+    if not ids:
+        return {}
+    # Even checking eligibility can read source for a symbol anchor.
+    selected = [(path, scar) for path, scar in firing
+                if scar.id in ids and scar.violation
+                and _violation_details(scar.violation, written) is not None]
+    rules: dict[str, str | None] = {}
+    for scar, _ in _armed_candidates(selected, root, rel_path):
+        # Two promoted files can share an id. A log key cannot distinguish
+        # them, so leave this verdict unjoined instead of picking a winner.
+        key = str(scar.id)
+        rules[key] = scar.violation if key not in rules else None
+    origins = {}
+    for key, pattern in rules.items():
+        if pattern is None:
+            continue
+        if isinstance(prior_source, Path):
+            prior_source = _read_source(str(prior_source), before_edit=True)
+        origins[key] = classify_origin(pattern, written, prior_source)
+    return origins
 
 
 def _violations_for_target(firing: list, root: Path, rel_path: str,
