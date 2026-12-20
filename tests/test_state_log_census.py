@@ -54,6 +54,7 @@ NAMES_AND_READS = {
 # B: read-mode opens in src/scar that are not on a state log.
 OPEN_READS = {
     ("firing_log.py", OWNER_FN): "the owner",
+    ("match.py", "_read_source"): "bounded prior text of the edit destination (#561)",
     ("hooks.py", "_analyze_transcript"): "a host transcript the user's agent wrote, not a state log",
 }
 

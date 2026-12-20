@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -243,12 +244,25 @@ def _pattern_anchor_matches(pattern: str, text: str,
     return bool(rx.search(text if limit is None else text[:limit]))
 
 
-def _read_source(abs_path: str) -> str | None:
+def _read_source(abs_path: str, *, before_edit: bool = False) -> str | None:
+    """A missing destination has empty prior text. A failed read, including
+    disappearance after stat, cannot establish that. Symbols need the full
+    source, but an edit only needs a fresh, bounded sample (#561)."""
     try:
-        mtime = os.stat(abs_path).st_mtime_ns
+        info = os.stat(abs_path)
+    except FileNotFoundError:
+        return "" if before_edit else None
     except OSError:
         return None
-    return _read_source_cached(abs_path, mtime)
+    if not before_edit:
+        return _read_source_cached(abs_path, info.st_mtime_ns)
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    try:
+        with Path(abs_path).open(encoding="utf-8") as stream:
+            return stream.read(MAX_ANCHOR_SCAN)
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 @functools.lru_cache(maxsize=256)
@@ -635,6 +649,32 @@ def _armed_candidates(firing: list, root: Path, rel_path: str):
         if strength <= 0:
             continue
         yield scar, rel_source
+
+
+# Every installed editing tool declares what can be known before the write.
+# A missing or malformed payload never implies an empty prior.
+ORIGIN_SOURCE = {
+    "Edit": "old_string", "MultiEdit": "old_string", "Write": "disk",
+    "apply_patch": "disk", "NotebookEdit": "unknown", "pre_write_code": "unknown",
+}
+
+
+def violation_origins(firing: list, root: Path, rel_path: str, written: str,
+                      prior_source: Path | str | None, ids: set[int]) -> dict[str, str]:
+    """Origins only for armed scars shown on this target. A Path requests
+    a lazy disk read. A string is supplied prior text, including a known
+    empty string for a new file. None means the host cannot tell us."""
+    if not ids:
+        return {}
+    selected = [(path, scar) for path, scar in firing if scar.id in ids]
+    origins = {}
+    for scar, _ in _armed_candidates(selected, root, rel_path):
+        if _violation_details(scar.violation, written) is None:
+            continue
+        if isinstance(prior_source, Path):
+            prior_source = _read_source(str(prior_source), before_edit=True)
+        origins[str(scar.id)] = classify_origin(scar.violation, written, prior_source)
+    return origins
 
 
 def _violations_for_target(firing: list, root: Path, rel_path: str,
