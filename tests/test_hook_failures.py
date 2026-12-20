@@ -420,6 +420,7 @@ OUT_OF_SCOPE = {
     ("cli.py", "_parse_window_bound"),    # bad date text -> None
     ("cli.py", "_filter_window"),         # undated rows are counted, not lost
     ("firing_log.py", "read_firing_log_records"),  # blanket per-line reader (scar 12)
+    ("firing_log.py", "_tail_lines"),  # the tail half of that reader: unreadable = no records (scar 12)
     ("firing_log.py", "_parse_lines"),    # the shared per-line parser (scar 12)
     ("firing_log.py", "read_candidate_activity"),  # unreadable file reads as no rows
     ("hooks.py", "_context_bytes"),       # optional field, omitted when unknown

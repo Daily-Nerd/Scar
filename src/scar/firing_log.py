@@ -21,9 +21,18 @@ where the log lives, including the ``SCAR_STATE_DIR`` override).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from .state import NO_STATE, state_dir
+
+_TAIL_BLOCK = 64 * 1024
+
+# The ASCII line separators str.splitlines() honours, with CRLF as ONE
+# separator. The multi-byte ones (U+0085, U+2028, U+2029) are left out on
+# purpose: counting fewer separators than splitlines() sees can only make the
+# tail read take a longer window, never a wrong one.
+_ASCII_LINE_END = re.compile(rb"\r\n|[\n\r\x0b\x0c\x1c\x1d\x1e]")
 
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
            "call_identity", "candidate_activity_measured", "candidate_activity_path",
@@ -169,14 +178,50 @@ def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict
     if tail is not None and tail < 0:
         raise ValueError(f"tail must be non-negative, got {tail}")
 
-    try:
-        text = path.read_text(encoding="utf-8")
-    except Exception:
-        return []
-
-    lines = text.splitlines()
     if tail is not None:
         # Not lines[-tail:], at tail == 0 that is lines[-0:], the whole list.
-        lines = lines[-tail:] if tail > 0 else []
+        lines = _tail_lines(path, tail) if tail > 0 else []
+    else:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except Exception:
+            return []
 
     return [rec for rec in _parse_lines(lines) if rec.get("kind") != CANDIDATE_KIND]
+
+
+def _tail_lines(path: Path, tail: int) -> list[str]:
+    """The newest ``tail`` lines, reading blocks from the END of the file.
+
+    Returns what ``text.splitlines()[-tail:]`` returns for the whole file, so
+    the hook's cap (``NEAR_MISS_TAIL_LINES``, ``tail=200``) no longer costs a
+    read of the entire log. The window starts just after the ``tail + 1``-th
+    ASCII separator from the end, which is a character boundary and a line
+    boundary, and holds at least ``tail`` whole lines. Only that window is
+    decoded.
+
+    One difference from the whole-file read: bytes that are not UTF-8 BEFORE
+    the window are never seen, so they no longer blank the read. Bytes inside
+    the window still read as "no records".
+    """
+    try:
+        with path.open("rb") as f:
+            end = f.seek(0, 2)
+            pos = end
+            data = b""
+            start = 0
+            while True:
+                if pos == 0:
+                    start = 0
+                    break
+                step = min(_TAIL_BLOCK, pos)
+                pos -= step
+                f.seek(pos)
+                data = f.read(step) + data
+                cuts = [m.end() for m in _ASCII_LINE_END.finditer(data)]
+                if len(cuts) > tail:
+                    start = cuts[-(tail + 1)]
+                    break
+            return data[start:].decode("utf-8").splitlines()[-tail:]
+    except Exception:
+        return []
