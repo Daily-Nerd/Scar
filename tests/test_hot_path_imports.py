@@ -14,7 +14,8 @@ import sys
 import pytest
 
 MODULES = ["scar.output", "scar.installer", "scar.hooks", "scar.cascade", "scar.codex",
-           "scar.mcp", "scar.hosts", "scar.record", "scar.actor", "scar.model", "scar.disposition"]
+           "scar.mcp", "scar.hosts", "scar.record", "scar.actor", "scar.model", "scar.disposition",
+           "scar.config", "scar.firing_log", "scar.near_miss", "scar.holdout_stats"]
 
 
 @pytest.mark.parametrize("module", MODULES)

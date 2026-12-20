@@ -1,5 +1,7 @@
 """Stable session assignment and replayable precheck metadata (#563)."""
+import ast
 import hashlib
+from pathlib import Path
 
 import pytest
 
@@ -84,3 +86,14 @@ def test_missing_pin_can_only_identify_the_study_for_a_problem_report():
 def test_bad_map_is_unknown(malformed):
     assert firing_log.holdout_entries({"holdout": malformed}) is None
     assert not firing_log.held_out_ids({"holdout": malformed})
+
+
+def test_no_scar_specific_code():
+    """The example scar is an input to a study, never a source constant."""
+    src = Path(disposition.__file__).parent
+    for name in ("disposition", "config", "firing_log", "hooks", "codex", "cascade",
+                 "near_miss", "holdout_stats"):
+        tree = ast.parse((src / f"{name}.py").read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant):
+                assert node.value not in (19, "19"), f"{name}:{node.lineno}"
