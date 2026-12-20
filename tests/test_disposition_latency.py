@@ -1,4 +1,4 @@
-"""Latency of the two push hooks (#545) and Bash near-miss capture (#550).
+"""Latency of push hooks (#545), near misses (#550) and edit origins (#561).
 Reported, not a CI gate.
 
 Run with `uv run pytest tests/test_disposition_latency.py -s` to see the
@@ -90,6 +90,28 @@ def test_report_hook_latency(tmp_path, monkeypatch, capsys):
     with capsys.disabled():
         print(f"\nhook precheck (4 matches), median of {RUNS} runs: {pre:.2f} ms; "
               f"hook precheck-command (1 match): {cmd:.2f} ms")
+
+
+@pytest.mark.parametrize("matches", [False, True], ids=["clean", "match"])
+def test_report_edit_origin_latency(tmp_path, monkeypatch, capsys, matches):
+    (tmp_path / ".git").mkdir()
+    scars = init_scars(tmp_path)
+    armed = FENCE.format(i=1).replace("status: active", r"violation: 'sleep\([0-6]\)'" + "\nstatus: active")
+    (scars / "0001-s.fence.md").write_text(armed)
+    (tmp_path / "payments").mkdir()
+    target = tmp_path / "payments/x.py"
+    target.write_text("time.sleep(3)  # vendor")
+    monkeypatch.chdir(tmp_path)
+    value = 3 if matches else 8
+    payload = {"tool_name": "Write", "tool_input": {
+        "file_path": str(target), "content": f"time.sleep({value})  # note"}}
+    median = _median_ms(monkeypatch, capsys, tmp_path, ["hook", "precheck"], payload)
+    (row,) = firing_log.read_firing_log_records(hooks.firing_log_path())
+    assert row["armed_ids"] == [1]
+    assert row["violation_origin"] == ({"1": "inherited"} if matches else {})
+    assert not hooks.hook_failures_path().exists()
+    with capsys.disabled():
+        print(f"\nWrite (armed rule, match={matches}), median of {RUNS} runs: {median:.2f} ms")
 
 
 @pytest.mark.parametrize("label,config", [

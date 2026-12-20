@@ -377,6 +377,10 @@ contributes two. Summarized means a valid write-time summary exists; unknown
 means missing, malformed, or an unsupported summary format. Neither means
 adjudicated. See §9.11 for the capture policy and its limits.
 
+`stats.violation_origin.per_scar` reports how many observed violations
+matched text already present before the edit. See §9.16 for the four counts
+and how to interpret missing history.
+
 `stats.armed_firings` counts firings on scars that carried a `violation:`
 tripwire at the moment they fired; `armed_unknown` counts firings on log rows
 written before that was recorded. A scar with no tripwire can never be recorded
@@ -975,6 +979,61 @@ candidate logs can independently record a matching command as their `target`.
 The writer lists `firing_arm` in `absent_keys` until arms are assigned.
 Without a usable state folder it creates nothing. `scar gc` does not truncate
 this file yet.
+
+### 9.16 Did the edit introduce the match?
+
+Each new precheck row has a `violation_origin` object keyed by string scar id.
+Only applicable rules in that row's `armed_ids` that match the proposed edit
+get a label. An edit without a qualifying match, a zero-hit row and a command
+all carry `{}`. Older rows lack the field. A precheck describes a proposal.
+Only an observed verdict contributes to the statistics below.
+
+For each rule Scar compares all distinct full matches within the first
+65,536 characters on each side. Matching is case-insensitive. Comparison
+uses the exact text of each match, including its case and whitespace.
+
+- `introduced` means at least one match was absent from the prior sample.
+- `inherited` means every match already existed in that sample. Repeating
+  the same match any number of times still counts as inherited.
+- `unknown` means the prior text was unavailable or unreadable.
+
+For example, changing a comment next to `sleep(3)` leaves a match for
+`sleep(3)` inherited. Adding a distinct matching `sleep(2)` in the same
+edit makes the result introduced. The label cannot identify the original
+author or tell how many occurrences were added.
+
+| Host and tool | Proposed text | Prior sample at precheck |
+| --- | --- | --- |
+| Claude Code `Edit` | `new_string` | `old_string` |
+| Claude Code `MultiEdit` | New strings in order, joined with a space | Old strings joined the same way. A missing or invalid `old_string` makes the prior unknown |
+| Claude Code `Write` | `content` | Destination file on disk |
+| Codex `apply_patch` | Added lines per destination | Destination file on disk. A move uses the destination's own prior. Deletes and move sources have no entry |
+| Claude Code `NotebookEdit` | `new_source` | Unknown |
+| Windsurf `pre_write_code` | Proposed edits | Unknown |
+
+A confirmed new file has empty prior text. Scar reads the prior sample only
+after a proposed match. A failed read gives `unknown`. The classifier compares
+SHA-256 digests in memory and saves only the label. It adds no source text,
+regular expressions or fingerprints to the log. Verdict summaries (§9.11),
+hook output, blocking and exit codes stay unchanged. A classifier failure
+leaves an empty map.
+
+New verdict rows carry `violation_origin_version: 1`. After the usual
+deduplication and filters, `scar stats --json` counts each observed violation
+once in `violation_origin.per_scar`. Each entry has `repo`, integer `id` and
+four integer counts, `introduced`, `inherited`, `unknown` and `unjoined`.
+Repeated `--repo` selections keep repositories separate. With `--all-repos`
+each repository group has its own block. Older verdicts are excluded even in
+mixed logs. A legacy-only log yields `per_scar: []`.
+
+A label requires a unique edit precheck for the same repository, `runtime`,
+nonempty `edit_id`, exact `target` and scar. Conflicting `session_key` values
+or disagreeing deliveries prevent attribution. A missing or ambiguous link
+counts as `unjoined`. This includes a verdict whose precheck falls outside the
+window and a Windsurf verdict without an edit id. A Codex patch may produce
+two verdicts sharing one edit id with a reminder for just one file. The
+second file gets no label from the first. Both violations count here even
+when only one qualifies for `compliance.V` under §9.12.
 
 ## 10. Signed promotion
 
