@@ -53,7 +53,7 @@ or without pending candidates, and a failure while recording is only a row in
 the hook failure log. `scar status --json` and `scar lint --json`
 report the count as `matched` per candidate. It counts matches by the same
 matcher active scars use, on every runtime, so it is not a firing count
-(Windsurf logs an active scar only when it blocks). The counts are local to
+(Windsurf shows the agent a reminder only when it blocks). The counts are local to
 the machine and empty in CI. When Scar writes no state on a machine the entry
 says `not_measured: "no_state"` instead of a zero. `candidate_review_after_matches`
 in `.scars/config.json` (default 10, `0` turns it off) sets when a candidate
@@ -94,6 +94,53 @@ In every case a command you run yourself prints the reason once on stderr
 (every time when no state can be written), hooks never print, and
 `scar agent doctor` always shows a `state:` line naming the blocking path and
 the steps to fix it.
+
+## Optional reminder study
+
+Automatic reminders are on as usual. To compare sessions with and without a
+particular reminder, add `experiments.holdout` to `.scars/config.json`.
+Keep any existing signing and repository settings. This example is disabled.
+
+```json
+{
+  "experiments": {
+    "holdout": [
+      {
+        "id": "retry-v1",
+        "scars": [1],
+        "share": 0.25,
+        "assign": "v1",
+        "prereg_sha256": "8c0b9fe59e881e3865eba40d35fed58c87816d629c3079cc70b0570280a2a04e",
+        "enabled": false
+      }
+    ]
+  }
+}
+```
+
+1. Write the study plan before collecting data. Use `shasum -a 256 plan.md`
+   and replace the example fingerprint with the first 64 characters of the
+   output. The plan itself stays local.
+2. Choose the scar ids and the fraction of sessions to withhold. Here
+   `share` is 0.25, so roughly one in four sessions would skip scar 1.
+   Keep the settings fixed under one id. Pick a fresh id for a changed plan.
+3. Review the risk below before setting `enabled` to `true`. Run `scar lint`.
+   Invalid entries and overlapping enabled studies leave affected reminders
+   on. To stop, set `enabled` back to `false`.
+
+**In Windsurf a withheld block lets the action proceed.** A post-action
+warning cannot prevent it. Only study rules for which skipping that block
+is acceptable. Without a session id, Scar keeps the reminder. Claude Code,
+Codex and Windsurf keep their normal warnings after an action. Manual
+queries through `scar why`, `scar inject` and MCP still work in every group.
+
+The precheck's `holdout` map records the group separately from shown ids.
+For enabled scars the Claude Code and Codex Bash hooks also record later
+checks in `near-miss.jsonl`, including a `firing_arm` when known. This
+summary contains no search text. A command that matches a rule can still
+appear as a target in the local firing log and Windsurf retry state.
+Use `scar stats --json --prereg-file plan.md` to
+[read the counts and check the plan](methodology.md#reading-a-reminder-study).
 
 ## Claude Code (reference integration)
 
@@ -183,7 +230,11 @@ This wires `pre_write_code` and `pre_run_command` (injection) plus `post_write_c
 1. The agent is about to write code (or run a command) that an armed scar anchors. The action is cancelled and the scar arrives on stderr, compact: label line plus the one rule that matters.
 2. The agent retries the identical action. This time it goes straight through, informed.
 
-Exactly one bounced action per firing, scoped to the Cascade conversation. Retries are never blocked twice; the state expires on its own, since Cascade gives no session-end signal to clean up on.
+The block applies once per conversation, scar and target while the entry
+remains in the retry file. Entries expire after 24 hours and the file keeps
+the 1,000 newest keys. A withheld block uses a separate key so a study
+cannot consume the next real block. If the file cannot be saved, Scar lets
+the action proceed and skips recording the block.
 
 **Precision bar is deliberately higher here** than in Claude Code. A false firing there spends tokens; here it cancels something the user can see. So only content-signal matches block: the pattern hit the pending edit, the symbol resolved, or the command *is* the recorded mistake. Path-proximity matches print a one-liner to the UI for the human and never block anything.
 

@@ -22,8 +22,10 @@ from rich_argparse import RichHelpFormatter
 
 from .disposition import PULL, dispose, render_inputs
 from .firing_log import (
-    VIOLATION_ORIGINS, VIOLATION_ORIGIN_VERSION, call_identity, read_firing_log_records,
+    VIOLATION_ORIGINS, VIOLATION_ORIGIN_VERSION, call_identity, held_out_ids,
+    holdout_entries, read_firing_log_records,
 )
+from .holdout_stats import holdout_block as _holdout_block, holdout_deliveries
 from .lint import Finding, _is_redos_prone, lint_text, render_fit_findings
 from .record import apply_amendment, escape_display, render_fit
 from .match import (
@@ -2671,7 +2673,8 @@ def _cmd_why(args) -> int:
 
 
 def _read_firing_log(log_path: Path, *,
-                     duplicates: dict[tuple, list[dict]] | None = None) -> list[dict]:
+                     duplicates: dict[tuple, list[dict]] | None = None,
+                     deliveries: list[dict] | None = None) -> list[dict]:
     """Read the machine-global firing log, deduplicated for reporting.
 
     Line-shape defence (landmine #12: blanket per-line guard, keep only dicts,
@@ -2681,11 +2684,15 @@ def _read_firing_log(log_path: Path, *,
 
     Rows describing the same tool call are collapsed (#250), see firing_log.call_identity.
     Stats can keep the other deliveries for origin reconciliation. The first
-    row still determines the time window and every existing metric.
+    row still determines the time window and every existing metric. Holdout
+    needs the original order because its identity includes the session and
+    excludes changes to the length of a reminder.
     """
     records = []
     seen: set[tuple] = set()
     for rec in read_firing_log_records(log_path):
+        if deliveries is not None:
+            deliveries.append(rec)
         key = call_identity(rec)
         if key is not None:
             if key in seen:
@@ -2977,6 +2984,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
     census_path_only_sum = 0
     edits_multi_fire = 0
     edits_observed = 0      # precheck passes recorded (#217 denominator)
+    injected_edits = 0      # ...on which at least one reminder was shown
     zero_hit_edits = 0      # ...of which matched nothing
     # #294: the edit denominators above are EDIT rows only. A command firing
     # is not an observed edit: the command path returns early on no match, so
@@ -3030,7 +3038,11 @@ def _aggregate_firings(records: list[dict]) -> dict:
         if isinstance(sids, list) and "scar_ids" in rec:
             if is_edit:
                 edits_observed += 1
-                if not sids:
+                if sids:
+                    injected_edits += 1
+                elif not holdout_entries(rec):
+                    # Withholding every match leaves no shown ids but does
+                    # not establish that zero-hit edits are being recorded.
                     zero_hit_edits += 1
             elif kind == "command":
                 command_firings += 1
@@ -3203,7 +3215,7 @@ def _aggregate_firings(records: list[dict]) -> dict:
     # A rate is only defensible once zero-hit passes are being logged. Without
     # them the log contains ONLY edits that matched, so firings/edits is 100%
     # by construction, a flattering number that measures nothing (#217).
-    injection_rate = (round((edits_observed - zero_hit_edits) / edits_observed, 3)
+    injection_rate = (round(injected_edits / edits_observed, 3)
                       if zero_hit_edits and edits_observed else None)
 
     # #237: posttool recording violations while precheck records NOTHING is
@@ -3364,6 +3376,7 @@ def _origin_block(by_repo: dict[str, list[dict]],
                 elif (joinable and row.get("anchor_kind") == "edit"
                       and "verdict_observed" not in row and "violation_ids" not in row):
                     ids = _origin_ids(row.get("armed_ids")) & _origin_ids(row.get("scar_ids"))
+                    ids.update(held_out_ids(row, armed_only=True))
                     source = index  # two distinct prechecks make the link ambiguous
                 else:
                     continue
@@ -3468,6 +3481,20 @@ def _say_stats_window(label: str, window: dict | None) -> None:
                           window["until"] or "now", excluded))
 
 
+def _prereg_digest(path: str) -> str:
+    """Hash only a plan explicitly supplied on the command line."""
+    import hashlib
+
+    plan = Path(path).expanduser()
+    if not plan.is_file():
+        raise OSError("expected a readable regular file")
+    digest = hashlib.sha256()
+    with plan.open("rb") as stream:
+        while chunk := stream.read(64 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _cmd_stats(args) -> int:
     """Aggregate the firing log the precheck hook writes (#106): total
     firings, per-scar counts, the most-fired scar, the last-fired timestamp,
@@ -3484,9 +3511,17 @@ def _cmd_stats(args) -> int:
         return _refuse(args, "--root pins one store; --repo/--all-repos select "
                              "repositories from the log", stderr=True)
 
+    prereg_digest = None
+    if getattr(args, "prereg_file", None) is not None:
+        try:
+            prereg_digest = _prereg_digest(args.prereg_file)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return _refuse(args, f"--prereg-file: {exc}", stderr=True)
+
     log_path = firing_log_path()
     duplicates: dict[tuple, list[dict]] = {}
-    records = _read_firing_log(log_path, duplicates=duplicates)
+    deliveries = []
+    records = _read_firing_log(log_path, duplicates=duplicates, deliveries=deliveries)
 
     # Window BEFORE any metric runs, so injection_rate and retrieval_misses are
     # computed by the same code that computes them unwindowed (#258). A bad
@@ -3509,15 +3544,18 @@ def _cmd_stats(args) -> int:
         return _refuse(args, f"--since ({since}) is after --until ({until})",
                        stderr=True)
     records, excluded_undated = _filter_window(records, lo, hi)
+    studies = holdout_deliveries(deliveries, lambda row: bool(_filter_window([row], lo, hi)[0]))
     window = ({"since": since, "until": until,
                "excluded_undated": excluded_undated}
               if (lo is not None or hi is not None) else None)
 
     if getattr(args, "all_repos", False):
-        return _stats_all_repos(records, log_path, args, window, duplicates=duplicates)
+        return _stats_all_repos(records, log_path, args, window, duplicates=duplicates,
+                                studies=studies, prereg_digest=prereg_digest)
 
     if getattr(args, "repo", None):
-        return _stats_repo_set(records, log_path, args, window, duplicates=duplicates)
+        return _stats_repo_set(records, log_path, args, window, duplicates=duplicates,
+                               studies=studies, prereg_digest=prereg_digest)
 
     store = _require_store(args)
     if store is None:
@@ -3557,6 +3595,7 @@ def _cmd_stats(args) -> int:
         **_health_block(agg),
         "compliance": _compliance_block([(repo_key, agg)]),
         "violation_origin": _origin_block({repo_key: scoped}, duplicates),
+        "holdout": _holdout_block(studies, [repo_key], prereg_digest),
         "advisories": advisories,
     }
     if window is not None:
@@ -3596,7 +3635,8 @@ def _cmd_stats(args) -> int:
 
 def _stats_all_repos(records: list[dict], log_path: Path, args,
                      window: dict | None = None, *,
-                     duplicates: dict[tuple, list[dict]] | None = None) -> int:
+                     studies: dict, duplicates: dict[tuple, list[dict]] | None = None,
+                     prereg_digest: str | None = None) -> int:
     """Machine-global stats view (#137): one group per repo recorded in the
     log, each aggregated independently. Ids are NEVER merged across repos,
     a foreign repo's #1 is a different scar than this repo's #1. Repo-local
@@ -3609,14 +3649,18 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
         by_repo.setdefault(key, []).append(rec)
 
     groups = []
-    for repo_key in sorted(by_repo):
-        agg = _aggregate_firings(by_repo[repo_key])
+    for repo_key in sorted(by_repo.keys() | studies.keys()):
+        holdout = _holdout_block(studies, [repo_key], prereg_digest)
+        if repo_key not in by_repo and not holdout["active"]:
+            continue
+        agg = _aggregate_firings(by_repo.setdefault(repo_key, []))
         groups.append({"repo": repo_key, "total_firings": agg["total"],
                        "per_scar": agg["per_scar"],
                        "last_fired": agg["last_fired"],
                        **_stage_block(agg), **_health_block(agg),
                        "compliance": _compliance_block([(repo_key, agg)]),
-                       "violation_origin": _origin_block({repo_key: by_repo[repo_key]}, duplicates)})
+                       "violation_origin": _origin_block({repo_key: by_repo[repo_key]}, duplicates),
+                       "holdout": holdout})
     groups.sort(key=lambda g: (-g["total_firings"], g["repo"]))
     data = {"all_repos": True, "repos": groups}
     if window is not None:
@@ -3656,7 +3700,8 @@ def _resolve_repo_key(path_text: str) -> str:
 
 def _stats_repo_set(records: list[dict], log_path: Path, args,
                     window: dict | None = None, *,
-                    duplicates: dict[tuple, list[dict]] | None = None) -> int:
+                    studies: dict, duplicates: dict[tuple, list[dict]] | None = None,
+                    prereg_digest: str | None = None) -> int:
     """Repository-set scope (#373): `--repo PATH` (repeatable). Records are
     filtered to the set BEFORE any metric runs, the same way the window is, so
     the compliance block is computed by the code that computes it for one repo.
@@ -3681,6 +3726,7 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
         "last_fired": max(last) if last else None,
         "compliance": _compliance_block(parts),
         "violation_origin": _origin_block(by_repo, duplicates),
+        "holdout": _holdout_block(studies, keys, prereg_digest),
     }
     if window is not None:
         data["window"] = window
@@ -4676,6 +4722,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = _add(sub, "stats", _cmd_stats, root_ok=True, channel=Channel.HUMAN, machine_when=_when_json, help="firing counts from the precheck hook's firing log")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    p.add_argument("--prereg-file", metavar="PATH",
+                   help="compare this study plan's SHA-256 with the fingerprints "
+                        "recorded for each experiment in the JSON holdout report")
     scope = p.add_mutually_exclusive_group()
     scope.add_argument("--all-repos", action="store_true",
                        help="show the whole machine-global log grouped per repo "

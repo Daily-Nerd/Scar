@@ -76,7 +76,7 @@ def test_an_io_failure_raises_and_records_nothing_itself(tmp_path, monkeypatch):
 
 # ---- the row is a closed set of fields ----------------------------------------
 
-def test_firing_arm_is_absent_and_declared_absent_before_slice_2(sdir):
+def test_unknown_firing_arm_is_absent_and_declared_absent(sdir):
     append_near_miss(dict(ROW))
     (rec,) = _rows(sdir)
     assert "firing_arm" not in rec               # never "treated", never "none", never null

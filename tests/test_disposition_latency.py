@@ -1,4 +1,4 @@
-"""Latency of push hooks (#545), near misses (#550) and edit origins (#561).
+"""Latency of push hooks (#545), near misses (#550), origins (#561) and holdout (#563).
 Reported, not a CI gate.
 
 Run with `uv run pytest tests/test_disposition_latency.py -s` to see the
@@ -15,6 +15,7 @@ import pytest
 from scar import firing_log, hooks
 from scar.cli import main
 from scar.store import init_scars
+from test_holdout_config import experiment
 
 FENCE = """\
 ---
@@ -90,6 +91,33 @@ def test_report_hook_latency(tmp_path, monkeypatch, capsys):
     with capsys.disabled():
         print(f"\nhook precheck (4 matches), median of {RUNS} runs: {pre:.2f} ms; "
               f"hook precheck-command (1 match): {cmd:.2f} ms")
+
+
+@pytest.mark.parametrize(("label", "config", "session", "arm"), [
+    ("no config", None, "example-2", None),
+    ("config without experiments", {"candidate_review_after_matches": 5}, "example-2", None),
+    ("disabled", {"experiments": {"holdout": [experiment(scars=[1], enabled=False)]}}, "example-2", None),
+    ("held out", {"experiments": {"holdout": [experiment(scars=[1])]}}, "example-2", "held_out"),
+    ("treated", {"experiments": {"holdout": [experiment(scars=[1])]}}, "example-7", "treated"),
+])
+def test_report_holdout_latency(tmp_path, monkeypatch, capsys, label, config, session, arm):
+    (tmp_path / ".git").mkdir()
+    scars = init_scars(tmp_path)
+    for i in (1, 2):  # the second reminder is visible in every scenario
+        (scars / f"000{i}-s.fence.md").write_text(FENCE.format(i=i))
+    (tmp_path / "payments").mkdir()
+    monkeypatch.chdir(tmp_path)
+    if config is not None:
+        (scars / "config.json").write_text(json.dumps(config))
+    payload = {"session_id": session, "tool_input": {
+        "file_path": str(tmp_path / "payments/x.py"), "new_string": "lower the sleep"}}
+    median = _median_ms(monkeypatch, capsys, tmp_path, ["hook", "precheck"], payload)
+    (row,) = firing_log.read_firing_log_records(hooks.firing_log_path())
+    assert row["holdout"].get("1", {}).get("arm") == arm
+    assert sorted(row["scar_ids"]) == ([2] if arm == "held_out" else [1, 2])
+    assert not hooks.hook_failures_path().exists()
+    with capsys.disabled():
+        print(f"\nEdit ({label}, 2 matches), median of {RUNS} runs: {median:.2f} ms")
 
 
 @pytest.mark.parametrize("matches", [False, True], ids=["clean", "match"])

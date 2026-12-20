@@ -23,10 +23,11 @@ from pathlib import Path
 
 from . import clock, config, firing_log
 from .atomic import atomic_write_text
-from .disposition import COMMAND, EDIT, dispose, render_inputs, row_fields
+from .disposition import (COMMAND, EDIT, Assignment, assign_arm, dispose, render_inputs,
+                          row_fields, visible_matches)
 from .firing_log import (append_candidate_activity, append_record, read_firing_log_records,
                          read_state_lines)
-from .match import (ORIGIN_SOURCE, MatchCensus, armed_scar_ids, find_violations,
+from .match import (ORIGIN_SOURCE, MatchCensus, ScarMatch, armed_scar_ids, find_violations,
                     rank_and_census_for_edit, violation_origins)
 from .render import injection_context
 from .state import state_dir
@@ -694,9 +695,9 @@ def _edit_origins(store: ScarStore, firing: list, rel_path: str, hits: list,
         elif source == "old_string":
             prior = old_text
         # Two files can share an id. A rule outside the top-k must not
-        # borrow the identity of a shown one (#561).
-        shown = [(path, s) for path, s in firing if any(s is hit for hit in hits)]
-        return violation_origins(shown, store.root, rel_path, written, prior, ids)
+        # borrow the identity of a selected one, shown or held out (#561).
+        selected = [(path, s) for path, s in firing if any(s is hit for hit in hits)]
+        return violation_origins(selected, store.root, rel_path, written, prior, ids)
     except Exception as exc:
         record_hook_failure("violation-origin", exc, store.root,
                             message="could not classify an edit")
@@ -737,8 +738,10 @@ def _log_firing(store: ScarStore, target: str, hits: list,
                 matched: MatchCensus | None = None,
                 anchor_kind: str | None = None,
                 violation_origin: dict[str, str] | None = None,
+                holdout: dict[str, dict] | None = None,
                 matched_by: dict[str, list[str]] | None = None) -> dict | None:
-    """Append one line to the firing log when precheck actually injects scars.
+    """Append a precheck. Only shown scars belong in hits, even if every
+    reminder was withheld. The holdout map carries the separate evidence.
     Best-effort only: this is a hot path (#91) and must NEVER raise or delay
     the caller, so any failure (permissions, disk full, bad SCAR_STATE_DIR,
     whatever) is swallowed here rather than propagated. Scope: FIRING COUNTS
@@ -758,6 +761,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             "target": target,
             "scar_ids": [s.id for s in hits],
             "count": len(hits),
+            "holdout": holdout or {},
             # Which of those scars carried a violation: tripwire AT THIS MOMENT
             # (#266). A scar without one cannot ever be recorded as violated, so
             # a compliance denominator counting its firings pads the numerator
@@ -796,8 +800,11 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             # fail in the direction that makes it look weaker.
             "block_capable": bool(block_capable),
         }
-        if isinstance(violation_origin, dict):
-            for sid in record["armed_ids"]:
+        if isinstance(violation_origin, dict) and violation_origin:
+            # Keep shown order. An unnumbered rule can appear next to an
+            # integer id and must not cost that rule its entire precheck.
+            hidden = firing_log.held_out_ids(record, armed_only=True)
+            for sid in [*record["armed_ids"], *sorted(hidden)]:
                 label = violation_origin.get(str(sid))
                 if label in firing_log.VIOLATION_ORIGINS:
                     record["violation_origin"][str(sid)] = label
@@ -1010,6 +1017,34 @@ def record_candidate_matches(store: ScarStore, *, runtime: str,
         record_hook_failure("candidate-activity", exc, store.root)
 
 
+def _hook_config(store: ScarStore) -> config.Config:
+    """An unreadable opt-in must never take ordinary reminders down with it.
+    Lint and signing continue to see config errors through config.load."""
+    try:
+        return config.load(store.scars_dir)
+    except (config.ConfigError, OSError, RecursionError):
+        return config.Config()
+
+
+def arm_resolver(store: ScarStore, signals: CallSignals, *,
+                 cfg: config.Config | None = None) -> Callable[[ScarMatch], Assignment | None]:
+    """One lazy snapshot per call. Bash can share its observation settings."""
+    def resolve(match: ScarMatch) -> Assignment | None:
+        nonlocal cfg
+        sid = match.scar.id
+        if sid is None:
+            return None
+        if cfg is None:
+            cfg = _hook_config(store)
+        for study in cfg.holdout:
+            if study.enabled and sid in study.scars:
+                arm = ("unassigned" if signals.session_key is None else
+                       assign_arm(study.id, signals.session_key, sid, study.share))
+                return Assignment(study.id, arm, study.share, study.assign, study.prereg_sha256)
+        return None
+    return resolve
+
+
 def precheck() -> int:
     payload = read_payload("precheck", needs=frozenset({"tool_input.file_path", "tool_input.notebook_path"}))
     if payload is None:
@@ -1022,33 +1057,37 @@ def precheck() -> int:
     if store is None:
         return 0
     new_content = _extract_edit_content(tool_input)
-    firing, broken = store.scan()  # one directory pass, not two (#186)
+    firing, broken, has_config = store.scan_with_config()  # one directory pass (#186)
     matches, census = rank_and_census_for_edit(store, Path(target),
                                                new_content, firing=firing)
     recent = _recently_fired(str(store.root), target)
-    decided = dispose(matches, EDIT,
+    log = bool(matches) or _zero_hit_logging()
+    signals = CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME) if log else NO_CALL_SIGNALS
+    decided = dispose(matches, EDIT, arm_of=arm_resolver(store, signals) if has_config else None,
                       already_shown=lambda m: m.scar.id is not None and m.scar.id in recent)
     shown = render_inputs(decided, census.total if census else None)
     context = injection_context(shown.full, broken, store.scars_dir,
                                 demoted=shown.demoted,
                                 matched_total=shown.visible_total)
-    hits = [m.scar for m in matches]
-    fields = row_fields(decided)
     if context:
         _emit("PreToolUse", context)
-    if hits or _zero_hit_logging():
+    if log:
+        visible = visible_matches(decided)
+        fields = row_fields(decided)
         tool = payload.get("tool_name")
         if not isinstance(tool, str):
             tool = ""
-        origins = _edit_origins(store, firing, matches[0].path, hits, tool_input, tool) if hits else {}
-        _log_firing(store, target, hits,
+        origins = (_edit_origins(store, firing, matches[0].path, [m.scar for m in matches],
+                                 tool_input, tool) if matches else {})
+        _log_firing(store, target, [m.scar for m in visible],
+                    holdout=fields["holdout"],
                     violation_origin=origins,
                     demoted_ids=fields["demoted_ids"],
                     demotion_reasons=fields["demotion_reasons"],
                     matched=census,
-                    matched_by=_matched_by_of(matches),
+                    matched_by=_matched_by_of(visible),
                     runtime=CLAUDE_CODE_RUNTIME,
-                    signals=CallSignals.from_payload(payload, CLAUDE_CODE_RUNTIME),
+                    signals=signals,
                     # Including the zero-hit row (#217): that row IS the
                     # retrieval denominator, so it has to carry the kind
                     # or the denominator lands in kind-unknown with it.
@@ -1062,19 +1101,15 @@ def precheck() -> int:
 NEAR_MISS_TAIL_LINES = 500
 
 
-def record_near_miss(store: ScarStore, payload: dict, command: str, runtime: str,
-                     *, firing: list, current: dict | None = None) -> None:
+def record_near_miss(store: ScarStore, payload: dict, command: str, signals: CallSignals,
+                     *, cfg: config.Config, firing: list, current: dict | None = None) -> None:
     """Observe a Bash check after output and logging, reusing the hook's scan.
     No transcript access, no firing-log read without opt-in, no raw command
     in the observation or in a failure message."""
     try:
-        signals = CallSignals.from_payload(payload, runtime, with_context=False)
         if signals.session_key is None:
             return
-        try:
-            observed = config.load(store.scars_dir).observed_scar_ids()
-        except config.ConfigError:
-            return  # lint reports an unreadable config, capture stays off
+        observed = cfg.observed_scar_ids()
         if not observed:
             return
         from .near_miss import classify_command, parse_command, recent_firings
@@ -1085,22 +1120,23 @@ def record_near_miss(store: ScarStore, payload: dict, command: str, runtime: str
         # appended. A different call in this same second is still eligible.
         if current is not None and not signals.edit_id and current in rows:
             rows.remove(current)
-        ages = recent_firings(rows, repo=repo, session_key=signals.session_key,
-                              edit_id=signals.edit_id, observed=observed, now=now)
-        if not ages:
+        recent = recent_firings(rows, repo=repo, session_key=signals.session_key,
+                                edit_id=signals.edit_id, observed=observed, now=now)
+        if not recent:
             return
         cwd = Path(payload.get("cwd") or os.getcwd())
         source = payload["tool_input"].get((_ARGV, "command"), command)
         parsed = parse_command(source, root=store.root, cwd=cwd)
         for _, scar in firing:
-            age = ages.pop(scar.id, None)
-            if age is None:
+            prior = recent.pop(scar.id, None)
+            if prior is None:
                 continue
             check = classify_command(parsed, scar.path_anchors, *scar.pattern_anchors, scar.violation)
             if check.grade is not None:
                 firing_log.append_near_miss({
                     "ts": now, "repo": repo, SESSION_KEY_KEY: signals.session_key,
-                    "scar_id": scar.id, "seconds_since_firing": age,
+                    "scar_id": scar.id, "seconds_since_firing": prior.seconds,
+                    **({"firing_arm": prior.arm} if prior.arm is not None else {}),
                     "grade": check.grade, "command_class": check.command_class,
                     "path_overlap_count": check.path_overlap_count,
                 })
@@ -1121,9 +1157,14 @@ def _precheck_command_payload(payload: dict,
     firing, broken, has_config = store.scan_with_config()
     matches, census = rank_and_census_for_command(store, command, firing=firing)
     current = None
+    signals = (CallSignals.from_payload(payload, runtime, with_context=bool(matches))
+               if matches or has_config else NO_CALL_SIGNALS)
+    # A command with no matching anchor can still check an earlier edit.
+    cfg = _hook_config(store) if has_config and (matches or signals.session_key) else None
     if matches:
         recent = _recently_fired(str(store.root), command)
         decided = dispose(matches, COMMAND,
+                          arm_of=arm_resolver(store, signals, cfg=cfg) if cfg else None,
                           already_shown=lambda m: m.scar.id is not None and m.scar.id in recent)
         shown = render_inputs(decided, census.total)
         context = injection_context(shown.full, broken, store.scars_dir,
@@ -1132,14 +1173,16 @@ def _precheck_command_payload(payload: dict,
         if context:
             _emit("PreToolUse", context)
         fields = row_fields(decided)
-        current = _log_firing(store, command, [m.scar for m in matches],
+        visible = visible_matches(decided)
+        current = _log_firing(store, command, [m.scar for m in visible],
+                              holdout=fields["holdout"],
                               demoted_ids=fields["demoted_ids"], runtime=runtime,
                               demotion_reasons=fields["demotion_reasons"],
-                              matched=census, matched_by=_matched_by_of(matches),
-                              signals=CallSignals.from_payload(payload, runtime),
+                              matched=census, matched_by=_matched_by_of(visible),
+                              signals=signals,
                               anchor_kind="command")
-    if has_config:
-        record_near_miss(store, payload, command, runtime, firing=firing, current=current)
+    if cfg is not None:
+        record_near_miss(store, payload, command, signals, cfg=cfg, firing=firing, current=current)
     record_candidate_matches(store, runtime=runtime, command=command,
                              signals=lambda: CallSignals.from_payload(payload, runtime))
     return 0

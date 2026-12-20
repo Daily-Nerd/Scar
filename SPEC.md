@@ -381,6 +381,10 @@ adjudicated. See §9.11 for the capture policy and its limits.
 matched text already present before the edit. See §9.16 for the four counts
 and how to interpret missing history.
 
+`stats.holdout` describes opt-in reminder experiments (§9.17). The default
+is `{"active": false, "per_scar": []}`. Each `--all-repos` group has its own
+block, as it does for `violation_origin`.
+
 `stats.armed_firings` counts firings on scars that carried a `violation:`
 tripwire at the moment they fired; `armed_unknown` counts firings on log rows
 written before that was recorded. A scar with no tripwire can never be recorded
@@ -932,11 +936,11 @@ without claiming the command succeeded or the agent followed the advice.
 Windsurf and the hosts' own read and search tools are outside this measurement.
 
 The hook considers the last 500 lines of the firing log. A check has to follow
-a reminder in the same repository and the same session (`session_key`), within
-30 minutes inclusive. A missing session key disables capture. A reminder that
+a match in the same repository and the same session (`session_key`), within
+30 minutes inclusive. A missing session key disables capture. A match that
 has scrolled past those lines is invisible. For each configured scar the hook
-uses its latest prior showing in `scar_ids` on an edit or command, including a
-one-line reminder, whether or not it had a violation rule. Only rows marked
+uses the latest prior showing in `scar_ids` or valid withheld match in `holdout`
+(§9.17). One-line reminders and unarmed scars qualify. Only rows marked
 as edits or commands qualify. Repeat deliveries of one call id cannot reset
 the window. The hook excludes its own firing even without an id, but it
 cannot distinguish two deliveries without ids from two separate calls.
@@ -976,15 +980,19 @@ A row is one JSON object with a closed set of fields and no others:
 `unparsed`), `path_overlap_count` (a count, never a path) and `absent_keys`.
 This file contains no command text and no hash of one. Existing firing and
 candidate logs can independently record a matching command as their `target`.
-The writer lists `firing_arm` in `absent_keys` until arms are assigned.
+The same earlier event supplies both `seconds_since_firing` and `firing_arm`.
+The arm is `treated`, `held_out` or `none` for a known nonexperimental showing.
+The writer lists `firing_arm` in `absent_keys` when the old row lacks the field
+or deliveries disagree. A later call wins a same-second tie.
 Without a usable state folder it creates nothing. `scar gc` does not truncate
 this file yet.
 
 ### 9.16 Did the edit introduce the match?
 
 Each new precheck row has a `violation_origin` object keyed by string scar id.
-Only applicable rules in that row's `armed_ids` that match the proposed edit
-get a label. An edit without a qualifying match, a zero-hit row and a command
+The rule must match the proposed edit on this file. Its evidence is either a
+showing in `scar_ids` and `armed_ids` or a valid `held_out` entry with `armed`
+true in `holdout` (§9.17). An edit without a qualifying match, a zero-hit row and a command
 all carry `{}`. Older rows lack the field. A precheck describes a proposal.
 Only an observed verdict contributes to the statistics below.
 
@@ -1034,6 +1042,88 @@ window and a Windsurf verdict without an edit id. A Codex patch may produce
 two verdicts sharing one edit id with a reminder for just one file. The
 second file gets no label from the first. Both violations count here even
 when only one qualifies for `compliance.V` under §9.12.
+
+### 9.17 Optional reminder experiments
+
+An entry in `experiments.holdout[]` (§10.6) asks how often an agent checks
+the same area when an automatic reminder is withheld. The feature starts
+off. No command starts a study or chooses a decision threshold.
+
+For `assign: "v1"`, encode the following fields as UTF-8. Use a single zero
+byte at each `\0` and a base-10 scar id without padding. `session_key` is
+the existing lowercase hex value from §9.6, including the host namespace.
+
+```text
+input = "scar-holdout-v1\0" + experiment + "\0" + session_key + "\0" + str(scar_id)
+draw = int.from_bytes(sha256(input).digest()[:8], "big")
+held_out = draw < floor(share * 2**64)
+```
+
+The remaining sessions are `treated`. With no session key the usual reminder
+is delivered and the row says `unassigned`. The call id, target and clock
+never decide a group. Keep the share and plan fixed for one experiment id.
+Use a new id when changing either. Replay uses the recorded settings.
+
+Claude Code and Codex apply the decision after ranking and the normal cap
+on edits and commands. A held-out slot stays empty. Neither the reminder
+nor its contribution to the displayed total reaches the agent. A withheld
+match cannot start the four-hour cooldown. In Windsurf only a would-be
+block qualifies. UI-only lines remain outside the study. **Withholding a
+block allows the action to proceed.** Post-action warnings and verdicts
+remain enabled for both groups. A later warning cannot prevent that action.
+All manual lookups, including `scar inject`, `scar why` and MCP, remain
+available and write no firing row.
+
+Each precheck records `holdout` keyed by string scar id. Each value contains
+`experiment`, `arm`, `share`, `assign`, `prereg_sha256` and a boolean `armed`
+indicating whether a selected rule carried a violation pattern. The map adds
+no raw session id, command or source. An empty map means no experiment
+applied. An absent map leaves the group unknown. Withheld ids stay out of
+`scar_ids`, `armed_ids`, `matched_by`, demotions and `count`. A withheld-only
+row has `verdict_expected: false`. The pre-cap `matched` census still records
+the match. A subsequent violation can have an origin under §9.16.
+
+An edit with every match withheld contributes one observed edit and zero
+showings. It cannot establish that zero-hit logging is on. With one shown
+edit, one withheld edit and a true zero-hit edit, `injection_rate` is 1/3.
+Without a true zero-hit row it stays null. `command_firings` counts command
+rows, including a withheld one. `compliance.F` still counts shown armed
+firings. The target-based definition of `compliance.V` in §9.12 is unchanged.
+With no earlier showing on the target, a violation after withholding can
+increase `retrieval_misses` even though the matcher found the rule.
+
+In `scar stats --json`, `holdout.active` means that the selected records
+identify at least one study. Disabling a study preserves its history.
+`holdout.per_scar` has one entry per `repo`, `experiment` and integer `id`.
+Repeated `--repo` selections keep the entries separate.
+
+| Field | Meaning |
+| --- | --- |
+| `arms.treated`, `arms.held_out` | `F` counts armed matches in that group. `V` counts subsequent observed violations of that scar in that session. |
+| `unassigned` | Separate `F` and `V`. With no session, a verdict requires the same runtime, call id and exact target. |
+| `arm_unknown` | Armed history with no identifiable group, including old rows and contradictory deliveries. Old history for a scar can appear beside multiple studies. Do not add those unknown counts together. |
+| `assign`, `share` | Recorded version and fraction withheld. A disagreement makes the corresponding value null. |
+| `prereg_sha256` | Sorted distinct valid plan fingerprints across the experiment in this repository. |
+| `prereg_ok` | False for a missing or inconsistent pin or a supplied file that differs. A consistent pin alone is unverified (null). True requires matching bytes supplied with `--prereg-file PATH`. |
+
+Use the first delivery's time for `--since` and `--until`. Multiple Codex
+deliveries for the same repository, runtime, session, call and target count
+once even if a later reminder was shorter. Conflicting deliveries give no
+group credit. Windsurf records a suppressed block separately from a real
+block using `s1:h|<bucket>|<id>|<target>`. A repeat for the same study,
+session, scar and target counts once even if the retry state has expired.
+
+Each violation counts at most once. It needs an earlier in-window armed
+match for the same repository, runtime, session and scar in an unambiguous
+study and group. Log order resolves same-second ties. No match outside the
+window supplies group evidence. Only the explicitly named plan file is
+read. Paths from log data are never opened for verification.
+
+Active reports include `holdout.limits`. Counts are descriptive. A study
+of one-line reminders cannot establish an effect for full bodies, manual
+lookups or other hosts. Post-action warnings can influence later checks.
+A study can stop counting at the first violation while keeping the raw
+observations available. Scar makes no automatic decision from these counts.
 
 ## 10. Signed promotion
 
@@ -1193,15 +1283,24 @@ A candidate never keeps an act or a receipt: `prepare_promotion` clears both.
 - `near_miss` is an object with `scars`, a list of scar ids (whole numbers of 1
   or more, excluding `true`). Capture is opt-in. For example,
   `{"near_miss": {"scars": [19]}}` enables checks after reminders for scar 19
-  only (9.15). The existing scar directory listing identifies whether the
+  only (9.15) when no experiments are enabled. The existing scar directory listing identifies whether the
   config file exists. With a session key, the hook reads a present config
   to find the key. Without observed scars, capture skips the firing log.
-  Absent means capture is off. Duplicate ids collapse. An empty list is valid
-  and captures nothing. An older Scar ignores the key. An invalid value (not an
+  Absent means capture is off for this key. Duplicate ids collapse. An empty
+  list is valid and adds no ids. An older Scar ignores the key. An invalid value (not an
   object, `scars` missing or not a list, an entry that is not a whole number of
   1 or more) never fails the load, for the same reason as the key above: it
   reads as no value at all (capture is off, not an empty list) and
   `scar lint` reports the key as an error at `config.json`.
+- `experiments.holdout` is an optional list. Each entry requires a unique `id`
+  matching `[a-z0-9][a-z0-9._-]{0,63}`, a nonempty `scars` list of positive
+  integers, numeric `share` strictly between 0 and 1, `assign` equal to `"v1"`,
+  `prereg_sha256` of exactly 64 lowercase hex digits and boolean `enabled`.
+  No default fraction is assumed. A scar may belong to at most one enabled
+  entry. Invalid entries and all sides of a conflict stay off and produce
+  `scar lint` errors. Valid unrelated entries still work. Enabled scars join
+  the observation set in §9.15. Setting `enabled` to false restores normal
+  reminders and leaves explicit `near_miss` opt-ins in place. See §9.17.
 
 Under an org, every judged scar (10.13) carries an act, unless it has no act
 and its id and current record hash are both pinned in `pre_signing`. Which

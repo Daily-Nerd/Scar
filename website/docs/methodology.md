@@ -105,6 +105,46 @@ Every metric we published or nearly published contained a measurement error we c
 - n = 1 developer dogfooding across two repos. No claim of generalization; the instrument is open source so you can run it on your own repositories.
 - F concentration matters: report the robustness cut alongside the raw total, or the number is theater.
 
+## Reading a reminder study
+
+[Reminder studies](agents.md#optional-reminder-study) are optional. In
+`scar stats --json`, `holdout.active` tells you whether the selected records
+contain study data. It can stay true after you disable a study. Look up the
+repository, experiment and scar in `holdout.per_scar`. With `--all-repos`
+each repository has its own block.
+
+| Group | What happened |
+| --- | --- |
+| `arms.treated` | Scar showed the usual reminder, including a one-line hint. |
+| `arms.held_out` | Scar selected the rule and withheld the reminder. |
+| `unassigned` | The host supplied no session key. The reminder stayed on. |
+| `arm_unknown` | An older record lacks group evidence or the records disagree. Keep these counts separate. |
+
+For each group, `F` counts matches with a violation rule. `V` counts later
+observed violations of that scar in the same session and time window.
+An unassigned violation needs the same call id and target. Duplicate
+deliveries count once. One session can contribute several matches.
+
+Suppose an edit gets no reminder because the study withheld it. The edit
+triggers a warning. On those two records alone, the withheld group has
+`F = 1` and `V = 1`. Both `compliance.F` and `compliance.V` are zero.
+Compliance uses earlier showings on the same target, even across sessions.
+`retrieval_misses` can therefore include deliberate withholding. Check the
+study rows before interpreting that number as evidence of a matcher problem.
+
+Run `scar stats --json --prereg-file plan.md` to compare the plan's exact
+bytes to the recorded fingerprints. `prereg_ok` is true only on a match.
+A missing or conflicting fingerprint or an edited file gives false.
+Without a file, consistent fingerprints leave verification unset (null).
+Scar never opens a path from a log to find the plan.
+
+**These counts do not establish cause.** Look at `holdout.limits` and
+your plan before drawing conclusions. Small samples can miss meaningful
+changes. If the question is about a first response, a plan might count
+only Bash checks before the first violation in a session. Later checks
+remain in `near-miss.jsonl` and may reflect the post-action warning.
+The report does not apply that cutoff or issue a study verdict.
+
 ## Run it yourself
 
 ```bash

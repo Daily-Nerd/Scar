@@ -665,7 +665,8 @@ ORIGIN_SOURCE = {
 
 def violation_origins(firing: list, root: Path, rel_path: str, written: str,
                       prior_source: Path | str | None, ids: set[int]) -> dict[str, str]:
-    """Origins only for armed scars shown on this target. A Path requests
+    """Origins for armed scars selected on this target, including those
+    withheld by a study. A Path requests
     a lazy disk read. A string is supplied prior text, including a known
     empty string for a new file. None means the host cannot tell us."""
     if not ids:

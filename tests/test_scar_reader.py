@@ -210,6 +210,21 @@ def test_the_reader_is_the_only_read_in_store():
         "read_scar_text"]
 
 
+def test_holdout_key_has_one_reader():
+    """Only firing_log interprets raw precheck assignments. Config owns opt-in."""
+    sites = []
+    for path in sorted(SRC.glob("*.py")):
+        if path.stem == "config":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "get" and node.args
+                    and isinstance(node.args[0], ast.Constant) and node.args[0].value == "holdout"):
+                sites.append(path.stem)
+    assert sites == ["firing_log"]
+
+
 # ---------------------------------------------------------------------------
 # A file that cannot be opened is reported like one that cannot be parsed (#501)
 # ---------------------------------------------------------------------------

@@ -12,6 +12,8 @@ from scar.cli import main
 from scar.match import MAX_ANCHOR_SCAN
 from scar.near_miss import classify_command
 from scar.store import init_scars
+from test_holdout import entry
+from test_holdout_config import experiment
 
 
 @pytest.mark.parametrize(("command", "kind"), [
@@ -191,6 +193,88 @@ def test_recent_shown_scar_counts_without_an_armed_tripwire(repo, monkeypatch, c
     }]
     assert hooks.firing_log_path().read_bytes() == before
     _no_leak(repo)
+
+
+@pytest.mark.parametrize(("session", "arm"), [("example-2", "held_out"), ("example-7", "treated")])
+@pytest.mark.parametrize("runtime", ["claude-code", "codex"])
+def test_nonmatching_bash_checks_follow_both_arms_without_explicit_near_miss_config(
+        repo, monkeypatch, capsys, session, arm, runtime):
+    (repo / ".scars/config.json").write_text(json.dumps({
+        "experiments": {"holdout": [experiment(scars=[1])]},
+    }))
+    # Pick the same arm independently in each host's session namespace.
+    if runtime == "codex":
+        from scar.disposition import assign_arm
+        session = next(raw for raw in (f"example-{i}" for i in range(100))
+                       if assign_arm("retry-v1", hooks.hash_session_key(runtime, raw), 1, 0.25) == arm)
+    hook = "precheck-command" if runtime == "claude-code" else "codex-pretool"
+    loads = []
+    load = config.load
+    monkeypatch.setattr(config, "load", lambda p: loads.append(p) or load(p))
+    for index, command in enumerate(("also-fires", SEARCH)):
+        monkeypatch.setattr(clock, "now", lambda: NOW if index else "2026-12-19T10:00:00")
+        payload = {"cwd": str(repo), "tool_name": "Bash", "tool_input": {"command": command},
+                   "session_id": session, "tool_use_id": f"command-{index}"}
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+        assert main(["hook", hook]) == 0
+        text = capsys.readouterr().out
+        assert bool(text) == (index == 0 and arm == "treated")
+        if index == 0:
+            assert not _rows()
+    assert len(loads) == 2  # one per command, shared by assignment and capture
+    (row,) = _rows()
+    assert (row["seconds_since_firing"], row["firing_arm"], row["absent_keys"]) == (60, arm, [])
+    assert row["grade"] == "area_check"
+    assert all(value not in json.dumps(row) for value in (session, "also-fires", SEARCH, NEEDLE))
+    assert not hooks.hook_failures_path().exists()
+
+
+@pytest.mark.parametrize(("metadata", "ids", "arm"), [
+    ({"1": entry()}, [], "held_out"), ({"1": entry(arm="treated")}, [1], "treated"),
+    ({}, [1], "none"), ({"1": entry(arm=[])}, [1], None),
+])
+def test_age_and_group_come_from_the_same_latest_distinct_event(
+        repo, monkeypatch, capsys, metadata, ids, arm):
+    _fire(repo, edit_id="earlier", ts="2026-12-19T09:47:00", holdout={"1": entry(arm="treated")})
+    _fire(repo, edit_id="latest", scar_ids=ids, holdout=metadata)
+    _fire(repo, edit_id="latest", ts=NOW, scar_ids=ids, holdout=metadata, demoted_ids=[])
+    assert not _bash(repo, monkeypatch, capsys)
+    (row,) = _rows()
+    assert row["seconds_since_firing"] == 60
+    assert row.get("firing_arm") == arm
+    assert row["absent_keys"] == (["firing_arm"] if arm is None else [])
+    _no_leak(repo)
+
+
+@pytest.mark.parametrize("tool_use_id", ["checking", None])
+def test_held_command_cannot_answer_its_own_firing(repo, monkeypatch, capsys, tool_use_id):
+    (repo / ".scars/config.json").write_text(json.dumps({
+        "experiments": {"holdout": [experiment(scars=[1])]},
+    }))
+    assert not _bash(repo, monkeypatch, capsys, "rg also-fires payments/",
+                     tool_use_id=tool_use_id, session_id="example-2")
+    assert not _rows()
+    assert not hooks.hook_failures_path().exists()
+
+
+def test_invalid_held_entry_cannot_create_an_observation(repo, monkeypatch, capsys):
+    _fire(repo, scar_ids=[], holdout={"1": entry(prereg_sha256=None)})
+    assert not _bash(repo, monkeypatch, capsys)
+    assert not _rows()
+
+
+@pytest.mark.parametrize("new_first", [True, False])
+@pytest.mark.parametrize("other", [{}, {"holdout": {}}, {"holdout": {"1": entry(arm="treated")}}])
+def test_a_second_delivery_that_showed_the_rule_disqualifies_the_held_group(
+        repo, monkeypatch, capsys, new_first, other):
+    hidden = {"scar_ids": [], "holdout": {"1": entry()}}
+    first, second = (hidden, other) if new_first else (other, hidden)
+    _fire(repo, **first)
+    _fire(repo, ts=NOW, **second)
+    assert not _bash(repo, monkeypatch, capsys)
+    (row,) = _rows()
+    assert "firing_arm" not in row and row["absent_keys"] == ["firing_arm"]
+    assert row["seconds_since_firing"] == 60
 
 
 @pytest.mark.parametrize(("command", "subdir", "counts"), [

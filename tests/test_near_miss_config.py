@@ -129,10 +129,10 @@ def test_promote_still_succeeds_with_a_bad_near_miss_value(scars, capsys):
     assert any(p.name.startswith("0001-") for p in scars.glob("*.md"))
 
 
-def test_near_miss_key_has_one_parser(scars):
-    """One parser: the config key name is spelled in config.py and nowhere else
-    in src. The one other spelling is the row `kind` value, firing_log's
-    NEAR_MISS_KIND, which is a different thing (a value in a log row)."""
+def test_experiments_key_has_one_parser():
+    """One parser: these config key names are spelled in config.py and nowhere else
+    in src. The near-miss row kind and the old harvest directory (#106)
+    are values, never lookups in a config object."""
     import ast
     from pathlib import Path
     src = Path(config.__file__).parent
@@ -144,7 +144,11 @@ def test_near_miss_key_has_one_parser(scars):
                        if isinstance(n, ast.Assign) and path.name == "firing_log.py"
                        and any(isinstance(t, ast.Name) and t.id == "NEAR_MISS_KIND"
                                for t in n.targets)}
+        old_path = {id(n.args[0]) for n in ast.walk(tree) if path.name == "cli.py"
+                    and isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                    and n.func.id == "Path" and len(n.args) == 1
+                    and isinstance(n.args[0], ast.Constant) and n.args[0].value == "experiments"}
         for node in ast.walk(tree):
-            if (isinstance(node, ast.Constant) and node.value == "near_miss"
-                    and id(node) not in kind_values):
-                raise AssertionError(f"{path.name}:{node.lineno} spells the near_miss key")
+            if (isinstance(node, ast.Constant) and node.value in ("near_miss", "experiments")
+                    and id(node) not in kind_values | old_path):
+                raise AssertionError(f"{path.name}:{node.lineno} spells the {node.value} key")
