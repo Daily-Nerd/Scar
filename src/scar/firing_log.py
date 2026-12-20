@@ -40,7 +40,9 @@ CANDIDATE_KIND = "candidate"
 # (`near_miss_path()`), and the firing-log reader drops these rows too, so a
 # near-miss row can never be counted as a firing even if the files are mixed.
 NEAR_MISS_KIND = "near_miss"
-_NOT_FIRINGS = {CANDIDATE_KIND, NEAR_MISS_KIND}
+# The field comes from untrusted JSON. A set lookup would raise on a list
+# or object, hiding the other rows from every reader (scar 0012).
+_NOT_FIRINGS = (CANDIDATE_KIND, NEAR_MISS_KIND)
 
 # A near-miss row has a CLOSED set of fields and closed value sets for the two
 # enumerations. No command text, no hash of one, no argv, no path: a field

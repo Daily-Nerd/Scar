@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from scar import firing_log
-from scar.firing_log import CANDIDATE_KIND, read_firing_log_records
+from scar.firing_log import CANDIDATE_KIND, NEAR_MISS_KIND, read_firing_log_records
 
 
 def _write(path, lines):
@@ -55,6 +55,14 @@ def test_skips_blank_lines(tmp_path):
     _write(log, [json.dumps({"repo": "a"}), "", "   ", json.dumps({"repo": "b"})])
 
     assert read_firing_log_records(log) == [{"repo": "a"}, {"repo": "b"}]
+
+
+@pytest.mark.parametrize("tail", [None, 500])
+def test_non_string_kind_never_hides_the_rest_of_the_log(tmp_path, tail):
+    log = tmp_path / "firing-log.jsonl"
+    rows = [{"scar_ids": [1]}, {"kind": []}, {"kind": {}}, {"scar_ids": [2]}]
+    _write(log, [json.dumps(row) for row in rows])
+    assert read_firing_log_records(log, tail=tail) == rows
 
 
 def test_missing_file_returns_empty(tmp_path):
@@ -149,7 +157,7 @@ def _oracle(path: Path, tail: int | None) -> list[dict]:
             rec = json.loads(ln.strip())
         except Exception:
             continue
-        if isinstance(rec, dict) and rec.get("kind") != CANDIDATE_KIND:
+        if isinstance(rec, dict) and rec.get("kind") not in (CANDIDATE_KIND, NEAR_MISS_KIND):
             rows.append(rec)
     return rows
 
@@ -166,7 +174,8 @@ _FILLER = ["", " ", "   ", "\t", "null", "[]", "42", '"s"', "not json",
 def _row(rng: random.Random) -> str:
     kind = rng.random()
     if kind < 0.1:
-        return json.dumps({"kind": CANDIDATE_KIND, "n": rng.randrange(99)})
+        tag = rng.choice([CANDIDATE_KIND, NEAR_MISS_KIND, [], {}])
+        return json.dumps({"kind": tag, "n": rng.randrange(99)})
     # ensure_ascii=False puts raw non-ASCII, and raw U+2028, inside values.
     payload = {"n": rng.randrange(1000),
                "s": rng.choice(["", "a", "\u00e9\u65e5", "\u2028", "\x85",
@@ -196,7 +205,7 @@ TAILS = [None, 0, 1, 2, 3, 4, 7, 50]
 def test_tail_read_matches_the_old_algorithm(tmp_path, monkeypatch, block):
     """Property test, 400 generated logs per block size x every tail value.
 
-    Input space: 0 to 13 segments, each a JSON row (some of kind candidate,
+    Input space: 0 to 13 segments, each a JSON row (some with mixed kinds,
     some with raw U+2028 / U+0085 / emoji inside strings) or filler (blank,
     whitespace, null, arrays, truncated JSON, non-ASCII), each followed by
     any one of the 11 separators str.splitlines() honours or no separator
