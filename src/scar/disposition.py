@@ -13,6 +13,7 @@ produces one, but in slice 1a no input can: `arm_of` is rejected everywhere.
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import Callable
 
@@ -32,6 +33,18 @@ DEMOTED = "demoted"
 BLOCK = "block"
 SURFACE_ONLY = "surface_only"
 HELD_OUT = "held_out"
+
+
+def assign_arm(experiment_id: str, session_key: str, scar_id: int, share: float) -> str:
+    """v1: one reproducible draw per experiment, session and scar.
+
+    Use the logged session key. Retries and multiple adapters for a call
+    must agree, even if the host changes its per-call id.
+    """
+    digest = hashlib.sha256(b"scar-holdout-v1\0" + experiment_id.encode() + b"\0"
+                            + session_key.encode() + b"\0" + str(scar_id).encode()).digest()
+    return HELD_OUT if int.from_bytes(digest[:8], "big") < int(share * 2**64) else "treated"
+
 
 # Why a one-liner was demoted (#284). `demoted_ids` alone flattens two
 # opposite facts: a path-only match proved the FILE was in scope and nothing

@@ -24,14 +24,15 @@ import json
 import re
 from pathlib import Path
 
-from . import clock
+from . import clock, config
 from .state import NO_STATE, state_dir
 
 _TAIL_BLOCK = 64 * 1024
 
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
            "VIOLATION_ORIGIN_VERSION", "VIOLATION_ORIGINS",
-           "call_identity", "candidate_activity_measured", "candidate_activity_path",
+           "call_identity", "held_out_ids", "holdout_entries",
+           "candidate_activity_measured", "candidate_activity_path",
            "read_candidate_activity", "read_firing_log_records", "read_state_lines",
            "NEAR_MISS_KIND", "append_near_miss", "near_miss_path", "read_near_misses"]
 
@@ -166,6 +167,50 @@ def read_near_misses(path: Path) -> list[dict]:
     except OSError:
         return []
     return [r for r in _parse_lines(lines) if r.get("kind") == NEAR_MISS_KIND]
+
+
+def holdout_entries(rec: dict, *, allow_missing_pin: bool = False) -> dict[int, dict | None] | None:
+    """Decode precheck assignments once, without consulting today's config.
+
+    None means unknown (legacy or malformed), {} a measured nonexperiment.
+    Preserve an identifiable scar with bad metadata as unknown. Only reporting
+    may recover a study with a broken pin, to flag it and exclude that event.
+    """
+    raw = rec.get("holdout")
+    if not isinstance(raw, dict):
+        return None
+    entries = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[1-9][0-9]*", key):
+            continue
+        try:
+            sid = int(key)
+            entries[sid] = None
+            if (not isinstance(value, dict)
+                    or not config.valid_experiment_id(value.get("experiment"))
+                    or value.get("arm") not in ("treated", "held_out", "unassigned")
+                    or not config.valid_share(value.get("share"))
+                    or value.get("assign") != "v1"
+                    or type(value.get("armed")) is not bool):
+                continue
+            pin = value.get("prereg_sha256")
+            if not config.valid_prereg_sha256(pin):
+                if not allow_missing_pin:
+                    continue
+                pin = None
+            entries[sid] = {"experiment": value["experiment"], "arm": value["arm"],
+                            "share": value["share"], "assign": value["assign"],
+                            "prereg_sha256": pin, "armed": value["armed"]}
+        except Exception:
+            # Even an all-digit id can exceed the interpreter's conversion limit.
+            continue
+    return entries
+
+
+def held_out_ids(rec: dict, *, armed_only: bool = False) -> set[int]:
+    """Hidden matches never appear in the shown or shown-and-armed lists."""
+    return {sid for sid, entry in (holdout_entries(rec) or {}).items()
+            if entry and entry["arm"] == "held_out" and (entry["armed"] or not armed_only)}
 
 
 def call_identity(rec: dict) -> tuple | None:
