@@ -72,6 +72,11 @@ def test_bad_entry_cannot_spoil_another_assignment(bad):
     assert firing_log.held_out_ids(row) == {3}
 
 
+def test_oversized_decimal_id_does_not_hide_other_entries():
+    row = {"holdout": {"9" * 10_000: entry(), "1": entry()}}
+    assert firing_log.holdout_entries(row)[1] == entry()
+
+
 def test_missing_pin_can_only_identify_the_study_for_a_problem_report():
     bad = entry()
     del bad["prereg_sha256"]

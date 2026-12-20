@@ -184,25 +184,25 @@ def holdout_entries(rec: dict, *, allow_missing_pin: bool = False) -> dict[int, 
             continue
         try:
             sid = int(key)
-            entries[sid] = None
-            if (not isinstance(value, dict)
-                    or not config.valid_experiment_id(value.get("experiment"))
-                    or value.get("arm") not in ("treated", "held_out", "unassigned")
-                    or not config.valid_share(value.get("share"))
-                    or value.get("assign") != "v1"
-                    or type(value.get("armed")) is not bool):
-                continue
-            pin = value.get("prereg_sha256")
-            if not config.valid_prereg_sha256(pin):
-                if not allow_missing_pin:
-                    continue
-                pin = None
-            entries[sid] = {"experiment": value["experiment"], "arm": value["arm"],
-                            "share": value["share"], "assign": value["assign"],
-                            "prereg_sha256": pin, "armed": value["armed"]}
-        except Exception:
+        except ValueError:
             # Even an all-digit id can exceed the interpreter's conversion limit.
             continue
+        entries[sid] = None
+        if (not isinstance(value, dict)
+                or not config.valid_experiment_id(value.get("experiment"))
+                or value.get("arm") not in ("treated", "held_out", "unassigned")
+                or not config.valid_share(value.get("share"))
+                or value.get("assign") != "v1"
+                or type(value.get("armed")) is not bool):
+            continue
+        pin = value.get("prereg_sha256")
+        if not config.valid_prereg_sha256(pin):
+            if not allow_missing_pin:
+                continue
+            pin = None
+        entries[sid] = {"experiment": value["experiment"], "arm": value["arm"],
+                        "share": value["share"], "assign": value["assign"],
+                        "prereg_sha256": pin, "armed": value["armed"]}
     return entries
 
 
