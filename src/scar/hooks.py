@@ -801,8 +801,10 @@ def _log_firing(store: ScarStore, target: str, hits: list,
             "block_capable": bool(block_capable),
         }
         if isinstance(violation_origin, dict) and violation_origin:
-            eligible = set(record["armed_ids"]) | firing_log.held_out_ids(record, armed_only=True)
-            for sid in sorted(eligible):
+            # Keep shown order. An unnumbered rule can appear next to an
+            # integer id and must not cost that rule its entire precheck.
+            hidden = firing_log.held_out_ids(record, armed_only=True)
+            for sid in [*record["armed_ids"], *sorted(hidden)]:
                 label = violation_origin.get(str(sid))
                 if label in firing_log.VIOLATION_ORIGINS:
                     record["violation_origin"][str(sid)] = label

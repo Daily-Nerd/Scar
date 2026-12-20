@@ -41,6 +41,20 @@ def test_edit_with_no_match_never_reads_config(repo, monkeypatch, capsys):
     assert rows() == []
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_a_rule_without_an_id_cannot_discard_origin_for_the_other_rule(
+        repo, monkeypatch, capsys, enabled):
+    configure(repo, enabled=enabled)
+    text = test_session_key.FENCE.replace("id: 1\n", "")
+    (repo / ".scars/0003-no-id.fence.md").write_text(text)
+    payload = claude_edit(repo, session_id=HELD, tool_name="Edit")
+    payload["tool_input"].update(old_string="time.sleep(7)", new_string="time.sleep(3)")
+    assert "vendor window" in precheck(monkeypatch, capsys, payload)
+    (row,) = rows()
+    assert None in row["armed_ids"]
+    assert row["violation_origin"] == {"1": "introduced"}
+
+
 @pytest.mark.parametrize("invalid", [{"share": 2}, {"prereg_sha256": ""}, {"assign": "v2"}])
 def test_bad_opt_in_leaves_reminder_on_and_reports_an_error(repo, monkeypatch, capsys, invalid):
     configure(repo, **invalid)
