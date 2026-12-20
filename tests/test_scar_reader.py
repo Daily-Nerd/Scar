@@ -166,10 +166,7 @@ NON_SCAR_READS = {
     # a --diff file the user names, and the labels file
     ("cli", "_cmd_check"), ("cli", "_cmd_inject"), ("cli", "_load_labels"),
     # machine-local state: firing log, hook failures, fire state, config
-    ("firing_log", "read_firing_log_records"), ("firing_log", "read_candidate_activity"),
-    ("gc", "truncate_firing_log"),
-    ("gc", "_count_lines"), ("hooks", "_read_log_rows"),
-    ("hooks", "_append_capped_row"), ("cascade", "_load_fire_state"),
+    ("cascade", "_load_fire_state"),
     ("hooks", "_migrate_drafter_state"),
     ("config", "load"),
     # host settings, git hooks and codex config the installer edits

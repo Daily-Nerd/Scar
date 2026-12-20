@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from .atomic import atomic_write_text
+from .firing_log import read_state_lines
 from .store import ScarStore
 
 MARKER_GLOB = "drafted-*"
@@ -62,6 +63,10 @@ def truncate_firing_log(path: Path, max_entries: int, *, dry_run: bool = False) 
 
     Tail-by-line, not tail-by-record: lines are never JSON-parsed here, so a
     malformed line still counts toward the total and truncation still works.
+    The log is read as BYTE lines (``firing_log.read_state_lines``) and the
+    kept lines are written back unchanged, so a line with an undecodable byte
+    neither stops the truncation nor gets altered; a raw U+2028 inside a row
+    is part of that row, not a line break.
 
     Atomic: the replacement goes through ``atomic_write_text`` (temp file in
     the same directory, then ``os.replace``), so a concurrent precheck append
@@ -70,7 +75,7 @@ def truncate_firing_log(path: Path, max_entries: int, *, dry_run: bool = False) 
     """
     if not path.exists():
         return 0
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = read_state_lines(path)
     if len(lines) <= max_entries:
         return 0
     dropped = len(lines) - max_entries
@@ -78,7 +83,9 @@ def truncate_firing_log(path: Path, max_entries: int, *, dry_run: bool = False) 
         return dropped
 
     keep = lines[-max_entries:] if max_entries > 0 else []
-    atomic_write_text(path, "\n".join(keep) + "\n" if keep else "")
+    # surrogateescape on both ends carries undecodable bytes through unchanged
+    text = b"\n".join(keep).decode("utf-8", "surrogateescape") + "\n" if keep else ""
+    atomic_write_text(path, text, errors="surrogateescape")
     return dropped
 
 
@@ -100,7 +107,7 @@ def candidate_ages(store: ScarStore) -> list[dict]:
 
 
 def _count_lines(path: Path) -> int:
-    return len(path.read_text(encoding="utf-8").splitlines())
+    return len(read_state_lines(path))
 
 
 def fp_log_report(store: ScarStore, path: Path) -> dict:

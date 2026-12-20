@@ -1326,3 +1326,38 @@ def test_spec_documents_the_session_key_contract():
     # The Windsurf sentence used to say its rows list both keys and stop there.
     windsurf = section.split("Windsurf's payload carries", 1)[1].split("Those rows", 1)[0]
     assert "`session_key`" in windsurf
+
+
+# --- #550: the near_miss config key is documented where consumers look -------
+
+def test_spec_documents_the_near_miss_config_key():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    section = spec[spec.index("### 10.6 Config"):spec.index("### 10.7 ")]
+    for needle in ("`near_miss`", "`scars`", "opt-in", "capture is off",
+                   "never fails the load", "`scar lint` reports"):
+        assert needle in section, needle
+
+
+def test_spec_documents_the_near_miss_file():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    assert "`near-miss.jsonl`" in spec[spec.index("Unsupported surfaces"):spec.index("Where machine state lives")]
+    section = spec[spec.index("### 9.15 "):spec.index("## 10. Signed promotion")]
+    for needle in ("near-miss.jsonl", "kind: near_miss", "session_key", "scar_id", "grade",
+                   "area_check", "echo", "seconds_since_firing", "firing_arm",
+                   "command_class", "path_overlap_count", "absent_keys",
+                   "no command text", "no hash of one", "Nothing in Scar reads it",
+                   "closed set"):
+        assert needle in section, needle
+
+
+def test_near_miss_window_and_check_classes_match_the_hook():
+    from scar import firing_log, hooks, near_miss
+    from scar.match import MAX_ANCHOR_SCAN
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    section = spec[spec.index("### 9.15 "):spec.index("## 10. Signed promotion")]
+    for needle in (f"{near_miss.WINDOW_SECONDS // 60} minutes",
+                   f"{hooks.NEAR_MISS_TAIL_LINES} lines", "same session", "scar_ids",
+                   "Claude Code", "Codex", "Bash", "first simple command",
+                   "git grep", "sed -n", "scar inject", "scar lint", f"{MAX_ANCHOR_SCAN:,} characters",
+                   *firing_log.NEAR_MISS_GRADES, *firing_log.NEAR_MISS_COMMAND_CLASSES):
+        assert needle in section, needle

@@ -419,9 +419,7 @@ OUT_OF_SCOPE = {
     ("firing_log.py", "call_identity"),   # unparseable log row, skipped
     ("cli.py", "_parse_window_bound"),    # bad date text -> None
     ("cli.py", "_filter_window"),         # undated rows are counted, not lost
-    ("firing_log.py", "read_firing_log_records"),  # blanket per-line reader (scar 12)
-    ("firing_log.py", "_parse_lines"),    # the shared per-line parser (scar 12)
-    ("firing_log.py", "read_candidate_activity"),  # unreadable file reads as no rows
+    ("firing_log.py", "_parse_lines"),    # the shared per-line parser (scar 12): a line that is not UTF-8 is dropped like one that is not JSON
     ("hooks.py", "_context_bytes"),       # optional field, omitted when unknown
     ("hooks.py", "repo_key"),             # path fallback when resolve fails
     ("hooks.py", "_recently_fired"),      # blanket per-line reader

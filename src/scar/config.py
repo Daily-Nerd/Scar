@@ -47,15 +47,27 @@ class Config:
     # Scar id to the record hash it had when signing was turned on.
     pre_signing: dict[int, str] = field(default_factory=dict)
     # How many shared-matcher matches make a pending candidate worth a review
-    # (#536). 0 turns the review-queue row off. Read at report time only, never
-    # by a hook. None means the key is present but invalid: a missing key is
+    # (#536). 0 turns the review-queue row off. Applied only when reporting.
+    # None means the key is present but invalid: a missing key is
     # not a value, so it is NOT the default, and reports show a null threshold.
     candidate_review_after_matches: int | None = DEFAULT_CANDIDATE_REVIEW_AFTER_MATCHES
+    # Scars whose near misses are captured (#550): `near_miss.scars`. Opt-in.
+    # None means the key is absent or invalid (capture off; an invalid value is
+    # also a problem). A missing key is not a value, so None is NOT an empty
+    # set. Read it through `observed_scar_ids`, never directly.
+    near_miss_scars: frozenset[int] | None = None
     # Problems with preference keys, as data. A preference must never fail
     # `load`: the same load gates signing and `scar promote`, and a typo in a
     # report threshold would stop a repository from promoting. Lint reports
     # each one as an error. Signing keys still raise.
     problems: tuple[str, ...] = ()
+
+    def observed_scar_ids(self) -> frozenset[int]:
+        """THE one answer to "which scars are observed" (#550): the scars whose
+        near misses are captured. Today only `near_miss.scars`; the holdout
+        slice adds every enabled experiment's scars HERE, so no caller ever
+        unions two sources. Empty means capture is off."""
+        return self.near_miss_scars or frozenset()
 
 
 def load(scars_dir: Path) -> Config:
@@ -101,9 +113,28 @@ def load(scars_dir: Path) -> Config:
             candidate_review = None
             problems.append(f"{CONFIG_NAME}: candidate_review_after_matches must be a "
                             "whole number of 0 or more (0 turns it off)")
+    near_miss_scars: frozenset[int] | None = None
+    if "near_miss" in raw:
+        near_miss_scars = _near_miss_scars(raw["near_miss"])
+        if near_miss_scars is None:
+            problems.append(f"{CONFIG_NAME}: near_miss must be an object with a `scars` "
+                            "list of scar ids (whole numbers of 1 or more)")
     return Config(org=org, signed_from=signed_from, pre_signing=pre_signing,
                   candidate_review_after_matches=candidate_review,
+                  near_miss_scars=near_miss_scars,
                   problems=tuple(problems))
+
+
+def _near_miss_scars(value) -> frozenset[int] | None:
+    """The ids in `{"scars": [...]}`, or None when the value is unusable. Never
+    raises: this is a preference key. `bool` is an int in Python and `true` is
+    not a scar id. Duplicates are harmless and collapse into the set."""
+    if not isinstance(value, dict) or not isinstance(value.get("scars"), list):
+        return None
+    ids = value["scars"]
+    if any(type(i) is not int or i < 1 for i in ids):
+        return None
+    return frozenset(ids)
 
 
 def signing_problem(cfg: Config, next_id: int) -> str | None:

@@ -21,10 +21,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import clock
+from . import clock, config, firing_log
 from .atomic import atomic_write_text
 from .disposition import COMMAND, EDIT, dispose, render_inputs, row_fields
-from .firing_log import append_candidate_activity, append_record, read_firing_log_records
+from .firing_log import (append_candidate_activity, append_record, read_firing_log_records,
+                         read_state_lines)
 from .match import (MatchCensus, armed_scar_ids, find_violations, rank_and_census_for_edit)
 from .render import injection_context
 from .state import state_dir
@@ -187,15 +188,16 @@ class CallSignals:
         return self.session_key or NO_SESSION_BUCKET
 
     @classmethod
-    def from_payload(cls, payload: dict, runtime: str) -> "CallSignals":
+    def from_payload(cls, payload: dict, runtime: str, *, with_context: bool = True) -> "CallSignals":
         """Claude Code and Codex: `tool_use_id` is per call, `transcript_path`
         is the host's transcript, `session_id` is the conversation. `runtime`
         has no default: it is part of the session key's preimage, and a caller
-        that forgets it would silently hash into the wrong namespace. Never
+        that forgets it would silently hash into the wrong namespace. Consumers
+        of the ids alone can skip the transcript stat with with_context=False. Never
         raises (hot path, #91)."""
         edit_id = payload.get("tool_use_id")
         return cls(edit_id=edit_id if isinstance(edit_id, str) and edit_id else None,
-                   context_bytes=_context_bytes(payload),
+                   context_bytes=_context_bytes(payload) if with_context else None,
                    session_key=hash_session_key(runtime, payload.get("session_id")))
 
     @classmethod
@@ -311,7 +313,7 @@ def _append_capped_row(path: Path, row: dict) -> None:
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
         if path.stat().st_size > HOOK_FAILURE_LOG_MAX_BYTES:
-            lines = path.read_bytes().decode("utf-8", "replace").splitlines()
+            lines = [ln.decode("utf-8", "replace") for ln in read_state_lines(path)]
             atomic_write_text(path, "\n".join(lines[len(lines) // 2:]) + "\n")
     except Exception:
         pass
@@ -320,15 +322,18 @@ def _append_capped_row(path: Path, row: dict) -> None:
 def _read_log_rows(path: Path) -> list[dict]:
     """Rows of a machine-local hook log, oldest first. Blanket per line
     (scar 12): a reader that escapes on one bad row, or one undecodable byte,
-    would hide every row after it. Non-object lines are skipped."""
+    would hide every row after it. The log is read as byte lines by the one
+    state-log reader and each line is decoded on its own with replacement
+    (this log's own policy: a damaged line keeps its readable part).
+    Non-object lines are skipped."""
     try:
-        text = path.read_bytes().decode("utf-8", "replace")
-    except Exception:
+        lines = read_state_lines(path)
+    except OSError:
         return []
     rows = []
-    for line in text.splitlines():
+    for line in lines:
         try:
-            row = json.loads(line)
+            row = json.loads(line.decode("utf-8", "replace"))
         except Exception:
             continue
         if isinstance(row, dict):
@@ -485,8 +490,9 @@ class PayloadShape:
     A field is "wrong" only when it is present, not null, and not the listed
     type. Absent and null are the host's way of saying "none" and every
     handler already treats them that way. `argv_fields` accept either text or
-    a list of text (a shell tool's argv) and arrive as one space-joined
-    string. These are the types our code needs, not a claim about each host's
+    a list of text (a shell tool's argv). Command anchors see the space-joined
+    string. Argument-aware code can still use the validated words. These
+    are the types our code needs, not a claim about each host's
     published schema."""
     strings: tuple[str, ...]
     nested: str
@@ -504,6 +510,10 @@ TOOL_INPUT_SHAPE = PayloadShape(
     nested="tool_input",
     nested_strings=("file_path", "notebook_path"),
     argv_fields=("command",))
+
+# A private key that cannot come from JSON. Joining argv for command-anchor
+# matching loses the difference between a path and part of a search term.
+_ARGV = object()
 
 # Windsurf/Cascade names the same things differently. `trajectory_id` is not
 # listed: it is only ever passed through str().
@@ -574,6 +584,7 @@ def validate_payload(payload: object, shape: PayloadShape, hook: str,
             continue
         if name in shape.argv_fields and isinstance(value, list) \
                 and all(isinstance(x, str) for x in value):
+            inner[_ARGV, name] = tuple(value)
             inner[name] = " ".join(value)
             continue
         if not isinstance(value, str):
@@ -668,7 +679,7 @@ def _log_firing(store: ScarStore, target: str, hits: list,
                 block_capable: bool = False,
                 matched: MatchCensus | None = None,
                 anchor_kind: str | None = None,
-                matched_by: dict[str, list[str]] | None = None) -> None:
+                matched_by: dict[str, list[str]] | None = None) -> dict | None:
     """Append one line to the firing log when precheck actually injects scars.
     Best-effort only: this is a hot path (#91) and must NEVER raise or delay
     the caller, so any failure (permissions, disk full, bad SCAR_STATE_DIR,
@@ -678,7 +689,8 @@ def _log_firing(store: ScarStore, target: str, hits: list,
 
     `runtime` attributes the firing to the surface that produced it (#197):
     the log is machine-global and now has more than one writer, so a count
-    that mixes runtimes silently is a count nobody can act on."""
+    that mixes runtimes silently is a count nobody can act on. Return the row
+    only after it was written so the same command can exclude its own firing."""
     try:
         log_path = firing_log_path()
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -773,8 +785,10 @@ def _log_firing(store: ScarStore, target: str, hits: list,
         if matched_by:
             record["matched_by"] = {str(k): list(v) for k, v in matched_by.items()}
         append_record(log_path, record)
+        return record
     except Exception as exc:
         record_hook_failure("firing-log", exc)
+        return None
 
 
 def _log_violation_firing(store: ScarStore, target: str, violations: list,
@@ -974,6 +988,55 @@ def precheck() -> int:
     return 0
 
 
+NEAR_MISS_TAIL_LINES = 500
+
+
+def record_near_miss(store: ScarStore, payload: dict, command: str, runtime: str,
+                     *, firing: list, current: dict | None = None) -> None:
+    """Observe a Bash check after output and logging, reusing the hook's scan.
+    No transcript access, no firing-log read without opt-in, no raw command
+    in the observation or in a failure message."""
+    try:
+        signals = CallSignals.from_payload(payload, runtime, with_context=False)
+        if signals.session_key is None:
+            return
+        try:
+            observed = config.load(store.scars_dir).observed_scar_ids()
+        except config.ConfigError:
+            return  # lint reports an unreadable config, capture stays off
+        if not observed:
+            return
+        from .near_miss import classify_command, parse_command, recent_firings
+        repo = str(store.root)
+        now = clock.now()
+        rows = read_firing_log_records(firing_log_path(), tail=NEAR_MISS_TAIL_LINES, strict=True)
+        # When no id was supplied, exclude just the row we successfully
+        # appended. A different call in this same second is still eligible.
+        if current is not None and not signals.edit_id and current in rows:
+            rows.remove(current)
+        ages = recent_firings(rows, repo=repo, session_key=signals.session_key,
+                              edit_id=signals.edit_id, observed=observed, now=now)
+        if not ages:
+            return
+        cwd = Path(payload.get("cwd") or os.getcwd())
+        source = payload["tool_input"].get((_ARGV, "command"), command)
+        parsed = parse_command(source, root=store.root, cwd=cwd)
+        for _, scar in firing:
+            age = ages.pop(scar.id, None)
+            if age is None:
+                continue
+            check = classify_command(parsed, scar.path_anchors, *scar.pattern_anchors, scar.violation)
+            if check.grade is not None:
+                firing_log.append_near_miss({
+                    "ts": now, "repo": repo, SESSION_KEY_KEY: signals.session_key,
+                    "scar_id": scar.id, "seconds_since_firing": age,
+                    "grade": check.grade, "command_class": check.command_class,
+                    "path_overlap_count": check.path_overlap_count,
+                })
+    except Exception as exc:
+        record_hook_failure("near-miss", exc, store.root, message="could not record a Bash check")
+
+
 def _precheck_command_payload(payload: dict,
                               runtime: str = CLAUDE_CODE_RUNTIME) -> int:
     """Shared command-anchor path for harnesses that expose `command`."""
@@ -984,32 +1047,28 @@ def _precheck_command_payload(payload: dict,
     if store is None:
         return 0
     from .match import rank_and_census_for_command
-    firing, broken = store.scan()  # one directory pass, not two (#186)
+    firing, broken, has_config = store.scan_with_config()
     matches, census = rank_and_census_for_command(store, command, firing=firing)
-    if not matches:
-        record_candidate_matches(store, runtime=runtime, command=command,
-                                 signals=lambda: CallSignals.from_payload(payload, runtime))
-        return 0
-    recent = _recently_fired(str(store.root), command)
-    decided = dispose(matches, COMMAND,
-                      already_shown=lambda m: m.scar.id is not None and m.scar.id in recent)
-    shown = render_inputs(decided, census.total)
-    context = injection_context(shown.full, broken, store.scars_dir,
-                                demoted=shown.demoted,
-                                matched_total=shown.visible_total)
-    if context:
-        _emit("PreToolUse", context)
-    fields = row_fields(decided)
-    _log_firing(store, command, [m.scar for m in matches],
-                demoted_ids=fields["demoted_ids"], runtime=runtime,
-                demotion_reasons=fields["demotion_reasons"],
-                matched=census,
-                matched_by=_matched_by_of(matches),
-                # Both keys, as on the edit path. This call used to pass
-                # only edit_id, so command rows on hosts that DO hand
-                # over a transcript recorded context as unknown (#310).
-                signals=CallSignals.from_payload(payload, runtime),
-                anchor_kind="command")
+    current = None
+    if matches:
+        recent = _recently_fired(str(store.root), command)
+        decided = dispose(matches, COMMAND,
+                          already_shown=lambda m: m.scar.id is not None and m.scar.id in recent)
+        shown = render_inputs(decided, census.total)
+        context = injection_context(shown.full, broken, store.scars_dir,
+                                    demoted=shown.demoted,
+                                    matched_total=shown.visible_total)
+        if context:
+            _emit("PreToolUse", context)
+        fields = row_fields(decided)
+        current = _log_firing(store, command, [m.scar for m in matches],
+                              demoted_ids=fields["demoted_ids"], runtime=runtime,
+                              demotion_reasons=fields["demotion_reasons"],
+                              matched=census, matched_by=_matched_by_of(matches),
+                              signals=CallSignals.from_payload(payload, runtime),
+                              anchor_kind="command")
+    if has_config:
+        record_near_miss(store, payload, command, runtime, firing=firing, current=current)
     record_candidate_matches(store, runtime=runtime, command=command,
                              signals=lambda: CallSignals.from_payload(payload, runtime))
     return 0

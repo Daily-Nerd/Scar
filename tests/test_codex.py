@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from scar import clock, firing_log
 from scar.cli import main
 from scar.codex import PatchTarget, parse_apply_patch
 from scar.store import init_scars
@@ -256,6 +257,40 @@ def test_codex_pretool_ignores_path_outside_repo(repo, monkeypatch, capsys, tmp_
     assert main(["hook", "codex-pretool"]) == 0
     assert out_json(capsys) is None
     assert not (repo / "state" / "firing-log.jsonl").exists()
+
+
+@pytest.mark.parametrize("command", [
+    "rg retry payments/", ["bash", "-lc", "rg retry payments/"],
+    ["/bin/zsh", "-c", "rg retry payments/"], ["rg", "retry", "payments/"],
+])
+def test_codex_bash_checks_a_prior_patch_in_its_own_session(repo, monkeypatch, capsys, command):
+    (repo / ".scars" / "config.json").write_text('{"near_miss": {"scars": [1]}}')
+    monkeypatch.setattr(clock, "now", lambda: "2026-12-19T10:00:00")
+    patch = "*** Begin Patch\n*** Update File: payments/a.py\n@@\n+retry()\n*** End Patch"
+    feed(monkeypatch, codex_patch(repo, patch))
+    assert main(["hook", "codex-pretool"]) == 0
+    assert out_json(capsys)
+    (firing,) = rows(repo)
+    monkeypatch.setattr(clock, "now", lambda: "2026-12-19T10:01:00")
+    bash = {"tool_name": "Bash", "tool_input": {"command": command},
+            "tool_use_id": "exec-search", "session_id": "session-test", "cwd": str(repo)}
+    # The same raw session id on another host must not join the Codex firing.
+    feed(monkeypatch, bash)
+    assert main(["hook", "precheck-command"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert not firing_log.near_miss_path().exists()
+    # An argv search term is one argument, even when it contains a space.
+    feed(monkeypatch, {**bash, "tool_input": {"command": ["rg", "needle payments/", "docs/"]}})
+    assert main(["hook", "codex-pretool"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert not firing_log.near_miss_path().exists()
+    feed(monkeypatch, bash)
+    assert main(["hook", "codex-pretool"]) == 0
+    assert capsys.readouterr() == ("", "")
+    (check,) = firing_log.read_near_misses(firing_log.near_miss_path())
+    assert check["session_key"] == firing["session_key"]
+    assert (check["scar_id"], check["grade"], check["seconds_since_firing"]) == (1, "area_check", 60)
+    assert rows(repo) == [firing]
 
 
 def test_codex_pretool_command_uses_codex_runtime_and_edit_id(

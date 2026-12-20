@@ -21,17 +21,42 @@ where the log lives, including the ``SCAR_STATE_DIR`` override).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
+from . import clock
 from .state import NO_STATE, state_dir
+
+_TAIL_BLOCK = 64 * 1024
 
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
            "call_identity", "candidate_activity_measured", "candidate_activity_path",
-           "read_candidate_activity", "read_firing_log_records"]
+           "read_candidate_activity", "read_firing_log_records", "read_state_lines",
+           "NEAR_MISS_KIND", "append_near_miss", "near_miss_path", "read_near_misses"]
 
 # The `kind` a candidate-activity row carries (#536). A row without `kind` is
 # never a candidate row: a missing key is not a value.
 CANDIDATE_KIND = "candidate"
+
+# The `kind` a near-miss row carries (#550). Near misses live in their own file
+# (`near_miss_path()`), and the firing-log reader drops these rows too, so a
+# near-miss row can never be counted as a firing even if the files are mixed.
+NEAR_MISS_KIND = "near_miss"
+# The field comes from untrusted JSON. A set lookup would raise on a list
+# or object, hiding the other rows from every reader (scar 0012).
+_NOT_FIRINGS = (CANDIDATE_KIND, NEAR_MISS_KIND)
+
+# A near-miss row has a CLOSED set of fields and closed enumerations.
+# No command text, no hash of one, no argv, no checked path: a field
+# outside this set is refused, so a later edit cannot add one without changing
+# this module (and the SPEC that documents it).
+_REQUIRED_CHECK_FIELDS = frozenset({
+    "ts", "repo", "session_key", "scar_id", "grade", "seconds_since_firing",
+    "command_class", "path_overlap_count"})
+NEAR_MISS_FIELDS = _REQUIRED_CHECK_FIELDS | {"kind", "absent_keys", "firing_arm"}
+NEAR_MISS_GRADES = frozenset({"area_check", "echo"})
+NEAR_MISS_COMMAND_CLASSES = frozenset({"search", "read", "scar", "other", "unparsed"})
+_FIRING_ARMS = frozenset({"treated", "held_out", "unassigned", "none"})
 
 
 def append_record(path: Path, record: dict) -> None:
@@ -72,6 +97,67 @@ def append_candidate_activity(record: dict) -> bool:
         return False
     append_record(candidate_activity_path(), {**record, "kind": CANDIDATE_KIND})
     return True
+
+
+def near_miss_path() -> Path:
+    """THE one owner of where near misses live (#550), built only from
+    ``state_dir()``. Pure computation, creates nothing."""
+    return state_dir() / "near-miss.jsonl"
+
+
+def _validate_near_miss(record: dict) -> None:
+    """Keep free text out of the metadata too. Only the writer can stamp
+    kind and absent_keys. Never put a rejected value into a diagnostic."""
+    if record.keys() - _REQUIRED_CHECK_FIELDS - {"firing_arm"}:
+        raise ValueError("not a near-miss field")
+    if _REQUIRED_CHECK_FIELDS - record.keys():
+        raise ValueError("missing near-miss field")
+    if clock.parse_timestamp(record["ts"]) is None:
+        raise ValueError("invalid near-miss timestamp")
+    repo, key = record["repo"], record["session_key"]
+    if not isinstance(repo, str) or not Path(repo).is_absolute():
+        raise ValueError("near-miss repo must be an absolute path")
+    if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key):
+        raise ValueError("invalid near-miss session key")
+    for name in ("scar_id", "seconds_since_firing", "path_overlap_count"):
+        if type(record[name]) is not int or record[name] < (1 if name == "scar_id" else 0):
+            raise ValueError(f"invalid near-miss {name}")
+    for name, choices in (("grade", NEAR_MISS_GRADES), ("command_class", NEAR_MISS_COMMAND_CLASSES),
+                          ("firing_arm", _FIRING_ARMS)):
+        if name in record and (not isinstance(record[name], str) or record[name] not in choices):
+            raise ValueError(f"invalid near-miss {name}")
+
+
+def append_near_miss(record: dict) -> bool:
+    """Append one near-miss row, stamped ``kind: near_miss``, to
+    ``near_miss_path()``. It takes no path, so it cannot be pointed at the
+    firing log.
+
+    The row is a closed set of fields (``NEAR_MISS_FIELDS``) and ``grade`` and
+    ``command_class`` come from closed sets; anything else raises ``ValueError``
+    and nothing is written. ``firing_arm`` is absent until the holdout slice
+    assigns arms, and an absent key is DECLARED absent (``absent_keys``), never
+    written as a placeholder: a missing key is not a value.
+
+    Returns False and writes and creates nothing under ``NO_STATE``. Any other
+    failure raises, exactly as ``append_record`` does: the caller in hooks owns
+    fail-open handling and ``record_hook_failure``."""
+    _validate_near_miss(record)
+    if not candidate_activity_measured():
+        return False
+    absent = [] if "firing_arm" in record else ["firing_arm"]
+    append_record(near_miss_path(), {**record, "kind": NEAR_MISS_KIND, "absent_keys": absent})
+    return True
+
+
+def read_near_misses(path: Path) -> list[dict]:
+    """Rows of ``kind: near_miss`` only, oldest first. Never raises on content
+    or on an unreadable file."""
+    try:
+        lines = read_state_lines(path)
+    except OSError:
+        return []
+    return [r for r in _parse_lines(lines) if r.get("kind") == NEAR_MISS_KIND]
 
 
 def call_identity(rec: dict) -> tuple | None:
@@ -120,16 +206,17 @@ def _candidate_set(rec: dict) -> str:
                        for e in entries))
 
 
-def _parse_lines(lines: list[str]) -> list[dict]:
-    """The one line parser (landmine #12): blanket except per line, non-dict
-    shapes dropped."""
+def _parse_lines(lines: list[bytes]) -> list[dict]:
+    """The one line parser (landmine #12): each line stands alone. Blanket
+    except per line, which covers a line that is not UTF-8 exactly like one
+    that is not JSON; non-dict shapes dropped."""
     records: list[dict] = []
     for line in lines:
-        line = line.strip()
-        if not line:
-            continue
         try:
-            rec = json.loads(line)
+            text = line.decode("utf-8").strip()
+            if not text:
+                continue
+            rec = json.loads(text)
         except Exception:
             continue
         if not isinstance(rec, dict):
@@ -138,45 +225,89 @@ def _parse_lines(lines: list[str]) -> list[dict]:
     return records
 
 
+def read_state_lines(path: Path, *, tail: int | None = None) -> list[bytes]:
+    """THE one reader of a state JSONL log as lines (firing log, candidate
+    activity, near-miss, hook-failure logs, the false-positive log, gc).
+
+    Returns BYTE lines, oldest first, so one undecodable byte is a property of
+    one line and never of the file: each caller decodes per line, with its own
+    policy. Lines split on ``b"\\n"`` only (a trailing ``b"\\r"`` is dropped),
+    not on everything ``str.splitlines`` honours: the files are JSONL and Scar
+    writes ``json.dumps`` defaults, so a raw U+2028 or U+0085 is data inside a
+    row, not a row boundary. Blank lines are lines.
+
+    ``tail`` keeps only the newest N lines by reading blocks backwards. The
+    Nth newline from the end marks the start of the window, skipping the
+    optional final newline that terminates the last row. ``tail=0`` returns
+    ``[]`` and a negative ``tail`` raises ``ValueError``.
+
+    Raises ``OSError`` only when the file cannot be opened or read (missing,
+    a directory, permissions). Callers decide what that means.
+    """
+    if tail is not None and tail < 0:
+        raise ValueError(f"tail must be non-negative, got {tail}")
+    with path.open("rb") as f:
+        if tail == 0:
+            return []
+        if tail is None:
+            data = f.read()
+        else:
+            pos = f.seek(0, 2)
+            blocks = []
+            remaining = tail
+            while pos > 0 and remaining > 0:
+                step = min(_TAIL_BLOCK, pos)
+                pos -= step
+                f.seek(pos)
+                block = f.read(step)
+                if not blocks and block.endswith(b"\n"):
+                    remaining += 1  # the terminator does not start another row
+                remaining -= block.count(b"\n")
+                blocks.append(block)
+            data = b"".join(reversed(blocks))
+    lines = data.split(b"\n")
+    if lines and lines[-1] == b"":
+        lines.pop()  # the final newline ends a line, it does not start one
+    if tail is not None:
+        lines = lines[-tail:]
+    return [ln[:-1] if ln.endswith(b"\r") else ln for ln in lines]
+
+
 def read_candidate_activity(path: Path) -> list[dict]:
     """Rows of ``kind: candidate`` only, oldest first. Never raises."""
     try:
-        text = path.read_text(encoding="utf-8")
-    except Exception:
+        lines = read_state_lines(path)
+    except OSError:
         return []
-    return [r for r in _parse_lines(text.splitlines()) if r.get("kind") == CANDIDATE_KIND]
+    return [r for r in _parse_lines(lines) if r.get("kind") == CANDIDATE_KIND]
 
 
 
 
-def read_firing_log_records(path: Path, *, tail: int | None = None) -> list[dict]:
+def read_firing_log_records(path: Path, *, tail: int | None = None,
+                            strict: bool = False) -> list[dict]:
     """Every well-formed dict record in the firing log, oldest first.
 
-    Lines that are blank, unparseable, or parse to a non-dict are dropped.
-    ``tail`` keeps only the newest N LINES, applied before parsing, so a
-    malformed line still consumes one of the N slots exactly as it counts
-    toward ``gc.truncate_firing_log``'s total.
+    Lines that are blank, undecodable, unparseable, or parse to a non-dict are
+    dropped, each on its own: one bad line never hides another. ``tail`` keeps
+    only the newest N LINES, applied before parsing, so a malformed line still
+    consumes one of the N slots exactly as it counts toward
+    ``gc.truncate_firing_log``'s total. Only the tail is read from disk.
 
-    Never raises on log content or on an unreadable log: a missing file, a
-    directory in its place, and undecodable bytes all read as "no records".
-    That is required, not merely tidy, because one caller runs inside the
-    fail-open precheck path.
+    A missing log always reads as "no records". Other ``OSError``s also read
+    as "no records" by default so precheck can fail open. Pass ``strict=True``
+    to report those errors to the caller. Malformed lines are still skipped.
 
     A negative ``tail`` IS refused, because it is a caller bug rather than a
     data condition: ``lines[-(-1):]`` silently returns the OLDEST rows, the
     opposite of what every caller wants.
     """
-    if tail is not None and tail < 0:
-        raise ValueError(f"tail must be non-negative, got {tail}")
-
     try:
-        text = path.read_text(encoding="utf-8")
-    except Exception:
+        lines = read_state_lines(path, tail=tail)
+    except FileNotFoundError:
         return []
-
-    lines = text.splitlines()
-    if tail is not None:
-        # Not lines[-tail:], at tail == 0 that is lines[-0:], the whole list.
-        lines = lines[-tail:] if tail > 0 else []
-
-    return [rec for rec in _parse_lines(lines) if rec.get("kind") != CANDIDATE_KIND]
+    except OSError:
+        if strict:
+            raise
+        return []
+    return [rec for rec in _parse_lines(lines) if rec.get("kind") not in _NOT_FIRINGS]

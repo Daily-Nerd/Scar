@@ -25,6 +25,18 @@ def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def parse_timestamp(ts: object) -> datetime | None:
+    """Read only the firing log's exact local format, never a bare date,
+    a timezone or a partial time."""
+    if not isinstance(ts, str) or len(ts) != 19:
+        return None
+    try:
+        when = datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+    return when if when.isoformat() == ts else None
+
+
 def month_index() -> int:
     """Current year*12+month in local time, derived from today()."""
     year, month, _day = today().split("-")
