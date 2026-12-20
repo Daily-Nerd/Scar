@@ -1367,7 +1367,7 @@ def test_spec_documents_origin_at_write_time_and_in_stats():
     from scar.firing_log import VIOLATION_ORIGIN_VERSION
     from scar.match import MAX_ANCHOR_SCAN, ORIGIN_SOURCE
     spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
-    section = " ".join(spec[spec.index("### 9.16 "):spec.index("## 10. Signed promotion")].split())
+    section = " ".join(spec[spec.index("### 9.16 "):spec.index("### 9.17 ")].split())
     for needle in ("`violation_origin`", "`{}`", "`armed_ids`", "old_string",
                    f"`violation_origin_version: {VIOLATION_ORIGIN_VERSION}`",
                    f"{MAX_ANCHOR_SCAN:,} characters", "SHA-256", "in memory",
@@ -1376,3 +1376,36 @@ def test_spec_documents_origin_at_write_time_and_in_stats():
                    "`violation_origin.per_scar`", "`per_scar: []`", "`compliance.V`",
                    *ORIGIN_SOURCE):
         assert needle in section, needle
+
+
+def test_spec_documents_holdout_assignment_visibility_and_reporting():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    section = " ".join(spec[spec.index("### 9.17 "):spec.index("## 10. Signed promotion")].split())
+    for field in ("experiments.holdout", "scar-holdout-v1", "session_key", "scar_id",
+                  "2**64", "treated", "held_out", "unassigned", "armed", "armed_ids",
+                  "holdout.active", "holdout.per_scar", "arm_unknown", "prereg_sha256",
+                  "prereg_ok", "--prereg-file", "unverified", "injection_rate",
+                  "compliance.F", "retrieval_misses", "Windsurf", "manual"):
+        assert field in section, field
+    config = spec[spec.index("### 10.6 Config"):spec.index("### 10.7 ")]
+    for name in ("experiments.holdout", "share", "assign", "enabled", "prereg_sha256"):
+        assert name in config
+
+
+def test_documented_study_parses_and_is_disabled(tmp_path):
+    from scar import config
+    agents = (ROOT / "website/docs/agents.md").read_text(encoding="utf-8")
+    section = agents.split("## Optional reminder study", 1)[1].split("\n## ", 1)[0]
+    example = section.split("```json\n", 1)[1].split("```", 1)[0]
+    (tmp_path / config.CONFIG_NAME).write_text(example, encoding="utf-8")
+    cfg = config.load(tmp_path)
+    assert not cfg.problems and not cfg.observed_scar_ids()
+    (study,) = cfg.holdout
+    assert study.enabled is False
+    for name in ("experiments.holdout", "Windsurf", "post-action", "scar lint",
+                 "near-miss.jsonl", "scar stats --json", "holdout", "firing_arm"):
+        assert name in section
+    methodology = (ROOT / "website/docs/methodology.md").read_text(encoding="utf-8")
+    for name in ("holdout.active", "holdout.per_scar", "--prereg-file", "prereg_ok",
+                 "arm_unknown", "compliance.F", "unassigned", "retrieval_misses"):
+        assert name in methodology
