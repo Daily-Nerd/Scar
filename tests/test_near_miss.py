@@ -263,6 +263,20 @@ def test_invalid_held_entry_cannot_create_an_observation(repo, monkeypatch, caps
     assert not _rows()
 
 
+@pytest.mark.parametrize("new_first", [True, False])
+@pytest.mark.parametrize("other", [{}, {"holdout": {}}, {"holdout": {"1": entry(arm="treated")}}])
+def test_a_second_delivery_that_showed_the_rule_disqualifies_the_held_group(
+        repo, monkeypatch, capsys, new_first, other):
+    hidden = {"scar_ids": [], "holdout": {"1": entry()}}
+    first, second = (hidden, other) if new_first else (other, hidden)
+    _fire(repo, **first)
+    _fire(repo, ts=NOW, **second)
+    assert not _bash(repo, monkeypatch, capsys)
+    (row,) = _rows()
+    assert "firing_arm" not in row and row["absent_keys"] == ["firing_arm"]
+    assert row["seconds_since_firing"] == 60
+
+
 @pytest.mark.parametrize(("command", "subdir", "counts"), [
     ("scar --root .. check payments/ --json", "docs", True),
     ("scar --root=.. inject --path payments/", "docs", True),

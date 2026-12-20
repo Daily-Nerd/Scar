@@ -42,11 +42,11 @@ def recent_firings(rows: list[dict], *, repo: str, session_key: str,
     A one-liner is a showing too. Armedness and post-tool verdicts answer a
     different question. A duplicate channel cannot restart the clock (#250)."""
     recent: dict[int, RecentFiring] = {}
-    seen: set[tuple[str, int]] = set()
+    calls: dict[tuple[str | int, int], RecentFiring] = {}
     checked_at = clock.parse_timestamp(now)
     if checked_at is None:
         raise ValueError("invalid check timestamp")
-    for row in rows:
+    for index, row in enumerate(rows):
         call = row.get("edit_id")
         if (row.get("repo") != repo or row.get("session_key") != session_key
                 or row.get("anchor_kind") not in (EDIT, COMMAND)
@@ -59,15 +59,17 @@ def recent_firings(rows: list[dict], *, repo: str, session_key: str,
         for scar_id, arm in _prior_arms(row).items():
             if scar_id not in observed:
                 continue
-            # This measures the first match *in one call*, even when the
-            # next delivery has different targets or cooldown demotions.
-            if isinstance(call, str) and call:
-                if (call, scar_id) in seen:
-                    continue
-                seen.add((call, scar_id))
-            # Records are in append order. A later distinct call wins ties.
-            if age <= WINDOW_SECONDS and (scar_id not in recent or age <= recent[scar_id].seconds):
-                recent[scar_id] = RecentFiring(age, arm)
+            # Keep the first delivery time even when a retry changes the
+            # demotion. A second hook can still have shown a withheld rule.
+            key = (call if isinstance(call, str) and call else index, scar_id)
+            first = calls.setdefault(key, RecentFiring(age, arm))
+            if first.arm != arm:
+                calls[key] = RecentFiring(first.seconds, None)
+    for (_, scar_id), prior in calls.items():
+        # In append order, a later distinct call wins ties.
+        if prior.seconds <= WINDOW_SECONDS and (
+                scar_id not in recent or prior.seconds <= recent[scar_id].seconds):
+            recent[scar_id] = prior
     return recent
 
 
