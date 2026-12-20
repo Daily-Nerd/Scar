@@ -116,6 +116,23 @@ def test_parse_apply_patch_rejects_malformed_programs(patch):
     assert parse_apply_patch(patch) == []
 
 
+@pytest.mark.parametrize("patch", [
+    "not a patch",
+    "*** Begin Patch\n*** Update File: x.py\n@@\n+time.sleep(3)\n*** End Patch",
+], ids=["malformed", "no-store"])
+def test_codex_no_target_never_records_a_failure_or_firing(tmp_path, monkeypatch, capsys, patch):
+    (tmp_path / ".git").mkdir()
+    monkeypatch.chdir(tmp_path)
+    state = tmp_path / "state"
+    monkeypatch.setenv("SCAR_STATE_DIR", str(state))
+    for hook, response in (("codex-pretool", None), ("codex-posttool", SUCCESS)):
+        feed(monkeypatch, codex_patch(tmp_path, patch, response))
+        assert main(["hook", hook]) == 0
+        assert capsys.readouterr() == ("", "")
+    assert not (state / "firing-log.jsonl").exists()
+    assert not (state / "hook-failures.jsonl").exists()
+
+
 def test_codex_pretool_injects_once_across_multiple_files(
         repo, monkeypatch, capsys):
     patch = """*** Begin Patch

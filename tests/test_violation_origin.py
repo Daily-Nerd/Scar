@@ -35,6 +35,7 @@ def test_origin_bounds_both_texts_before_matching():
 def test_origin_accepts_surrogate_text_and_does_not_raise_for_a_bad_pattern():
     assert match.classify_origin(".", "\ud800", "\ud800") == "inherited"
     assert match.classify_origin("[", "a", "a") == "unknown"
+    assert match.classify_origin("a", "b", "") == "unknown"
 
 
 def test_prior_source_covers_every_installed_edit_tool():
@@ -307,6 +308,20 @@ def test_origin_uses_only_the_proposed_field_for_this_tool(
     payload = {"tool_name": tool, "tool_input": {"file_path": str(repo / "src/a.py"), **fields}}
     assert _run(monkeypatch, capsys, ["hook", "precheck"], payload).out
     assert _rows()[0]["violation_origin"] == {}
+
+
+@pytest.mark.parametrize(("fields", "expected"), [
+    ({"content": "limit=2"}, {"1": "unknown"}),
+    ({"new_string": "limit=2", "old_string": "limit=2"}, {"1": "unknown"}),
+    ({"content": "limit=2", "new_string": "limit=3"}, {}),
+])
+def test_unnamed_tool_never_guesses_a_prior_or_combines_ambiguous_fields(
+        repo, monkeypatch, capsys, fields, expected):
+    monkeypatch.setattr(match, "_read_source", lambda *a, **kw: pytest.fail("guessed disk prior"))
+    payload = {"tool_input": {"file_path": str(repo / "src/a.py"), **fields}}
+    assert _run(monkeypatch, capsys, ["hook", "precheck"], payload).out
+    assert _rows()[0]["violation_origin"] == expected
+    assert not hooks.hook_failures_path().exists()
 
 
 def test_two_edits_keep_both_verdicts_and_identify_the_new_match(repo, monkeypatch, capsys):
