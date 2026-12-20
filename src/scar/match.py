@@ -553,6 +553,31 @@ def _violation_details(pattern: str, text: str) -> tuple[str, dict] | None:
     return summarize_match(m)
 
 
+def classify_origin(pattern: str, written: str, prior: str | None) -> str:
+    """Compare distinct full matches in the two bounded samples (#561).
+
+    A rule can match case-insensitively, but the text it matched is exact.
+    Repeating an old match is still inherited. Only the label leaves here.
+    """
+    if prior is None:
+        return "unknown"
+    rx = _compile_anchor(pattern)
+    if rx is None:
+        return "unknown"
+
+    def digest(hit: re.Match[str]) -> bytes:
+        return hashlib.sha256(hit.group().encode("utf-8", errors="surrogatepass")).digest()
+
+    missing = {digest(hit) for hit in rx.finditer(written[:MAX_ANCHOR_SCAN])}
+    if not missing:
+        return "unknown"  # callers only ask about rules that matched
+    for hit in rx.finditer(prior[:MAX_ANCHOR_SCAN]):
+        missing.discard(digest(hit))
+        if not missing:
+            return "inherited"
+    return "introduced"
+
+
 def _violation_lines(pattern: str, text: str) -> list[tuple[int, str]]:
     """Every (1-based line number, trimmed line) where `pattern` matches.
     Each line is reported once however many times it matches. Invalid regex ->
