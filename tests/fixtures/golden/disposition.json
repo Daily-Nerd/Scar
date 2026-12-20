@@ -1564,6 +1564,10 @@
           "firings_context_known": 0,
           "firings_context_unknown": 5,
           "firings_kind_unknown": 0,
+          "holdout": {
+            "active": false,
+            "per_scar": []
+          },
           "injection_rate": null,
           "instrument_disconnected": false,
           "last_fired": "2026-08-30T09:02:00",
