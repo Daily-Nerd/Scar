@@ -1326,3 +1326,13 @@ def test_spec_documents_the_session_key_contract():
     # The Windsurf sentence used to say its rows list both keys and stop there.
     windsurf = section.split("Windsurf's payload carries", 1)[1].split("Those rows", 1)[0]
     assert "`session_key`" in windsurf
+
+
+# --- #550: the near_miss config key is documented where consumers look -------
+
+def test_spec_documents_the_near_miss_config_key():
+    spec = (ROOT / "SPEC.md").read_text(encoding="utf-8")
+    section = spec[spec.index("### 10.6 Config"):spec.index("### 10.7 ")]
+    for needle in ("`near_miss`", "`scars`", "opt-in", "capture is off",
+                   "never fails the load", "`scar lint` reports"):
+        assert needle in section, needle

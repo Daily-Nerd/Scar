@@ -1074,6 +1074,16 @@ A candidate never keeps an act or a receipt: `prepare_promotion` clears both.
   `scar promote`: the threshold reads as `null` (not the default, a missing
   key is not a value), reports show `threshold: null` and
   `over_threshold: null`, and `scar lint` reports the key as an error.
+- `near_miss`: an object with `scars`, a list of scar ids (whole numbers of 1
+  or more, not `true`). It is opt-in: only the scars listed have their near
+  misses captured (the commands an agent runs shortly after a scar fired on a
+  command), and a repository without the key pays no extra reads in the hook.
+  Absent means capture is off. Duplicate ids collapse. An empty list is valid
+  and captures nothing. An older Scar ignores the key. An invalid value (not an
+  object, `scars` missing or not a list, an entry that is not a whole number of
+  1 or more) never fails the load, for the same reason as the key above: it
+  reads as no value at all (capture is off, not an empty list) and
+  `scar lint` reports the key as an error at `config.json`.
 
 Under an org, every judged scar (10.13) carries an act, unless it has no act
 and its id and current record hash are both pinned in `pre_signing`. Which
