@@ -34,7 +34,9 @@ __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
            "call_identity", "held_out_ids", "holdout_entries",
            "candidate_activity_measured", "candidate_activity_path",
            "read_candidate_activity", "read_firing_log_records", "read_state_lines",
-           "NEAR_MISS_KIND", "append_near_miss", "near_miss_path", "read_near_misses"]
+           "NEAR_MISS_KIND", "append_near_miss", "near_miss_path", "read_near_misses",
+           "ROLLUP_KIND", "parse_firing_lines", "read_firing_log_and_rollups",
+           "split_rollup_lines"]
 
 # The `kind` a candidate-activity row carries (#536). A row without `kind` is
 # never a candidate row: a missing key is not a value.
@@ -51,9 +53,13 @@ VIOLATION_ORIGINS = ("introduced", "inherited", "unknown")
 # (`near_miss_path()`), and the firing-log reader drops these rows too, so a
 # near-miss row can never be counted as a firing even if the files are mixed.
 NEAR_MISS_KIND = "near_miss"
+# The `kind` of the row `scar gc` keeps at the head of the firing log with the
+# counts of what it trimmed (#544, tally.py). It is not a firing.
+ROLLUP_KIND = "rollup"
+_ROLLUP_PREFIX = b'{"kind": "rollup"'
 # The field comes from untrusted JSON. A set lookup would raise on a list
 # or object, hiding the other rows from every reader (scar 0012).
-_NOT_FIRINGS = (CANDIDATE_KIND, NEAR_MISS_KIND)
+_NOT_FIRINGS = (CANDIDATE_KIND, NEAR_MISS_KIND, ROLLUP_KIND)
 
 # A near-miss row has a CLOSED set of fields and closed enumerations.
 # No command text, no hash of one, no argv, no checked path: a field
@@ -336,6 +342,35 @@ def read_candidate_activity(path: Path) -> list[dict]:
 
 
 
+def parse_firing_lines(lines: list[bytes]) -> list[dict]:
+    """The firing rows among byte lines, as `read_firing_log_records` sees them."""
+    return [rec for rec in _parse_lines(lines) if rec.get("kind") not in _NOT_FIRINGS]
+
+
+def split_rollup_lines(lines: list[bytes]) -> tuple[list[bytes], list[bytes]]:
+    """(rollup lines, every other line), both in file order. A rollup line that
+    cannot be parsed is still one, by its prefix."""
+    rollups, rest = [], []
+    for line in lines:
+        is_rollup = line.startswith(_ROLLUP_PREFIX) or (
+            b'"rollup"' in line
+            and any(r.get("kind") == ROLLUP_KIND for r in _parse_lines([line])))
+        (rollups if is_rollup else rest).append(line)
+    return rollups, rest
+
+
+def read_firing_log_and_rollups(path: Path) -> tuple[list[dict], list[bytes]]:
+    """The firing rows and the rollup lines from ONE read, so a gc running
+    between two reads cannot make a row count in both. Never raises on content
+    or on an unreadable file."""
+    try:
+        lines = read_state_lines(path)
+    except OSError:
+        return [], []
+    rollups, rest = split_rollup_lines(lines)
+    return parse_firing_lines(rest), rollups
+
+
 def read_firing_log_records(path: Path, *, tail: int | None = None,
                             strict: bool = False) -> list[dict]:
     """Every well-formed dict record in the firing log, oldest first.
@@ -362,4 +397,4 @@ def read_firing_log_records(path: Path, *, tail: int | None = None,
         if strict:
             raise
         return []
-    return [rec for rec in _parse_lines(lines) if rec.get("kind") not in _NOT_FIRINGS]
+    return parse_firing_lines(lines)

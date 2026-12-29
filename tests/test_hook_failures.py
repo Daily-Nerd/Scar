@@ -435,6 +435,7 @@ OUT_OF_SCOPE = {
     ("orphan.py", "detect_partial_rot"),
     ("orphan.py", "detect_symbol_drift"),
     ("symbols.py", "_language"),         # optional dependency probe
+    ("tally.py", "load"),                # a rollup row stats/gc cannot read is counted and reported
 }
 
 

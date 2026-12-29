@@ -1996,8 +1996,8 @@ def test_stats_aggregates_counts_and_never_fired(repo, capsys, monkeypatch):
     assert main(["stats", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["total_firings"] == 3
-    assert _entry(1, 2, 2, last="2026-06-11T09:00:00") in data["per_scar"]
-    assert _entry(2, 1, 1, last="2026-06-11T09:00:00") in data["per_scar"]
+    assert _entry(1, 2, 2, last="2026-06-11T09:00:00", since="2026-06-10T10:00:00") in data["per_scar"]
+    assert _entry(2, 1, 1, last="2026-06-11T09:00:00", since="2026-06-11T09:00:00") in data["per_scar"]
     assert data["most_fired"] == 1
     assert data["last_fired"] == "2026-06-11T09:00:00"
     assert data["never_fired"] == []
@@ -2048,11 +2048,12 @@ def test_stats_no_advisory_below_thresholds(repo, capsys, monkeypatch):
     assert data["advisories"] == []
 
 
-def _entry(sid, count, unknown, unmatched=0, last=None):
+def _entry(sid, count, unknown, unmatched=0, last=None, since=None):
     """A per_scar entry from rows that predate `armed_ids` (#544)."""
     return {"id": sid, "count": count, "armed_firings": 0,
             "armed_unknown": unknown, "violations": None,
-            "violations_unmatched": unmatched, "last_fired": last}
+            "violations_unmatched": unmatched, "last_fired": last,
+            "counted_since": since}
 
 
 def test_stats_counts_violations_from_log(repo, capsys, monkeypatch):
@@ -2074,7 +2075,8 @@ def test_stats_counts_violations_from_log(repo, capsys, monkeypatch):
     data = json.loads(capsys.readouterr().out)
     assert data["total_firings"] == 2
     per_scar_1 = [e for e in data["per_scar"] if e["id"] == 1][0]
-    assert per_scar_1 == _entry(1, 2, 2, unmatched=1, last="2026-06-11T09:00:00")
+    assert per_scar_1 == _entry(1, 2, 2, unmatched=1, last="2026-06-11T09:00:00",
+                              since="2026-06-10T10:00:00")
 
 
 def test_stats_most_fired_excludes_zero_firing_scar(repo, capsys, monkeypatch):
@@ -2093,7 +2095,7 @@ def test_stats_most_fired_excludes_zero_firing_scar(repo, capsys, monkeypatch):
     assert data["most_fired"] is None
     assert 1 in data["never_fired"]
     per_scar_1 = [e for e in data["per_scar"] if e["id"] == 1][0]
-    assert per_scar_1 == _entry(1, 0, 0, unmatched=1)
+    assert per_scar_1 == _entry(1, 0, 0, unmatched=1, since="2026-06-12T08:00:00")
 
 
 def test_stats_rejects_string_violation_ids(repo, capsys, monkeypatch):
@@ -2115,7 +2117,8 @@ def test_stats_rejects_string_violation_ids(repo, capsys, monkeypatch):
     assert "1" not in ids
     assert "2" not in ids
     per_scar_1 = [e for e in data["per_scar"] if e["id"] == 1][0]
-    assert per_scar_1 == _entry(1, 1, 1, last="2026-06-10T10:00:00")
+    assert per_scar_1 == _entry(1, 1, 1, last="2026-06-10T10:00:00",
+                              since="2026-06-10T10:00:00")
 
 
 def test_stats_violations_default_to_null_no_crash(repo, capsys, monkeypatch):
@@ -2156,7 +2159,8 @@ def test_stats_filters_out_other_repos_records(repo, capsys, monkeypatch):
     data = json.loads(capsys.readouterr().out)
     assert data["repo"] == str(repo)
     assert data["total_firings"] == 1
-    assert data["per_scar"] == [_entry(1, 1, 1, last="2026-06-10T10:00:00")]
+    assert data["per_scar"] == [_entry(1, 1, 1, last="2026-06-10T10:00:00",
+                                       since="2026-06-10T10:00:00")]
     assert data["last_fired"] == "2026-06-10T10:00:00"
     assert data["never_fired"] == [2]
 
@@ -2215,12 +2219,13 @@ def test_stats_all_repos_groups_per_repo_without_merging_ids(repo, capsys, monke
     groups = {g["repo"]: g for g in data["repos"]}
     assert groups[str(repo)]["total_firings"] == 1
     assert groups[str(repo)]["per_scar"] == [
-        _entry(1, 1, 1, last="2026-06-10T10:00:00")]
+        _entry(1, 1, 1, last="2026-06-10T10:00:00", since="2026-06-10T10:00:00")]
     other = groups["/somewhere/else"]
     assert other["total_firings"] == 2
     assert other["per_scar"] == [
-        _entry(1, 1, 1, unmatched=1, last="2026-06-12T10:00:00"),
-        _entry(9, 1, 1, last="2026-06-12T10:00:00")]
+        _entry(1, 1, 1, unmatched=1, last="2026-06-12T10:00:00",
+               since="2026-06-12T10:00:00"),
+        _entry(9, 1, 1, last="2026-06-12T10:00:00", since="2026-06-12T10:00:00")]
 
 
 # ---------------------------------------------------------------------------
@@ -2878,6 +2883,9 @@ def test_gc_json_shape_empty_state(repo, capsys, monkeypatch):
         "removed_markers": 0,
         "dropped_firings": 0,
         "dropped_candidate_rows": 0,
+        "folded_firings": 0,
+        "rollup_unreadable": 0,
+        "log_busy": False,
         "dry_run": False,
         "candidates": [],
         "fp_log": {"present": False, "size": 0, "lines": 0,
@@ -2941,7 +2949,8 @@ def test_gc_truncates_firing_log_respects_max_firings_flag(repo, capsys, monkeyp
     data = json.loads(capsys.readouterr().out)
     assert data["dropped_firings"] == 20
     lines = (state / "firing-log.jsonl").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 10
+    assert json.loads(lines[0])["kind"] == "rollup"  # the trimmed counts (#544)
+    assert len(lines[1:]) == 10
 
 
 def _state_fp_log(repo):

@@ -116,13 +116,13 @@ def test_two_hook_versions_delivering_the_same_call_share_one_label(
 def test_versioned_verdict_survives_duplicate_legacy_delivery(
         repo, tmp_path, capsys, reverse, monkeypatch):
     reads = []
-    reader = cli.read_firing_log_records
+    reader = cli.read_firing_log_and_rollups
 
     def counted(path):
         reads.append(path)
         return reader(path)
 
-    monkeypatch.setattr(cli, "read_firing_log_records", counted)
+    monkeypatch.setattr(cli, "read_firing_log_and_rollups", counted)
     legacy = _verdict(repo)
     legacy.pop("violation_origin_version")
     pair = [legacy, _verdict(repo)]

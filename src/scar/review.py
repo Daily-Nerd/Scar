@@ -39,6 +39,7 @@ class FiringReview:
     threshold: int
     since: str | None        # last-revision ts; None = count is LIFETIME
     undated: int = 0         # firings excluded because the row carried no ts
+    folded_unplaced: int = 0  # gc rollup firings on both sides of `since`
 
     def reason(self) -> str:
         window = (f"since its last revision ({self.since[:10]})"
@@ -50,6 +51,9 @@ class FiringReview:
             text += " (no revision point found, so this is a lifetime count)"
         if self.undated:
             text += f"; {self.undated} undated firing(s) could not be placed"
+        if self.folded_unplaced:
+            text += (f"; up to {self.folded_unplaced} more trimmed by scar gc could "
+                     "not be placed, so the count is a floor")
         return text
 
 
@@ -132,15 +136,31 @@ def firing_timestamps(records: list[dict], repo_key: str) -> tuple[dict[int, lis
     return dated, undated
 
 
-def firing_reviews(store, records: list[dict]) -> list[FiringReview]:
+def _folded_since(rolled, sid: int, since: str) -> tuple[int, int]:
+    """(rollup firings dated at or after `since`, ones that cannot be split).
+    The rollup holds only the first and last time per scar."""
+    dated = rolled.counts.get(sid, 0) - rolled.undated.get(sid, 0)
+    if not dated or rolled.last.get(sid, "") < since:
+        return 0, 0
+    if rolled.since.get(sid, "") >= since:
+        return dated, 0
+    return 0, dated
+
+
+def firing_reviews(store, records: list[dict], rolled=None) -> list[FiringReview]:
     """Every firing scar whose count has crossed its threshold, worst first.
 
     Only firing scars are considered: an archived scar does not inject, so
     archiving is how a maintainer clears one of these without editing it.
+
+    `rolled` (tally.Rolled) holds what scar gc trimmed (#544). It joins a
+    lifetime count. Since a revision it joins only when it falls entirely on
+    one side; otherwise the count is a floor and the review says so.
     """
     repo_key = str(store.root)
     dated, undated = firing_timestamps(records, repo_key)
-    if not dated and not undated:
+    folded = rolled.repos.get(repo_key) if rolled else None
+    if not dated and not undated and not folded:
         return []
 
     scars = [(f, s) for f, s in store.firing() if s.id is not None]
@@ -159,16 +179,24 @@ def firing_reviews(store, records: list[dict]) -> list[FiringReview]:
             # rows, with no cutoff to place them against, they are not
             # ambiguous, they simply count.
             count = len(stamps) + undated.get(scar.id, 0)
-            unplaced = 0
+            unplaced = unsplit = 0
+            if folded:
+                count += folded.counts.get(scar.id, 0)
         else:
             # Naive-local on both sides, so plain string comparison is a
             # chronological comparison. See last_revised.
             count = sum(1 for t in stamps if t >= since)
             unplaced = undated.get(scar.id, 0)
+            unsplit = 0
+            if folded:
+                after, unsplit = _folded_since(folded, scar.id, since)
+                count += after
+                unplaced += folded.undated.get(scar.id, 0)
         if count >= threshold:
             out.append(FiringReview(
                 scar_id=scar.id, type=scar.type, title=scar.title, file=rel,
-                count=count, threshold=threshold, since=since, undated=unplaced))
+                count=count, threshold=threshold, since=since, undated=unplaced,
+                folded_unplaced=unsplit))
     out.sort(key=lambda r: (-(r.count - r.threshold), r.scar_id))
     return out
 

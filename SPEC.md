@@ -364,8 +364,8 @@ Top-level keys, and the keys of each object inside the listed arrays.
 | `check` | `paths` array of str, `scars` array | `scars[]`: `id`, `type`, `severity`, `confidence`, `status`, `title`, `body` |
 | `sweep` | `files` int (tracked files swept), `skipped` int (tracked files with no readable content: oversized or binary), `scars` int (scars armed on at least one swept file), `hits` array | `hits[]`: `id` int, `type`, `severity`, `title`, `source` (scar file, repo-relative), `path`, `line` int (1-based), `excerpt` |
 | `why` | `path` str, `records` array | `records[]`: `id`, `type`, `status`, `title`, `file`, `body` |
-| `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count` int, `armed_firings` int, `armed_unknown` int, `violations` int **or null**, `violations_unmatched` int, `last_fired` str **or null**. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
-| `gc` | `removed_markers` int, `dropped_firings` int, `dropped_candidate_rows` int (additive), `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`, `amendment` (bool, additive: the file is an amendment). `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
+| `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `rollup` object (additive, §9.18), also on each `--all-repos` group and the `--repo` view. `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count` int, `armed_firings` int, `armed_unknown` int, `violations` int **or null**, `violations_unmatched` int, `last_fired` str **or null**, `counted_since` str **or null** (additive). `rollup`: `firings`, `left_out`, `left_out_violations`, `unreadable` ints, `counted_since`, `through` str **or null**. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
+| `gc` | `removed_markers` int, `dropped_firings` int, `dropped_candidate_rows` int (additive), `folded_firings` int, `rollup_unreadable` int, `log_busy` bool (all three additive, §9.18), `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`, `amendment` (bool, additive: the file is an amendment). `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
 | `orphan` | `orphan_detected`, `partial_rot` arrays (list mode). `--apply`: `orphaned` bool, `scar_id` int, `path` str, `reason` str. `--fix-renames`: `fixed`, `skipped`, `refused` arrays | `--fix-renames` `fixed[]`: `scar_id` int, `renamed` object, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `reanchor` | `proposals`, `pattern_diagnostics` arrays (list mode). `--apply`: `fixed`, `skipped`, `refused` arrays | `--apply` `fixed[]`: `anchor_kind`, `dead_anchor`, `proposed_anchor`, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `resign` | `signed` bool, `id` int. `path` str **only when `signed` is true**; `reason` str and `touch_spent` bool **only when it is false** | none |
@@ -376,7 +376,8 @@ Top-level keys, and the keys of each object inside the listed arrays.
 `lint --review-queue` marks the target's own row with `amendment pending` (suggested command: `scar promote <candidate file>`) or `amendment stale (scar changed since the draft)` (suggested command: `scar amend <id>` after deleting the candidate). The candidate's file name appears only inside a code span; no title, body or author of the candidate reaches the queue.
 
 `gc` mutates state. A consumer that only wants to observe MUST pass
-`--dry-run`; `dry_run` echoes back which mode ran.
+`--dry-run`; `dry_run` echoes back which mode ran. What it keeps of the rows it
+trims is described in §9.18.
 
 Each `stats.per_scar` entry, in the default view and in each `--all-repos`
 group, is computed over the filtered records from the same tallies as
@@ -388,6 +389,7 @@ group, is computed over the filtered records from the same tallies as
 - `violations`: violations that count toward `compliance.V`, and they sum to it. **`null` when `armed_firings` is 0, never 0**
 - `violations_unmatched`: observed violations of the scar with no earlier armed firing on that target. They sum to `compliance.violations_unmatched`
 - `last_fired`: `ts` of the newest filtered firing; `null` when there is none, as for a scar that only has a violation
+- `counted_since`: `ts` of the oldest firing or violation counted into the entry, from the log or the gc rollup (§9.18); `null` when none is dated
 
 Armedness comes from each row, never from the scar files of today. A scar
 becomes judgeable from the firings recorded after it gains a `violation:`
@@ -620,6 +622,13 @@ never UTC. A bare date means `00:00:00` as `--since` and the END of that day as
 missing, non-string, unparseable, or not comparable to the bounds are excluded
 and reported in `window.excluded_undated`: a windowed total that silently
 dropped rows would look cleaner than the data is.
+
+A window also leaves out the gc rollup (§9.18), which holds totals that cannot
+be split by date. Nothing is pro-rated. When the window could overlap the rows a
+rollup was built from, `rollup.left_out` and `rollup.left_out_violations` say how
+many firings and violations are missing, and `rollup.firings` is 0. A rollup
+that holds an undated row can overlap any window. A violation still in the log
+whose firing was trimmed reads as unmatched in a windowed view.
 
 `draft-check --json` prints exactly one object on every path and always exits
 0 (advisory, #117). The guaranteed keys of §9.3 describe the paths that
@@ -1150,6 +1159,72 @@ of one-line reminders cannot establish an effect for full bodies, manual
 lookups or other hosts. Post-action warnings can influence later checks.
 A study can stop counting at the first violation while keeping the raw
 observations available. Scar makes no automatic decision from these counts.
+
+### 9.18 `scar gc` trims rows and keeps their counts
+
+`scar gc --max-firings N` keeps the newest N lines of `firing-log.jsonl`. Before
+dropping the rest it adds what they counted to one **rollup row** per repo at the
+head of the same file (#544). The file is replaced once, atomically, so a firing
+is counted in the rows or in the rollup, never both and never neither. Running
+gc changes none of these, in any unwindowed scope: `per_scar`, `total_firings`,
+`last_fired`, `armed_firings`, `armed_unknown`, `most_fired`, `never_fired`,
+`advisories`, and `compliance` `F`, `V`, `rate`, `violations_unmatched` and
+`top_scar`. Rollup rows are not lines of the log: they do not count toward
+`--max-firings` or `dropped_firings`, and a run with nothing to trim writes
+nothing. `candidate-activity.jsonl` is only trimmed.
+
+**Firings trimmed by an earlier version of Scar are not recoverable.**
+`counted_since` says how far back a count goes.
+
+A rollup row is a closed set of fields:
+
+| Field | Value |
+|---|---|
+| `kind` | `"rollup"`, always the first key. No reader takes the row for a firing |
+| `version` | `1` |
+| `repo` | the rows' `repo`, or `"(unknown)"` for rows without one |
+| `counted_since`, `through` | oldest and newest dated row folded, or `null` |
+| `undated_rows` | folded rows no window can place |
+| `last_fired` | newest folded firing, or `null` |
+| `scars` | by id: `count`, `undated`, `armed_firings`, `armed_unknown`, `violations`, `violations_unmatched`, `counted_since`, `last_fired` |
+| `targets` | target path, then scar id: `[first firing, first armed firing]`, each a `ts` or `null`. A violation still in the log joins to these |
+| `seen` | SHA-256 of the identity of a folded tool call whose second delivery (#250) is still in the log, so it is not counted again |
+
+It holds repo paths, target paths, ids, counts, timestamps and those digests. The
+target of a command firing is the command text and is never kept. A row from
+before `anchor_kind` is kept as a target only when it has no whitespace or starts
+with the repo path. `targets` grows with the number of distinct (scar, file)
+pairs ever trimmed.
+
+A violation that gc folds is judged then, against the whole log and the earlier
+rollup.
+
+**What the rollup does not cover.** Demotions, the census and its ratios,
+`edits_observed`, `injection_rate`, `retrieval_misses`, verdict counts and
+completeness, evidence counts, block capability, context counts, the health
+fields, `violation_origin` and `holdout` are computed from the rows still in the
+log. A trim therefore removes trimmed sessions from a reminder experiment
+(§9.17). `rollup.firings` says how much of `total_firings` those measures do not
+cover. `instrument_disconnected` stays `false` when every violation in the log
+has an earlier firing, in the log or the rollup.
+
+`review_after_firings` adds a rollup count to a lifetime count. Since a revision
+it adds it only when every trimmed firing falls on one side; otherwise the count
+is a floor and `firing_review[].folded_unplaced` says how many could not be
+placed.
+
+**A rollup row this version cannot read** (a later `version`, or damaged) is left
+as it is. `gc` then trims nothing (`rollup_unreadable`), and `stats` reports it
+in `rollup.unreadable`: its counts are missing from that output.
+
+**Concurrency.** Hooks append without a lock. gc re-reads when the file changed
+before the swap, and writes nothing if it never holds still (`log_busy`). A row
+appended between the last check and the swap is still lost. A second delivery of
+one call appended after gc folded the first is counted again.
+
+**Older versions of Scar** ignore the row in `stats` counts, so they report the
+rows still in the log. `--all-repos` can list a repo with zero firings, and a
+window counts the row in `excluded_undated`. An older `scar gc` drops it.
 
 ## 10. Signed promotion
 

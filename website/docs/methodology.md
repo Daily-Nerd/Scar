@@ -94,6 +94,10 @@ Every metric we published or nearly published contained a measurement error we c
 
 Each `per_scar` entry splits the same numbers by scar: `count`, `armed_firings`, `armed_unknown`, `violations`, `violations_unmatched` and `last_fired`. `violations` is `null` (printed as "not measurable") when none of the scar's firings was armed, because nothing could have been observed. To make such a scar judgeable, add a `violation:` regex that matches the bad pattern in what an agent writes ([Violation tripwires](./concepts.md#violation-tripwires)). Firings recorded before that stay unjudged.
 
+`scar gc` trims old rows from the log and keeps what they counted, so firings, violations, `compliance` and `last_fired` do not move when you run it. `counted_since` says how far back each scar's count goes. Firings trimmed by an earlier version of Scar are not recoverable.
+
+Some figures need the rows themselves and cover only what is still in the log: retrieval, demotions, co-fires, verdicts, block capability, violation origin and reminder experiments. `rollup.firings` says how many firings they leave out. A `--since`/`--until` window cannot split the kept totals by date, so it leaves them out and reports how many. If you are running a reminder experiment or publishing a windowed figure, archive the log before `scar gc`.
+
 `--repo PATH` (repeatable) pools a chosen set of repositories. Records are filtered to the set before any metric runs, the same way `--since` and `--until` work, and the rate is computed once from the pooled counts. Per-repository rates are never averaged, and scars are identified by repository and id, because ids are per-repo.
 
 `injection_rate` is a separate number and it measures **coverage**: the share of observed edits where any scar fired. It is not a retrieval rate, it says nothing about whether the right scar was shown, and a retrieval threshold should not be attached to it.

@@ -23,7 +23,7 @@ from rich_argparse import RichHelpFormatter
 from .disposition import PULL, dispose, render_inputs
 from .firing_log import (
     VIOLATION_ORIGINS, VIOLATION_ORIGIN_VERSION, call_identity, held_out_ids,
-    holdout_entries, read_firing_log_records,
+    holdout_entries, read_firing_log_and_rollups,
 )
 from .holdout_stats import holdout_block as _holdout_block, holdout_deliveries
 from .lint import Finding, _is_redos_prone, lint_text, render_fit_findings
@@ -66,6 +66,7 @@ from .actor import Actor, resolve_actor
 from .store import (CandidateNotRemoved, OutsideCandidates, PreparedAmendment, RootRefused, ScarStore, SignedRecordWouldChange, UnrecordedRewrite,
                     check_active_rewrite, init_scars, read_scar, read_scar_text, sanitize_signal_text,
                     slugify)
+from .tally import Rolled, Tally, collapse, placed, repo_key as tally_repo_key
 from .violation_evidence import is_violation_summary
 from . import clock, config, hosts, output, signedpromote
 
@@ -739,9 +740,26 @@ def _gc_rich(data: dict, *, days: int, max_firings: int, state_dir: Path) -> Non
     else:
         output.say(fmt("[dim]0 candidates pending review[/]"))
 
+    for line in _gc_rollup_lines(data):
+        output.say(fmt("{}", line))
+
     for line in _fp_log_lines(data["fp_log"]):
         # soft_wrap: the path and the mv hint must stay copy-pasteable.
         output.say(fmt("[dim]{}[/]", line), soft_wrap=True)
+
+
+def _gc_rollup_lines(data: dict) -> list[str]:
+    """What happened to the counts of the trimmed rows, plain and rich."""
+    if data["rollup_unreadable"]:
+        return [f"nothing trimmed: {data['rollup_unreadable']} rollup row(s) this "
+                "version of Scar cannot read, left as they are; upgrade Scar"]
+    if data["log_busy"]:
+        return ["nothing trimmed: the firing log kept changing, run scar gc again"]
+    if not data["dropped_firings"]:
+        return []
+    verb = "would be kept" if data["dry_run"] else "kept"
+    return [f"{data['folded_firings']} firing(s) from those lines {verb} as per-scar "
+            "counts (scar stats)"]
 
 
 def _fp_log_lines(fp_log: dict) -> list[str]:
@@ -806,7 +824,9 @@ def _firing_reviews(store):
     try:
         from .hooks import firing_log_path
         from .review import firing_reviews
-        return firing_reviews(store, _read_firing_log(firing_log_path()))
+        rolled = Rolled()
+        records = _read_firing_log(firing_log_path(), rolled=rolled)
+        return firing_reviews(store, records, rolled)
     except Exception:
         return []
 
@@ -1356,7 +1376,8 @@ def _cmd_lint(args) -> int:
         "gates_refused": gates_refused,
         "firing_review": [{"scar_id": r.scar_id, "file": r.file, "count": r.count,
                            "threshold": r.threshold, "since": r.since,
-                           "undated": r.undated, "reason": r.reason()}
+                           "undated": r.undated, "folded_unplaced": r.folded_unplaced,
+                           "reason": r.reason()}
                           for r in reviews],
         "shallow_clone": shallow,
         "unreachable_evidence": [{"scar_id": ue.scar_id, "file": ue.file, "sha": ue.sha,
@@ -1444,7 +1465,8 @@ def _cmd_status(args) -> int:
         # at or what would discharge it.
         "firing_review": [{"type": r.type, "id": r.scar_id, "file": r.file, "count": r.count,
                            "threshold": r.threshold, "since": r.since,
-                           "undated": r.undated, "reason": r.reason()}
+                           "undated": r.undated, "folded_unplaced": r.folded_unplaced,
+                           "reason": r.reason()}
                           for r in reviews],
         "orphan_detected": [{"scar_id": of.scar_id, "file": of.file,
                              "reason": _orphan_reason(of)} for of in detected],
@@ -2708,13 +2730,14 @@ def _cmd_why(args) -> int:
 
 def _read_firing_log(log_path: Path, *,
                      duplicates: dict[tuple, list[dict]] | None = None,
-                     deliveries: list[dict] | None = None) -> list[dict]:
+                     deliveries: list[dict] | None = None,
+                     rolled: Rolled | None = None) -> list[dict]:
     """Read the machine-global firing log, deduplicated for reporting.
 
     Line-shape defence (landmine #12: blanket per-line guard, keep only dicts,
-    distrust slice math) lives in firing_log.read_firing_log_records, which
-    hooks calls too. Do not re-add a local copy here; two copies drifting is
-    what the landmine records.
+    distrust slice math) lives in firing_log, which hooks calls too. Do not
+    re-add a local copy here; two copies drifting is what the landmine records.
+    `rolled`, when given, receives the counts gc kept, from the same read (#544).
 
     Rows describing the same tool call are collapsed (#250), see firing_log.call_identity.
     Stats can keep the other deliveries for origin reconciliation. The first
@@ -2722,20 +2745,10 @@ def _read_firing_log(log_path: Path, *,
     needs the original order because its identity includes the session and
     excludes changes to the length of a reminder.
     """
-    records = []
-    seen: set[tuple] = set()
-    for rec in read_firing_log_records(log_path):
-        if deliveries is not None:
-            deliveries.append(rec)
-        key = call_identity(rec)
-        if key is not None:
-            if key in seen:
-                if duplicates is not None:
-                    duplicates.setdefault(key, []).append(rec)
-                continue
-            seen.add(key)
-        records.append(rec)
-    return records
+    records, rollup_lines = read_firing_log_and_rollups(log_path)
+    rolled = Rolled() if rolled is None else rolled
+    rolled.load(rollup_lines)
+    return collapse(records, rolled.seen, duplicates=duplicates, deliveries=deliveries)
 
 
 def _parse_window_bound(text: str, *, end_of_day: bool):
@@ -2919,13 +2932,16 @@ def _stage_lines(block: dict, violations: int, total_firings: int) -> list[str]:
     capable = block.get("firings_block_capable")
     advisory = block.get("firings_advisory") or 0
     cap_unknown = block.get("firings_block_unknown") or 0
+    rolled = block.get("rollup", {}).get("firings") or 0
+    in_log = f" of the {total_firings - rolled} still in the log" if rolled else ""
     if block.get("all_firings_advisory"):
-        enforcement += ("; every firing was ADVISORY, nothing here could "
+        every = "every firing still in the log" if rolled else "every firing"
+        enforcement += (f"; {every} was ADVISORY, nothing here could "
                         "refuse an action, so this measures what the agent "
                         "did, never what it was prevented from doing")
     elif capable:
         enforcement += (f"; {capable} firing(s) could refuse the action, "
-                        f"{advisory} advisory")
+                        f"{advisory} advisory{in_log}")
     if cap_unknown:
         enforcement += (f", {cap_unknown} of unknown capability (logged "
                         "before it was recorded)")
@@ -2976,6 +2992,8 @@ def _stage_lines(block: dict, violations: int, total_firings: int) -> list[str]:
         lines.append(anchor_line)
     lines += [demotions, cofires]
     lines += _compliance_lines(block)
+    if "rollup" in block:
+        lines += _rollup_lines(block, total_firings)
     return lines
 
 
@@ -2992,38 +3010,36 @@ _VERDICT_EXPECTED_KEY = "verdict_expected"
 _CONTEXT_BYTES_KEY = "context_bytes"
 
 
-def _per_scar_entries(counts: dict[int, int], armed: dict[int, int],
-                      unknown: dict[int, int], violations: dict[int, int],
-                      joined: dict[int, int], last: dict[int, str]) -> list[dict]:
+def _per_scar_entries(tally: Tally) -> list[dict]:
     """The per_scar list (#544), from the tallies `compliance` is pooled from.
     `violations` is None, never 0, when no firing of the scar was armed."""
     entries = []
-    for sid in set(counts) | set(armed) | set(violations):
-        judged = joined.get(sid, 0)
+    for sid in set(tally.counts) | set(tally.armed) | set(tally.violations):
+        judged = tally.joined.get(sid, 0)
         entries.append({
             "id": sid,
-            "count": counts.get(sid, 0),
-            "armed_firings": armed.get(sid, 0),
-            "armed_unknown": unknown.get(sid, 0),
-            "violations": judged if armed.get(sid) else None,
-            "violations_unmatched": violations.get(sid, 0) - judged,
-            "last_fired": last.get(sid),
+            "count": tally.counts.get(sid, 0),
+            "armed_firings": tally.armed.get(sid, 0),
+            "armed_unknown": tally.unknown.get(sid, 0),
+            "violations": judged if tally.armed.get(sid) else None,
+            "violations_unmatched": tally.violations.get(sid, 0) - judged,
+            "last_fired": tally.last.get(sid),
+            "counted_since": tally.since.get(sid),
         })
     return sorted(entries, key=lambda e: (-e["count"], e["id"]))
 
 
-def _aggregate_firings(records: list[dict]) -> dict:
+def _aggregate_firings(records: list[dict], rolled: Tally | None = None) -> dict:
     """Aggregate firing-log records into per-scar counts. Callers must pass
     records from ONE repo only, scar ids are per-repo sequential ints, so
-    aggregating across repos sums different scars under one id (#137)."""
+    aggregating across repos sums different scars under one id (#137).
+
+    `rolled` is that repo's gc rollup (#544). It joins the per-scar counts and
+    compliance; every per-row measure below covers `records` alone."""
     from .disposition import DEMOTED_COOLDOWN, DEMOTED_PATH_ONLY  # one spelling, both sides
-    counts: dict[int, int] = {}
-    violations: dict[int, int] = {}
+    live = Tally()   # what these rows count, the same way gc counts them
     violation_evidence_summarized = 0
     violation_evidence_unknown = 0
-    # (scar_id, target) -> earliest firing ts, for the retrieval-miss check.
-    fired_on: dict[tuple[int, str], str] = {}
-    pending_violations: list[tuple[int, str, str]] = []
     demotions = 0
     # #284: WHY. path-only is the weak signal (file in scope, edit matched
     # nothing), cooldown is the strong one (content matched, suppressed to
@@ -3051,17 +3067,6 @@ def _aggregate_firings(records: list[dict]) -> dict:
     # neither side; folding them into edits is the flattering reading.
     command_firings = 0
     firings_kind_unknown = 0
-    # #266: firings on scars that carried a violation: tripwire, and firings we
-    # cannot place because the row predates the field. NEVER inferred from
-    # today's .scars/, a scar armed last week was not armed last month.
-    # #373: armed and unplaceable firings per scar (their sums are the global
-    # armed_firings and armed_unknown), and the first armed firing of each
-    # (scar, target). They come from the ROW's own `armed_ids`, never from
-    # today's .scars/, so the compliance block inherits the #266 guarantee.
-    armed_by_scar: dict[int, int] = {}
-    unknown_by_scar: dict[int, int] = {}
-    last_by_scar: dict[int, str] = {}
-    armed_first: dict[tuple[int, str], str] = {}
     # #277: verdict accounting. `expected` are joinable armed firings (an
     # armed_ids list with at least one id, plus an edit_id to join on);
     # `observed` are posttool rows that actually reached a verdict. Anything
@@ -3084,10 +3089,8 @@ def _aggregate_firings(records: list[dict]) -> dict:
     # sitting in a design doc.
     firings_context_known = 0
     firings_context_unknown = 0
-    last_fired = None
     for rec in records:
-        target = rec.get("target")
-        ts_rec = rec.get("ts")
+        live.add(rec)
         sids = rec.get("scar_ids", [])
         # #294: read once, used by every edit-scoped counter below. `is_edit`
         # is a positive test on the recorded value, never `!= "command"`,
@@ -3107,17 +3110,6 @@ def _aggregate_firings(records: list[dict]) -> dict:
                 command_firings += 1
             else:
                 firings_kind_unknown += 1
-        if isinstance(sids, list):
-            for sid in sids:
-                if isinstance(sid, int):
-                    counts[sid] = counts.get(sid, 0) + 1
-                    if isinstance(ts_rec, str) and ts_rec > last_by_scar.get(sid, ""):
-                        last_by_scar[sid] = ts_rec
-                    if isinstance(target, str) and isinstance(ts_rec, str):
-                        key = (sid, target)
-                        prev = fired_on.get(key)
-                        if prev is None or ts_rec < prev:
-                            fired_on[key] = ts_rec
         if isinstance(sids, list) and sids:
             # #294: EDIT rows only. A command match is content-signal by
             # construction (match.py never matches a command on path), so
@@ -3140,13 +3132,6 @@ def _aggregate_firings(records: list[dict]) -> dict:
             armed = rec.get("armed_ids")
             eid = rec.get("edit_id")
             if isinstance(armed, list):
-                for a in armed:
-                    if isinstance(a, int) and not isinstance(a, bool):
-                        armed_by_scar[a] = armed_by_scar.get(a, 0) + 1
-                        if isinstance(target, str) and isinstance(ts_rec, str):
-                            prev = armed_first.get((a, target))
-                            if prev is None or ts_rec < prev:
-                                armed_first[(a, target)] = ts_rec
                 # A verdict is owed only when something armed actually fired,
                 # AND only when the row was written by a version that could
                 # resolve it. The marker carries the second fact; armed_ids
@@ -3166,9 +3151,6 @@ def _aggregate_firings(records: list[dict]) -> dict:
             else:
                 # Missing or malformed: unplaceable, not unarmed. Blanket
                 # tolerance per landmine #12, any shape appears in this log.
-                for x in sids:
-                    if isinstance(x, int):
-                        unknown_by_scar[x] = unknown_by_scar.get(x, 0) + 1
                 # Predates armed_ids, so whether a verdict was owed is
                 # unknowable. Counting it unresolved would make every
                 # historical window look permanently broken (#266).
@@ -3218,10 +3200,6 @@ def _aggregate_firings(records: list[dict]) -> dict:
                 else:
                     demotions_reason_unknown += 1
         vids = rec.get("violation_ids", [])
-        if isinstance(vids, list) and isinstance(target, str) and isinstance(ts_rec, str):
-            for vid in vids:
-                if isinstance(vid, int):
-                    pending_violations.append((vid, target, ts_rec))
         if isinstance(vids, list):
             evidence = rec.get("violation_evidence")
             # Guard: violation_ids might be garbage in corrupted records,
@@ -3229,21 +3207,11 @@ def _aggregate_firings(records: list[dict]) -> dict:
             # non-int element within it, rather than coercing or crashing.
             for vid in vids:
                 if isinstance(vid, int):
-                    violations[vid] = violations.get(vid, 0) + 1
                     summary = evidence.get(str(vid)) if isinstance(evidence, dict) else None
                     if is_violation_summary(summary):
                         violation_evidence_summarized += 1
                     else:
                         violation_evidence_unknown += 1
-        # `last_fired` means LAST FIRED. Only records where a scar actually
-        # fired may move it, not posttool violation records, not zero-hit
-        # precheck passes. Otherwise a repo with zero firings still reports a
-        # "last fired" date, and #237's age line contradicts the count above
-        # it on the very output that is meant to expose a dead instrument.
-        fired_here = isinstance(sids, list) and any(isinstance(x, int) for x in sids)
-        if fired_here and isinstance(ts_rec, str) and (last_fired is None
-                                                       or ts_rec > last_fired):
-            last_fired = ts_rec
     # A violation whose scar never fired on that target BEFORE the violation
     # was recorded is a RETRIEVAL miss: the hazard was hit but the scar was
     # never surfaced for that file. Deliberately window-free, "any earlier
@@ -3251,26 +3219,24 @@ def _aggregate_firings(records: list[dict]) -> dict:
     # fitted parameter enters the metric (#54/#95 discipline). This is a
     # FLOOR, not a rate: misses on scars carrying no violation: pattern are
     # not observable from this log at all.
+    total = Tally()
+    if rolled is not None:
+        total.merge(rolled)
+    total.merge(live)
     retrieval_misses = 0
-    for vid, target, vts in pending_violations:
-        first = fired_on.get((vid, target))
+    for vid, target, vts in live.pending:
+        first = total.fired_on.get((vid, target))
         if first is None or first > vts:
             retrieval_misses += 1
 
-    # #373: V is "fired THEN violated". A violation counts only when the same
-    # scar had an ARMED firing on the same target at or before it. One without
-    # is a retrieval miss (the scar was never shown), already reported as
+    # #373: V is "fired THEN violated" (Tally.settle). One without an armed
+    # firing is a retrieval miss (the scar was never shown), already reported as
     # retrieval_misses, and folding it into V would let a retrieval failure
     # inflate an enforcement rate. It is counted apart, never dropped.
-    violations_joined: dict[int, int] = {}
-    for vid, target, vts in pending_violations:
-        first = armed_first.get((vid, target))
-        if first is not None and first <= vts:
-            violations_joined[vid] = violations_joined.get(vid, 0) + 1
-    violations_unmatched = sum(violations.values()) - sum(violations_joined.values())
+    total.settle(total.armed_first)
+    violations_unmatched = sum(total.violations.values()) - sum(total.joined.values())
 
-    per_scar = _per_scar_entries(counts, armed_by_scar, unknown_by_scar,
-                                 violations, violations_joined, last_by_scar)
+    per_scar = _per_scar_entries(total)
     # A rate is only defensible once zero-hit passes are being logged. Without
     # them the log contains ONLY edits that matched, so firings/edits is 100%
     # by construction, a flattering number that measures nothing (#217).
@@ -3290,17 +3256,23 @@ def _aggregate_firings(records: list[dict]) -> dict:
     # well as an edit row does. Narrowing this to edits would raise the alarm
     # on every log written before the field existed.
     precheck_rows = edits_observed + command_firings + firings_kind_unknown
-    instrument_disconnected = bool(violations) and precheck_rows == 0
+    # After a gc the precheck rows can be gone while their firings are in the
+    # rollup (#544): a violation with a recorded earlier firing is possible.
+    # One without it still raises the alarm, so a hook that died later shows.
+    explained = (rolled is not None and retrieval_misses == 0
+                 and len(live.pending) == sum(live.violations.values()))
+    instrument_disconnected = (bool(live.violations) and precheck_rows == 0
+                               and not explained)
     if instrument_disconnected:
         # Every violation in such a window has no prior firing BY
         # CONSTRUCTION, so the miss count measures the broken install, not
         # retrieval. Refuse it, the way injection_rate is refused (#235).
         retrieval_misses = None
 
-    return {"counts": counts, "per_scar": per_scar, "last_fired": last_fired,
+    return {"counts": total.counts, "per_scar": per_scar, "last_fired": total.last_fired,
             "compliance_raw": {
-                "armed_by_scar": armed_by_scar,
-                "violations_by_scar": violations_joined,
+                "armed_by_scar": total.armed,
+                "violations_by_scar": total.joined,
                 "violations_unmatched": violations_unmatched,
                 "verdicts_expected": len(verdict_expected_ids),
                 "verdicts_observed": verdicts_observed,
@@ -3330,8 +3302,8 @@ def _aggregate_firings(records: list[dict]) -> dict:
             # are visible rather than merely absent.
             "command_firings": command_firings,
             "firings_kind_unknown": firings_kind_unknown,
-            "armed_firings": sum(armed_by_scar.values()),
-            "armed_unknown": sum(unknown_by_scar.values()),
+            "armed_firings": sum(total.armed.values()),
+            "armed_unknown": sum(total.unknown.values()),
             "violation_evidence_summarized": violation_evidence_summarized,
             "violation_evidence_unknown": violation_evidence_unknown,
             # #277: the posttool half's own liveness. `posttool_silent` is
@@ -3356,8 +3328,8 @@ def _aggregate_firings(records: list[dict]) -> dict:
             "posttool_silent": bool(verdict_expected_ids) and verdicts_observed == 0,
             "injection_rate": injection_rate,
             "instrument_disconnected": instrument_disconnected,
-            "last_fired_age_days": clock.age_in_days(last_fired),
-            "total": sum(counts.values())}
+            "last_fired_age_days": clock.age_in_days(total.last_fired),
+            "total": sum(total.counts.values())}
 
 
 def _origin_ids(value: object) -> set[int]:
@@ -3518,6 +3490,8 @@ def _compliance_lines(block: dict) -> list[str]:
     if c["verdict_completeness"] is not None:
         line += (f"; verdicts {c['verdicts_resolved']}/{c['verdicts_expected']} "
                  f"resolved ({c['verdict_completeness']:.1%})")
+        if block.get("rollup", {}).get("firings"):
+            line += " among rows still in the log"
     if c["violations_unmatched"]:
         line += (f"; {c['violations_unmatched']} violation(s) with no earlier armed "
                  "firing on that target (retrieval misses, not counted)")
@@ -3527,6 +3501,48 @@ def _compliance_lines(block: dict) -> list[str]:
         line += (f"; top scar #{top['id']} = {top['share']:.1%} of F; "
                  f"without it {top['V']}/{top['F']} = {excl}")
     return [line]
+
+
+def _rollup_block(rolled: Rolled, keys: list[str], window: tuple | None) -> dict:
+    """What the gc rollup adds to these repos (#544). A window cannot split a
+    rollup by date, so it takes nothing and says what it may have left out."""
+    tallies = [rolled.repos[k] for k in keys if k in rolled.repos]
+    firings = left_out = left_out_violations = 0
+    for tally in tallies:
+        n = sum(tally.counts.values())
+        if window is None:
+            firings += n
+        elif tally.overlaps(*window):
+            left_out += n
+            left_out_violations += sum(tally.violations.values())
+    since = [t.counted_since for t in tallies if t.counted_since]
+    through = [t.through for t in tallies if t.through]
+    return {"firings": firings, "left_out": left_out,
+            "left_out_violations": left_out_violations,
+            "counted_since": min(since, key=placed) if since else None,
+            "through": max(through, key=placed) if through else None,
+            "unreadable": rolled.unreadable}
+
+
+def _rollup_lines(block: dict, total_firings: int) -> list[str]:
+    """What the rollup did to the numbers above, shared by every renderer."""
+    r = block["rollup"]
+    lines = []
+    if r["unreadable"]:
+        lines.append(f"rollup: {r['unreadable']} row(s) this version of Scar cannot "
+                     "read; what they hold is not counted here")
+    if r["firings"]:
+        lines.append(
+            f"rollup: {r['firings']} of {total_firings} firing(s) come from the gc rollup "
+            f"(rows {r['counted_since'] or 'undated'} to {r['through'] or 'undated'}); "
+            "capability, retrieval, demotions, co-fires, verdicts, evidence, violation "
+            "origin and holdout cover only rows still in the log")
+    if r["left_out"] or r["left_out_violations"]:
+        lines.append(
+            f"rollup: {r['left_out']} firing(s) and {r['left_out_violations']} violation(s) "
+            "trimmed by gc were left out, a window cannot split them; a violation "
+            "whose firing was trimmed reads as unmatched")
+    return lines
 
 
 def _say_stats_window(label: str, window: dict | None) -> None:
@@ -3580,7 +3596,9 @@ def _cmd_stats(args) -> int:
     log_path = firing_log_path()
     duplicates: dict[tuple, list[dict]] = {}
     deliveries = []
-    records = _read_firing_log(log_path, duplicates=duplicates, deliveries=deliveries)
+    rolled = Rolled()
+    records = _read_firing_log(log_path, duplicates=duplicates, deliveries=deliveries,
+                               rolled=rolled)
 
     # Window BEFORE any metric runs, so injection_rate and retrieval_misses are
     # computed by the same code that computes them unwindowed (#258). A bad
@@ -3607,14 +3625,17 @@ def _cmd_stats(args) -> int:
     window = ({"since": since, "until": until,
                "excluded_undated": excluded_undated}
               if (lo is not None or hi is not None) else None)
+    bounds = (lo, hi) if window is not None else None
 
     if getattr(args, "all_repos", False):
         return _stats_all_repos(records, log_path, args, window, duplicates=duplicates,
-                                studies=studies, prereg_digest=prereg_digest)
+                                studies=studies, prereg_digest=prereg_digest,
+                                rolled=rolled, bounds=bounds)
 
     if getattr(args, "repo", None):
         return _stats_repo_set(records, log_path, args, window, duplicates=duplicates,
-                               studies=studies, prereg_digest=prereg_digest)
+                               studies=studies, prereg_digest=prereg_digest,
+                               rolled=rolled, bounds=bounds)
 
     store = _require_store(args)
     if store is None:
@@ -3625,7 +3646,7 @@ def _cmd_stats(args) -> int:
     # Records missing the field can't be attributed, excluded, not guessed.
     repo_key = str(store.root)
     scoped = [r for r in records if r.get("repo") == repo_key]
-    agg = _aggregate_firings(scoped)
+    agg = _aggregate_firings(scoped, rolled.repos.get(repo_key) if window is None else None)
     counts, per_scar, last_fired = agg["counts"], agg["per_scar"], agg["last_fired"]
     fired_scars = [e for e in per_scar if e["count"] > 0]
     most_fired = fired_scars[0]["id"] if fired_scars else None
@@ -3656,6 +3677,7 @@ def _cmd_stats(args) -> int:
         "violation_origin": _origin_block({repo_key: scoped}, duplicates),
         "holdout": _holdout_block(studies, [repo_key], prereg_digest),
         "advisories": advisories,
+        "rollup": _rollup_block(rolled, [repo_key], bounds),
     }
     if window is not None:
         data["window"] = window
@@ -3698,7 +3720,8 @@ def _cmd_stats(args) -> int:
 def _stats_all_repos(records: list[dict], log_path: Path, args,
                      window: dict | None = None, *,
                      studies: dict, duplicates: dict[tuple, list[dict]] | None = None,
-                     prereg_digest: str | None = None) -> int:
+                     prereg_digest: str | None = None,
+                     rolled: Rolled, bounds: tuple | None) -> int:
     """Machine-global stats view (#137): one group per repo recorded in the
     log, each aggregated independently. Ids are NEVER merged across repos,
     a foreign repo's #1 is a different scar than this repo's #1. Repo-local
@@ -3706,23 +3729,25 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
     need a .scars/ store to mean anything."""
     by_repo: dict[str, list[dict]] = {}
     for rec in records:
-        repo = rec.get("repo")
-        key = repo if isinstance(repo, str) and repo else "(unknown)"
-        by_repo.setdefault(key, []).append(rec)
+        by_repo.setdefault(tally_repo_key(rec), []).append(rec)
 
     groups = []
-    for repo_key in sorted(by_repo.keys() | studies.keys()):
+    for repo_key in sorted(by_repo.keys() | studies.keys() | rolled.repos.keys()):
         holdout = _holdout_block(studies, [repo_key], prereg_digest)
-        if repo_key not in by_repo and not holdout["active"]:
+        rollup = _rollup_block(rolled, [repo_key], bounds)
+        from_rollup = (repo_key in rolled.repos if bounds is None
+                       else rollup["left_out"] or rollup["left_out_violations"])
+        if repo_key not in by_repo and not holdout["active"] and not from_rollup:
             continue
-        agg = _aggregate_firings(by_repo.setdefault(repo_key, []))
+        agg = _aggregate_firings(by_repo.setdefault(repo_key, []),
+                                 rolled.repos.get(repo_key) if bounds is None else None)
         groups.append({"repo": repo_key, "total_firings": agg["total"],
                        "per_scar": agg["per_scar"],
                        "last_fired": agg["last_fired"],
                        **_stage_block(agg), **_health_block(agg),
                        "compliance": _compliance_block([(repo_key, agg)]),
                        "violation_origin": _origin_block({repo_key: by_repo[repo_key]}, duplicates),
-                       "holdout": holdout})
+                       "holdout": holdout, "rollup": rollup})
     groups.sort(key=lambda g: (-g["total_firings"], g["repo"]))
     data = {"all_repos": True, "repos": groups}
     if window is not None:
@@ -3766,7 +3791,8 @@ def _resolve_repo_key(path_text: str) -> str:
 def _stats_repo_set(records: list[dict], log_path: Path, args,
                     window: dict | None = None, *,
                     studies: dict, duplicates: dict[tuple, list[dict]] | None = None,
-                    prereg_digest: str | None = None) -> int:
+                    prereg_digest: str | None = None,
+                    rolled: Rolled, bounds: tuple | None) -> int:
     """Repository-set scope (#373): `--repo PATH` (repeatable). Records are
     filtered to the set BEFORE any metric runs, the same way the window is, so
     the compliance block is computed by the code that computes it for one repo.
@@ -3781,7 +3807,9 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
         repo = rec.get("repo")
         if isinstance(repo, str) and repo in selected:
             by_repo[repo].append(rec)
-    parts = [(k, _aggregate_firings(by_repo[k])) for k in keys]
+    parts = [(k, _aggregate_firings(by_repo[k],
+                                    rolled.repos.get(k) if bounds is None else None))
+             for k in keys]
     last = [a["last_fired"] for _k, a in parts if a["last_fired"]]
     data = {
         "repo": ", ".join(keys),
@@ -3792,6 +3820,7 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
         "compliance": _compliance_block(parts),
         "violation_origin": _origin_block(by_repo, duplicates),
         "holdout": _holdout_block(studies, keys, prereg_digest),
+        "rollup": _rollup_block(rolled, keys, bounds),
     }
     if window is not None:
         data["window"] = window
@@ -3803,7 +3832,7 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
             data['total_firings'], len(keys), log_path))
         for k in keys:
             output.say(output.fmt("  {}", k))
-        for line in _compliance_lines(data):
+        for line in _compliance_lines(data) + _rollup_lines(data, data["total_firings"]):
             output.say(output.fmt("  {}", line))
         output.say("  note: scars are counted per (repo, id); ids are not merged "
               "across repos and rates are computed from pooled counts")
@@ -3815,7 +3844,8 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
 def _cmd_gc(args) -> int:
     """Clean machine state (~/.scar/state/ or SCAR_STATE_DIR), report
     repo hygiene. Posture (#115): machine state is regenerable, so gc ACTS on
-    it (deletes stale drafted-* markers, truncates firing-log.jsonl); .scars/
+    it (deletes stale drafted-* markers, truncates firing-log.jsonl keeping the
+    trimmed counts, #544); .scars/
     is human-gated, so gc only ever REPORTS on it: candidate ages and a
     leftover pre-#341 fp-log.txt; never writes there (same ethos as
     promote/reanchor). The fp-log itself is state-dir data since #341 and is
@@ -3831,8 +3861,9 @@ def _cmd_gc(args) -> int:
     dry_run = args.dry_run
     state_dir = state_mod.state_dir()
     removed_markers = gc_mod.prune_markers(state_dir, args.days, dry_run=dry_run)
-    dropped_firings = gc_mod.truncate_firing_log(
+    folded, busy = gc_mod.compact_firing_log(
         firing_log_path(), args.max_firings, dry_run=dry_run)
+    dropped_firings = folded.dropped
     from .firing_log import candidate_activity_path
     dropped_candidate_rows = gc_mod.truncate_firing_log(
         candidate_activity_path(), args.max_firings, dry_run=dry_run)
@@ -3842,6 +3873,11 @@ def _cmd_gc(args) -> int:
     data = {
         "removed_markers": len(removed_markers),
         "dropped_firings": dropped_firings,
+        # #544: the dropped rows' scar-firings are kept as counts. An
+        # unreadable rollup row or a log that never held still drops nothing.
+        "folded_firings": folded.firings,
+        "rollup_unreadable": folded.unreadable,
+        "log_busy": busy,
         # The candidate-activity file is capped on its own with the same
         # --max-firings, so its rows can never evict a firing-log line (#536).
         "dropped_candidate_rows": dropped_candidate_rows,
@@ -3859,6 +3895,8 @@ def _cmd_gc(args) -> int:
         output.say(output.fmt(
             "  firing log: {} {} line(s) (kept newest {})",
             fverb, dropped_firings, args.max_firings))
+        for line in _gc_rollup_lines(data):
+            output.say(output.fmt("  {}", line))
         output.say(output.fmt(
             "  candidate activity: {} {} row(s) (kept newest {})",
             fverb, dropped_candidate_rows, args.max_firings))
@@ -4812,7 +4850,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=7,
                    help="delete drafted-* markers older than this many days (default 7)")
     p.add_argument("--max-firings", type=int, default=10000,
-                   help="truncate firing-log.jsonl to the newest N entries (default 10000)")
+                   help="truncate firing-log.jsonl to the newest N entries (default 10000); "
+                        "per-scar counts of the trimmed rows are kept, per-edit "
+                        "detail is not (rows trimmed by older versions are gone)")
     p.add_argument("--dry-run", action="store_true",
                    help="report what would be removed/truncated; change nothing")
     p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
