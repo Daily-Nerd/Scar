@@ -86,13 +86,15 @@ Every metric we published or nearly published contained a measurement error we c
 
 `scar stats --json` reports the headline itself, in a `compliance` block, so no publication has to re-derive it by hand:
 
-- `F`: armed firings, read from each row's own `armed_ids`, never from today's `.scars/`.
+- `F`: armed firings, read from each row's own `armed_ids`, never from today's `.scars/`. A reminder shown before a command is not one: tripwires are checked after edits only, so it could never fail.
 - `V`: violations that followed an armed firing of the same scar on the same target. A violation with no earlier armed firing is a retrieval miss, so it is reported as `violations_unmatched` and kept out of `V`.
 - `rate`: `V / F`, and `null` (never 0) when `F` is 0.
 - `verdicts_expected`, `verdicts_observed`, `verdict_completeness`: how much of the window actually carries a verdict. A zero `V` over an incomplete window is not compliance.
 - `top_scar`: the largest single scar's share of `F`, plus `F`, `V` and `rate` with that scar excluded. The tool never decides what counts as dominant; a pre-registration states the cut.
 
-Each `per_scar` entry splits the same numbers by scar: `count`, `armed_firings`, `armed_unknown`, `violations`, `violations_unmatched` and `last_fired`. `violations` is `null` (printed as "not measurable") when none of the scar's firings was armed, because nothing could have been observed. To make such a scar judgeable, add a `violation:` regex that matches the bad pattern in what an agent writes ([Violation tripwires](./concepts.md#violation-tripwires)). Firings recorded before that stay unjudged.
+Each `per_scar` entry splits the same numbers by scar: `count`, `armed_firings`, `armed_unknown`, `violations`, `violations_unmatched` and `last_fired`. `violations` is `null` (printed as "not measurable") when none of the scar's firings could be judged, because nothing could have been observed. That happens when no firing was armed, or when the scar was shown only before commands (`command_count` equals `count`). To make an unarmed scar judgeable on edits, add a `violation:` regex that matches the bad pattern in what an agent writes ([Violation tripwires](./concepts.md#violation-tripwires)). Firings recorded before that stay unjudged.
+
+Firings shown before a command still count in `count` and `total_firings`, and stay out of `F`, `armed_firings` and the verdict figures. The rule applies to rows already in the log, so `F` and the rate can move for a log that holds command firings. Rows written before the anchor kind was recorded are treated as before. The window result above does not change.
 
 `scar gc` trims old rows from the log and keeps what they counted, so firings, violations, `compliance` and `last_fired` do not move when you run it. `counted_since` says how far back each scar's count goes. Firings trimmed by an earlier version of Scar are not recoverable.
 

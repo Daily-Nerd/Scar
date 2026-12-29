@@ -2050,7 +2050,7 @@ def test_stats_no_advisory_below_thresholds(repo, capsys, monkeypatch):
 
 def _entry(sid, count, unknown, unmatched=0, last=None, since=None):
     """A per_scar entry from rows that predate `armed_ids` (#544)."""
-    return {"id": sid, "count": count, "armed_firings": 0,
+    return {"id": sid, "count": count, "command_count": 0, "armed_firings": 0,
             "armed_unknown": unknown, "violations": None,
             "violations_unmatched": unmatched, "last_fired": last,
             "counted_since": since}

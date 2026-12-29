@@ -17,14 +17,14 @@ import re
 from datetime import datetime
 from typing import NamedTuple
 
-from .firing_log import (ROLLUP_KIND, call_identity, parse_firing_lines,
-                         split_rollup_lines)
+from .firing_log import (ROLLUP_KIND, call_identity, can_be_judged,
+                         parse_firing_lines, split_rollup_lines)
 
 ROLLUP_VERSION = 1
 UNKNOWN_REPO = "(unknown)"
 
-_SCAR_COUNTS = ("count", "undated", "armed_firings", "armed_unknown",
-                "violations", "violations_unmatched")
+_SCAR_COUNTS = ("count", "command_count", "undated", "armed_firings",
+                "armed_unknown", "violations", "violations_unmatched")
 _SCAR_TIMES = ("counted_since", "last_fired")
 _ROW_KEYS = frozenset({"kind", "version", "repo", "counted_since", "through",
                        "undated_rows", "last_fired", "scars", "targets", "seen"})
@@ -98,11 +98,13 @@ class Tally:
     """Counts for ONE repo: scar ids are per-repo integers (#137).
 
     Judgeability belongs to each firing, so armed counts come from the row's
-    own `armed_ids`, never from today's .scars/ (#266). Ids are stored as int:
-    a JSON `true` has always counted as scar 1."""
+    own `armed_ids`, never from today's .scars/ (#266), and a row that
+    `can_be_judged` refuses is neither armed nor unknown (#571). Ids are stored
+    as int: a JSON `true` has always counted as scar 1."""
 
     def __init__(self) -> None:
         self.counts: dict[int, int] = {}
+        self.commands: dict[int, int] = {}    # of those, never judgeable (#571)
         self.undated: dict[int, int] = {}
         self.armed: dict[int, int] = {}
         self.unknown: dict[int, int] = {}
@@ -125,8 +127,11 @@ class Tally:
         dated = isinstance(ts, str) and bool(ts)
         sids = rec.get("scar_ids", [])
         ids = [int(s) for s in sids if isinstance(s, int)] if isinstance(sids, list) else []
+        judgeable = can_be_judged(rec)
         for sid in ids:
             _add(self.counts, sid, 1)
+            if not judgeable:
+                _add(self.commands, sid, 1)
             if not dated:
                 _add(self.undated, sid, 1)
             elif ts > self.last.get(sid, ""):
@@ -135,7 +140,7 @@ class Tally:
                 _earliest(self.fired_on, (sid, target), ts)
                 if _may_be_a_path(rec, target):
                     self.paths.add((sid, target))
-        if isinstance(sids, list) and sids:
+        if judgeable and isinstance(sids, list) and sids:
             armed = rec.get("armed_ids")
             if isinstance(armed, list):
                 for a in armed:
@@ -178,7 +183,8 @@ class Tally:
             self.through = ts
 
     def merge(self, other: "Tally") -> "Tally":
-        for name in ("counts", "undated", "armed", "unknown", "violations", "joined"):
+        for name in ("counts", "commands", "undated", "armed", "unknown",
+                     "violations", "joined"):
             for key, n in getattr(other, name).items():
                 _add(getattr(self, name), key, n)
         for name in ("since", "fired_on", "armed_first"):
@@ -222,7 +228,9 @@ class Tally:
         for sid in sorted(set(self.counts) | set(self.armed) | set(self.violations)):
             joined = self.joined.get(sid, 0)
             scars[str(sid)] = {
-                "count": self.counts.get(sid, 0), "undated": self.undated.get(sid, 0),
+                "count": self.counts.get(sid, 0),
+                "command_count": self.commands.get(sid, 0),
+                "undated": self.undated.get(sid, 0),
                 "armed_firings": self.armed.get(sid, 0),
                 "armed_unknown": self.unknown.get(sid, 0),
                 "violations": joined,
@@ -282,6 +290,7 @@ def _from_row(row: dict) -> tuple[str, Tally, list[str]]:
             raise ValueError("unknown scar entry")
         n = {name: _count(entry[name]) for name in _SCAR_COUNTS}
         _add(tally.counts, sid, n["count"])
+        _add(tally.commands, sid, n["command_count"])
         _add(tally.undated, sid, n["undated"])
         _add(tally.armed, sid, n["armed_firings"])
         _add(tally.unknown, sid, n["armed_unknown"])

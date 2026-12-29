@@ -843,6 +843,10 @@ def _log_firing(store: ScarStore, target: str, hits: list,
         # as one (the #266 convention).
         if anchor_kind is not None:
             record["anchor_kind"] = anchor_kind
+        # No verdict can follow a command (#571). Asked of the finished row so
+        # writer and readers share one rule.
+        if not firing_log.can_be_judged(record):
+            record[VERDICT_EXPECTED_KEY] = False
         # Which anchor kinds matched each fired scar, keyed by str(scar id) in
         # rank order, e.g. {"24": ["path", "symbol"]}. `count` and `scar_ids`
         # say THAT a scar fired; this says on what, which is the only way to

@@ -142,6 +142,8 @@ the fired→violated compliance metric).
   JSON), not as zero violations. To fix that, add a regex that matches the bad
   pattern in what an agent writes. For an active scar, do it with
   `scar amend <id>`. Only firings recorded after the change can be judged.
+  A reminder shown before a command is never judged, because the regex runs
+  only after edits.
 - **Arm only machine-checkable scars.** If the forbidden act has a concrete
   code shape (`time\.sleep\(`, `except \(KeyError`, a banned API call), write
   it. Prose-level deadends ("don't retry this architecture") stay
