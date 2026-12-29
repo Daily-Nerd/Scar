@@ -3858,20 +3858,14 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
     return 0
 
 
-def _resolve_repo_key(path_text: str) -> str:
-    """The key the hook stamps on a record for the repo at `path_text`: the
-    resolved store root when one is found, else the resolved path itself. A
-    path with no store is not an error: it selects no records, and the block
-    says so with zeros rather than refusing."""
+def _resolve_repo_key(path_text: str) -> tuple[str, ScarStore | None]:
+    """The key the hook stamps on a record for the repo at `path_text`, and the
+    store found there: the resolved store root when there is one, else the
+    resolved path itself and None. A path with no store is not an error: it
+    selects no records, and the block says so with zeros rather than refusing."""
     p = Path(path_text).expanduser().resolve()
     store = ScarStore.discover(p) if p.exists() else None
-    return str(store.root) if store is not None else str(p)
-
-
-def _store_at(repo_key: str) -> ScarStore | None:
-    """The store whose root is this key. An enclosing store is another repo."""
-    store = ScarStore.discover(Path(repo_key))
-    return store if store is not None and str(store.root) == repo_key else None
+    return (str(store.root) if store is not None else str(p)), store
 
 
 def _stats_repo_set(records: list[dict], log_path: Path, args,
@@ -3886,7 +3880,8 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
     are then pooled (`_pool_stages`, `_compliance_block`); scar ids are never
     merged across repos, so every `per_scar` entry names its repo, and
     `per_repo` holds what only means something inside one repo (#568)."""
-    keys = sorted({_resolve_repo_key(t) for t in args.repo})
+    stores = dict(_resolve_repo_key(t) for t in args.repo)
+    keys = sorted(stores)
     selected = set(keys)
     by_repo: dict[str, list[dict]] = {k: [] for k in keys}
     for rec in records:
@@ -3902,7 +3897,7 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
                       key=lambda e: (-e["count"], e["id"], e["repo"]))
     per_repo = [{"repo": k, "total_firings": a["total"], "last_fired": a["last_fired"],
                  **_stage_block(a), **_health_block(a),
-                 **_repo_findings(a, _store_at(k))}
+                 **_repo_findings(a, stores[k])}
                 for k, a in parts]
     data = {
         "repo": ", ".join(keys),
