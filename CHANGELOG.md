@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.43.0](https://github.com/Daily-Nerd/Scar/compare/v0.42.0...v0.43.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **stats:** for logs holding command firings, armed_firings, compliance F, V, rate and top_scar, and the verdicts_expected, unresolved, unplaceable and completeness figures can move. A scar shown only before commands now reports violations: null instead of 0. armed_unknown no longer includes command rows.
+* **stats:** stats per_scar[].violations is null when armed_firings is 0, and no longer includes violations that had no earlier armed firing. Those are in violations_unmatched.
+
+### Features
+
+* **gc:** keep per-scar counts when old firings are trimmed ([#570](https://github.com/Daily-Nerd/Scar/issues/570)) ([c659151](https://github.com/Daily-Nerd/Scar/commit/c65915146666e00f356ad35091d3fdb056c7d96d))
+* **stats:** report per-scar and stage counts for a chosen set of repositories ([#573](https://github.com/Daily-Nerd/Scar/issues/573)) ([9a3239e](https://github.com/Daily-Nerd/Scar/commit/9a3239e292bf81560c45ae9fd02a6418d36a7d6f)), closes [#568](https://github.com/Daily-Nerd/Scar/issues/568)
+
+
+### Bug Fixes
+
+* **cli:** stop quietly when the reader of stdout goes away ([#566](https://github.com/Daily-Nerd/Scar/issues/566)) ([dd950d6](https://github.com/Daily-Nerd/Scar/commit/dd950d6ae4ee6821e26500f8bbadc025c9392347)), closes [#551](https://github.com/Daily-Nerd/Scar/issues/551)
+* **stats:** do not count reminders shown before commands as judgeable ([#572](https://github.com/Daily-Nerd/Scar/issues/572)) ([e2e50ff](https://github.com/Daily-Nerd/Scar/commit/e2e50ff7da51181ced92fc079a158aec5ab197ff)), closes [#571](https://github.com/Daily-Nerd/Scar/issues/571)
+* **stats:** report a scar that cannot be judged as not measurable ([#569](https://github.com/Daily-Nerd/Scar/issues/569)) ([ceceedc](https://github.com/Daily-Nerd/Scar/commit/ceceedc98fc2e33163d1127115f490fb08d5590c)), closes [#544](https://github.com/Daily-Nerd/Scar/issues/544)
+
 ## [0.42.0](https://github.com/Daily-Nerd/Scar/compare/v0.41.0...v0.42.0) (2026-12-20)
 
 
