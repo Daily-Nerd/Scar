@@ -281,6 +281,46 @@ def test_an_unreadable_rollup_is_preserved_and_reported(repo, capsys, bad):
     assert "cannot read" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("path,value", [
+    (("repo",), ""),
+    (("repo",), None),
+    (("seen",), "abc"),
+    (("seen",), [1]),
+    (("undated_rows",), -1),
+    (("undated_rows",), True),
+    (("last_fired",), 7),
+    (("through",), "garbage"),
+    (("through",), None),
+    (("scars", "x"), {}),
+    (("scars", "1"), {"count": 1}),
+    (("scars", "1", "count"), 1.5),
+    (("scars", "1", "last_fired"), 7),
+    (("targets", "a.py"), {"x": [None, None]}),
+    (("targets", "a.py", "1"), [None]),
+    (("targets", "a.py", "1"), [7, None]),
+    (("extra",), 1),
+], ids=lambda v: ".".join(v) if isinstance(v, tuple) else repr(v))
+def test_one_damaged_field_makes_the_whole_rollup_unreadable(repo, capsys, path, value):
+    """Counts are never read around a field that cannot be trusted."""
+    _write([_fire(repo, TS[0], [1], [1]), _fire(repo, TS[1], [1], [1])])
+    _gc(capsys, 1)
+    [row] = _rollups()
+    into = row
+    for key in path[:-1]:
+        into = into[key]
+    into[path[-1]] = value
+    _write([row, *_lines()[1:], _fire(repo, TS[2], [1], [1])])
+    raw = firing_log_path().read_bytes()
+
+    report = _gc(capsys, 1)
+    assert (report["rollup_unreadable"], report["dropped_firings"]) == (1, 0)
+    assert firing_log_path().read_bytes() == raw
+    assert _json(capsys, "stats")["total_firings"] == 2
+    capsys.readouterr()
+    assert main(["stats"]) == 0
+    assert "1 row(s) this version of Scar cannot read" in capsys.readouterr().out
+
+
 def test_rollup_rows_hold_no_command_text(repo, capsys):
     _write([_fire(repo, TS[0], [1], [1], target="curl -H hunter2",
                   anchor_kind="command"),
@@ -355,6 +395,32 @@ def test_undated_folded_rows_can_fall_in_any_window(repo, capsys):
     assert _json(capsys, "stats", "--since", "2027-01-01")["rollup"]["left_out"] == 1
 
 
+def test_a_window_with_an_offset_cannot_rule_the_rollup_out(repo, capsys):
+    """Rows are naive local time, so an aware bound places none of them."""
+    _write([_fire(repo, TS[0], [1]), _fire(repo, TS[1], [1])])
+    _gc(capsys, 1)
+    data = _json(capsys, "stats", "--since", "2027-01-01T00:00:00+00:00")
+    assert data["rollup"]["left_out"] == 1
+
+
+def test_a_rollup_of_rows_where_nothing_fired_is_never_left_out(repo, capsys):
+    _write([_fire(repo, TS[0], []), _fire(repo, TS[1], [1])])
+    _gc(capsys, 1)
+    data = _json(capsys, "stats", "--since", "2026-01-01")
+    assert (data["rollup"]["left_out"], data["rollup"]["left_out_violations"]) == (0, 0)
+    assert data["total_firings"] == 1
+
+
+def test_verdict_completeness_says_it_covers_the_log_only(repo, capsys):
+    owed = {"verdict_expected": True}
+    _write([_fire(repo, TS[0], [1], [1], edit_id="e1", **owed),
+            _fire(repo, TS[2], [1], [1], edit_id="e2", **owed)])
+    _gc(capsys, 1)
+    capsys.readouterr()
+    assert main(["stats"]) == 0
+    assert "verdicts 0/1 resolved (0.0%) among rows still in the log" in capsys.readouterr().out
+
+
 # --- review_after_firings ----------------------------------------------------
 
 def _armed_scar(repo, after):
@@ -392,6 +458,7 @@ def test_review_counts_folded_firings_only_when_they_can_be_placed(
     _gc(capsys, 1)
     [got] = _review(store, monkeypatch, since)
     assert (got.count, got.folded_unplaced) == (count, unsplit)
+    assert ("the count is a floor" in got.reason()) is bool(unsplit)
 
 
 # --- concurrency and the other capped file -----------------------------------
@@ -430,6 +497,8 @@ def test_gc_gives_up_on_a_log_that_never_settles(repo, capsys, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(atomic.os, "fdopen", fdopen)
         report = _gc(capsys, 1)
+        assert main(["gc", "--max-firings", "1"]) == 0
+    assert "nothing trimmed: the firing log kept changing" in capsys.readouterr().out
     assert (report["log_busy"], report["dropped_firings"]) == (True, 0)
     assert not _rollups()
     assert not list(firing_log_path().parent.glob("*.tmp"))
