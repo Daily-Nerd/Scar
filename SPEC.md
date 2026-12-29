@@ -330,14 +330,16 @@ what it may rely on and what may move under it.
 
 ### 9.2 `null` means refused, not zero
 
-Two `stats` fields are nullable, and the distinction is load-bearing:
+These `stats` fields are nullable for a reason, and the distinction is
+load-bearing:
 
 | Field | `null` when | Why |
 |---|---|---|
 | `injection_rate` | zero-hit passes are not being logged | Without `SCAR_LOG_ZERO_HITS=1` the log contains only edits that *matched*, so firings/edits is 100% by construction: a flattering number measuring nothing (#217). |
 | `retrieval_misses` | `instrument_disconnected` is `true` | Every violation in such a window has no prior firing *by construction*, so the count measures a broken install, not retrieval (#235, #237). |
+| `per_scar[].violations` | the entry's `armed_firings` is 0 | No filtered firing of the scar carried a `violation:` tripwire, or the rows are too old to say, so nothing could have been judged (#544). |
 
-In both cases `null` is a deliberate refusal to report an undefined quantity.
+In each case `null` is a deliberate refusal to report an undefined quantity.
 
 > A consumer that coerces `null` to `0` publishes a confident false number.
 > This is not hypothetical: it is the exact failure that produced a retrieval
@@ -362,7 +364,7 @@ Top-level keys, and the keys of each object inside the listed arrays.
 | `check` | `paths` array of str, `scars` array | `scars[]`: `id`, `type`, `severity`, `confidence`, `status`, `title`, `body` |
 | `sweep` | `files` int (tracked files swept), `skipped` int (tracked files with no readable content: oversized or binary), `scars` int (scars armed on at least one swept file), `hits` array | `hits[]`: `id` int, `type`, `severity`, `title`, `source` (scar file, repo-relative), `path`, `line` int (1-based), `excerpt` |
 | `why` | `path` str, `records` array | `records[]`: `id`, `type`, `status`, `title`, `file`, `body` |
-| `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count`, `violations`. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
+| `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count` int, `armed_firings` int, `armed_unknown` int, `violations` int **or null**, `violations_unmatched` int, `last_fired` str **or null**. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
 | `gc` | `removed_markers` int, `dropped_firings` int, `dropped_candidate_rows` int (additive), `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`, `amendment` (bool, additive: the file is an amendment). `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
 | `orphan` | `orphan_detected`, `partial_rot` arrays (list mode). `--apply`: `orphaned` bool, `scar_id` int, `path` str, `reason` str. `--fix-renames`: `fixed`, `skipped`, `refused` arrays | `--fix-renames` `fixed[]`: `scar_id` int, `renamed` object, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `reanchor` | `proposals`, `pattern_diagnostics` arrays (list mode). `--apply`: `fixed`, `skipped`, `refused` arrays | `--apply` `fixed[]`: `anchor_kind`, `dead_anchor`, `proposed_anchor`, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
@@ -375,6 +377,24 @@ Top-level keys, and the keys of each object inside the listed arrays.
 
 `gc` mutates state. A consumer that only wants to observe MUST pass
 `--dry-run`; `dry_run` echoes back which mode ran.
+
+Each `stats.per_scar` entry, in the default view and in each `--all-repos`
+group, is computed over the filtered records from the same tallies as
+`compliance` (§9.12):
+
+- `count`: firings of the scar. A match withheld by a reminder experiment is not one
+- `armed_firings`: firings where the scar was in the row's `armed_ids`. They sum to `compliance.F`
+- `armed_unknown`: firings on rows that predate `armed_ids`, or carry an unreadable one. They sum to `armed_unknown`
+- `violations`: violations that count toward `compliance.V`, and they sum to it. **`null` when `armed_firings` is 0, never 0**
+- `violations_unmatched`: observed violations of the scar with no earlier armed firing on that target. They sum to `compliance.violations_unmatched`
+- `last_fired`: `ts` of the newest filtered firing; `null` when there is none, as for a scar that only has a violation
+
+Armedness comes from each row, never from the scar files of today. A scar
+becomes judgeable from the firings recorded after it gains a `violation:`
+regex; earlier firings stay as they were.
+
+`violations` became nullable, and stopped including unmatched violations, in
+the release that added these keys (#544). That was a breaking change (§9.1).
 
 `stats` also guarantees integer `violation_evidence_summarized` and
 `violation_evidence_unknown` keys, including in each `--all-repos` group.

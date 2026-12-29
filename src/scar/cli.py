@@ -619,6 +619,34 @@ def _why_rich(rel: str, records) -> None:
                                  subtitle=fmt("[dim]{}[/]", f.name), title_align="left"))
 
 
+def _violation_note(entry: dict) -> str:
+    """The violations text of one per_scar entry, shared by every renderer.
+    Empty when the scar could be judged and nothing was observed."""
+    violations = entry["violations"]
+    parts = []
+    if violations is None:
+        if not entry["count"]:
+            why = "no recorded firing"
+        elif not entry["armed_unknown"]:
+            why = "no tripwire when fired"
+        elif entry["armed_unknown"] == entry["count"]:
+            why = "rows too old to say"
+        else:
+            why = "no tripwire or rows too old to say"
+        parts.append(f"violations: not measurable, {why}")
+    elif violations:
+        parts.append(f"violations: x{violations}")
+    if entry["violations_unmatched"]:
+        parts.append(f"unmatched violations: x{entry['violations_unmatched']}")
+    return "; ".join(parts)
+
+
+NOT_MEASURABLE_NOTE = (
+    "note: a scar is judged only when it carries a violation: regex at the time "
+    "it fires; `scar agent skill` explains how (Arming a Violation Tripwire)"
+)
+
+
 def _stats_rich(data: dict) -> None:
     fmt = output.fmt
     most = "#" + str(data["most_fired"]) if data["most_fired"] is not None else "(none yet)"
@@ -630,8 +658,8 @@ def _stats_rich(data: dict) -> None:
         rows = []
         for e in data["per_scar"]:
             row = [fmt("#{}", e["id"]), str(e["count"])]
-            if e.get("violations", 0) > 0:
-                row[1] = fmt("{} (violations: x{})", e["count"], e["violations"])
+            if note := _violation_note(e):
+                row[1] = fmt("{} ({})", e["count"], note)
             rows.append(row)
         output.show(output.table(
             "Per-scar firing counts",
@@ -647,8 +675,11 @@ def _stats_rich(data: dict) -> None:
                    else output.plain(line))
     # The three measurement stages (#214). These must stay in step with the
     # plain renderer, shipping them to one branch only is how #225 happened.
-    for line in _stage_lines(data, data["per_scar"], data["total_firings"]):
+    for line in _stage_lines(data, _observed_violations(data["compliance"]),
+                             data["total_firings"]):
         output.say(output.plain(line))
+    if any(e["violations"] is None for e in data["per_scar"]):
+        output.say(fmt("[dim]{}[/]", NOT_MEASURABLE_NOTE))
     for adv in data.get("advisories", []):
         output.say(fmt("[red]advisory:[/] scar #{} accounts for {}% of firings \u2014 {}",
                        adv["id"], int(adv["share"] * 100), adv["note"]))
@@ -666,8 +697,8 @@ def _stats_all_repos_rich(data: dict, log_path: Path) -> None:
         rows = []
         for e in g["per_scar"]:
             row = [fmt("#{}", e["id"]), str(e["count"])]
-            if e.get("violations", 0) > 0:
-                row[1] = fmt("{} (violations: x{})", e["count"], e["violations"])
+            if note := _violation_note(e):
+                row[1] = fmt("{} ({})", e["count"], note)
             rows.append(row)
         output.show(output.table(
             fmt("{} \u2014 {} firing(s)", g["repo"], g["total_firings"]),
@@ -676,10 +707,13 @@ def _stats_all_repos_rich(data: dict, log_path: Path) -> None:
         for line in _health_lines(g):
             output.say(fmt("  [red]{}[/]", line) if g["instrument_disconnected"]
                        else fmt("  {}", line))
-        for line in _stage_lines(g, g["per_scar"], g["total_firings"]):
+        for line in _stage_lines(g, _observed_violations(g["compliance"]),
+                                 g["total_firings"]):
             output.say(fmt("  {}", line))
     output.say(fmt("[dim]note: ids are per-repo \u2014 the same number in two repos "
                    "is two different scars[/]"))
+    if any(e["violations"] is None for g in data["repos"] for e in g["per_scar"]):
+        output.say(fmt("[dim]{}[/]", NOT_MEASURABLE_NOTE))
     output.say(fmt("[dim]{}[/]", RETRIEVAL_FLOOR_NOTE))
 
 
@@ -2834,10 +2868,14 @@ def _health_lines(block: dict) -> list[str]:
     return lines
 
 
-def _stage_lines(block: dict, per_scar: list[dict], total_firings: int) -> list[str]:
+def _observed_violations(compliance: dict) -> int:
+    """Every violation observed in scope, joined to an armed firing or not."""
+    return compliance["V"] + compliance["violations_unmatched"]
+
+
+def _stage_lines(block: dict, violations: int, total_firings: int) -> list[str]:
     """The three stage lines, shared by every renderer so plain and Rich can
     never disagree about what a stage says."""
-    violations = sum(e.get("violations", 0) for e in per_scar)
     rate = block.get("injection_rate")
     misses = block["retrieval_misses"]
     if misses is None:
@@ -2954,6 +2992,26 @@ _VERDICT_EXPECTED_KEY = "verdict_expected"
 _CONTEXT_BYTES_KEY = "context_bytes"
 
 
+def _per_scar_entries(counts: dict[int, int], armed: dict[int, int],
+                      unknown: dict[int, int], violations: dict[int, int],
+                      joined: dict[int, int], last: dict[int, str]) -> list[dict]:
+    """The per_scar list (#544), from the tallies `compliance` is pooled from.
+    `violations` is None, never 0, when no firing of the scar was armed."""
+    entries = []
+    for sid in set(counts) | set(armed) | set(violations):
+        judged = joined.get(sid, 0)
+        entries.append({
+            "id": sid,
+            "count": counts.get(sid, 0),
+            "armed_firings": armed.get(sid, 0),
+            "armed_unknown": unknown.get(sid, 0),
+            "violations": judged if armed.get(sid) else None,
+            "violations_unmatched": violations.get(sid, 0) - judged,
+            "last_fired": last.get(sid),
+        })
+    return sorted(entries, key=lambda e: (-e["count"], e["id"]))
+
+
 def _aggregate_firings(records: list[dict]) -> dict:
     """Aggregate firing-log records into per-scar counts. Callers must pass
     records from ONE repo only, scar ids are per-repo sequential ints, so
@@ -2996,12 +3054,13 @@ def _aggregate_firings(records: list[dict]) -> dict:
     # #266: firings on scars that carried a violation: tripwire, and firings we
     # cannot place because the row predates the field. NEVER inferred from
     # today's .scars/, a scar armed last week was not armed last month.
-    armed_firings = 0
-    armed_unknown = 0
-    # #373: the same armed count, split per scar, and the first armed firing of
-    # each (scar, target). Both come from the ROW's own `armed_ids`, never from
+    # #373: armed and unplaceable firings per scar (their sums are the global
+    # armed_firings and armed_unknown), and the first armed firing of each
+    # (scar, target). They come from the ROW's own `armed_ids`, never from
     # today's .scars/, so the compliance block inherits the #266 guarantee.
     armed_by_scar: dict[int, int] = {}
+    unknown_by_scar: dict[int, int] = {}
+    last_by_scar: dict[int, str] = {}
     armed_first: dict[tuple[int, str], str] = {}
     # #277: verdict accounting. `expected` are joinable armed firings (an
     # armed_ids list with at least one id, plus an edit_id to join on);
@@ -3052,6 +3111,8 @@ def _aggregate_firings(records: list[dict]) -> dict:
             for sid in sids:
                 if isinstance(sid, int):
                     counts[sid] = counts.get(sid, 0) + 1
+                    if isinstance(ts_rec, str) and ts_rec > last_by_scar.get(sid, ""):
+                        last_by_scar[sid] = ts_rec
                     if isinstance(target, str) and isinstance(ts_rec, str):
                         key = (sid, target)
                         prev = fired_on.get(key)
@@ -3079,7 +3140,6 @@ def _aggregate_firings(records: list[dict]) -> dict:
             armed = rec.get("armed_ids")
             eid = rec.get("edit_id")
             if isinstance(armed, list):
-                armed_firings += sum(1 for a in armed if isinstance(a, int))
                 for a in armed:
                     if isinstance(a, int) and not isinstance(a, bool):
                         armed_by_scar[a] = armed_by_scar.get(a, 0) + 1
@@ -3106,7 +3166,9 @@ def _aggregate_firings(records: list[dict]) -> dict:
             else:
                 # Missing or malformed: unplaceable, not unarmed. Blanket
                 # tolerance per landmine #12, any shape appears in this log.
-                armed_unknown += sum(1 for x in sids if isinstance(x, int))
+                for x in sids:
+                    if isinstance(x, int):
+                        unknown_by_scar[x] = unknown_by_scar.get(x, 0) + 1
                 # Predates armed_ids, so whether a verdict was owed is
                 # unknowable. Counting it unresolved would make every
                 # historical window look permanently broken (#266).
@@ -3207,11 +3269,8 @@ def _aggregate_firings(records: list[dict]) -> dict:
             violations_joined[vid] = violations_joined.get(vid, 0) + 1
     violations_unmatched = sum(violations.values()) - sum(violations_joined.values())
 
-    # Merge counts and violations: include all scars that fired OR violated
-    all_scar_ids = set(counts.keys()) | set(violations.keys())
-    per_scar = sorted(({"id": sid, "count": counts.get(sid, 0), "violations": violations.get(sid, 0)}
-                       for sid in all_scar_ids),
-                      key=lambda e: (-e["count"], e["id"]))
+    per_scar = _per_scar_entries(counts, armed_by_scar, unknown_by_scar,
+                                 violations, violations_joined, last_by_scar)
     # A rate is only defensible once zero-hit passes are being logged. Without
     # them the log contains ONLY edits that matched, so firings/edits is 100%
     # by construction, a flattering number that measures nothing (#217).
@@ -3271,8 +3330,8 @@ def _aggregate_firings(records: list[dict]) -> dict:
             # are visible rather than merely absent.
             "command_firings": command_firings,
             "firings_kind_unknown": firings_kind_unknown,
-            "armed_firings": armed_firings,
-            "armed_unknown": armed_unknown,
+            "armed_firings": sum(armed_by_scar.values()),
+            "armed_unknown": sum(unknown_by_scar.values()),
             "violation_evidence_summarized": violation_evidence_summarized,
             "violation_evidence_unknown": violation_evidence_unknown,
             # #277: the posttool half's own liveness. `posttool_silent` is
@@ -3608,8 +3667,8 @@ def _cmd_stats(args) -> int:
             data['total_firings'], repo_key, log_path))
         for e in per_scar:
             line = f"  #{e['id']}: {e['count']} fire(s)"
-            if e.get("violations", 0) > 0:
-                line += f", violations: x{e['violations']}"
+            if note := _violation_note(e):
+                line += f", {note}"
             output.say(line)
         if most_fired is not None:
             output.say(output.fmt("  most-fired: #{}", most_fired))
@@ -3619,8 +3678,11 @@ def _cmd_stats(args) -> int:
             output.say(output.fmt("  never fired: {}", ", ".join(f"#{i}" for i in never_fired)))
         for line in _health_lines(data):
             output.say(output.fmt("  {}", line))
-        for line in _stage_lines(data, per_scar, data["total_firings"]):
+        for line in _stage_lines(data, _observed_violations(data["compliance"]),
+                                 data["total_firings"]):
             output.say(output.fmt("  {}", line))
+        if any(e["violations"] is None for e in per_scar):
+            output.say(output.fmt("  {}", NOT_MEASURABLE_NOTE))
         for adv in data["advisories"]:
             output.say(output.fmt(
                 "  advisory: #{} = {}% of firings, {}",
@@ -3673,15 +3735,18 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
             output.say(output.fmt("  {}: {} firing(s)", g['repo'], g['total_firings']))
             for e in g["per_scar"]:
                 line = f"    #{e['id']}: {e['count']} fire(s)"
-                if e.get("violations", 0) > 0:
-                    line += f", violations: x{e['violations']}"
+                if note := _violation_note(e):
+                    line += f", {note}"
                 output.say(line)
             for line in _health_lines(g):
                 output.say(output.fmt("    {}", line))
-            for line in _stage_lines(g, g["per_scar"], g["total_firings"]):
+            for line in _stage_lines(g, _observed_violations(g["compliance"]),
+                                     g["total_firings"]):
                 output.say(output.fmt("    {}", line))
         output.say("  note: ids are per-repo, the same number in two repos is "
               "two different scars")
+        if any(e["violations"] is None for g in groups for e in g["per_scar"]):
+            output.say(output.fmt("  {}", NOT_MEASURABLE_NOTE))
         output.say(output.fmt("  {}", RETRIEVAL_FLOOR_NOTE))
 
     output.render(data=data, tty=lambda: _stats_all_repos_rich(data, log_path), plain=plain)
