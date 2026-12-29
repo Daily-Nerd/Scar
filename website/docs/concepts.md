@@ -55,6 +55,8 @@ A scar may declare a machine-checkable tripwire:
 violation: "redis|aioredis"
 ```
 
+This is how a scar becomes judgeable. Write a regex that matches the bad pattern in what an agent writes. To add one to an active scar, run `scar amend <id>`. Until a scar fires with a tripwire, `scar stats` reports its violations as "not measurable", which is different from zero.
+
 The pre-edit hook injects the scar; the post-edit check runs the regex against the diff the agent just produced. Fired-then-violated is a logged, countable event, the basis of the [compliance instrument](./methodology.md). Two authoring rules matter:
 
 - **Double-quote the regex.** Single-quoted `violation:` values keep the quotes as literal regex characters and never match: a silently dead tripwire.

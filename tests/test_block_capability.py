@@ -81,7 +81,7 @@ def test_no_firings_makes_no_claim():
 def test_stage_line_names_the_advisory_window():
     from scar.cli import _stage_block, _stage_lines
     agg = _aggregate_firings([_row(block_capable=False)])
-    lines = _stage_lines(_stage_block(agg), agg["per_scar"], agg["total"])
+    lines = _stage_lines(_stage_block(agg), 0, agg["total"])
     assert any("advisory" in ln.lower() for ln in lines)
 
 
@@ -89,7 +89,7 @@ def test_stage_line_reports_the_split_when_mixed():
     from scar.cli import _stage_block, _stage_lines
     agg = _aggregate_firings([_row(block_capable=False),
                               _row(block_capable=True)])
-    text = " ".join(_stage_lines(_stage_block(agg), agg["per_scar"], agg["total"]))
+    text = " ".join(_stage_lines(_stage_block(agg), 0, agg["total"]))
     assert "1 firing(s) could refuse the action" in text
     assert "1 advisory" in text
 

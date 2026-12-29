@@ -1512,7 +1512,7 @@
         ],
         "rc": 0,
         "stderr": "",
-        "stdout": "scar stats: 5 firing(s) recorded for <REPO> (<REPO>/state/firing-log.jsonl)\n  #1: 2 fire(s), violations: x1\n  #3: 2 fire(s)\n  #2: 1 fire(s)\n  most-fired: #1\n  last fired: 2026-08-30T09:02:00\n  newest firing: 110 day(s) old\n  enforcement: 1 violation(s) / 5 firing(s); 2 on violation-armed scar(s), 1 of unknown capability (logged before it was recorded); evidence: 0 summarized (no raw text), 1 unknown (missing or invalid evidence); summaries alone cannot adjudicate violations\n  retrieval: 0 missed firing(s), LOWER BOUND\n  anchors: 1 command firing(s), not observed edits, excluded from the edit denominators\n  demotions: 4 scar(s) rendered as one-liners; 2 path-only, 2 cooldown\n  co-fires: 2.0 per edit over 2 row(s), 2 edit(s) with 2+; path-only share 50.0% (a proxy for false-anchor rate, not the rate)\n  compliance: 1 violation(s) / 2 armed firing(s) = 50.0%; verdicts 2/2 resolved (100.0%); top scar #1 = 100.0% of F; without it 0/0 = n/a\n  note: retrieval is a LOWER BOUND, not a rate, it counts only violations with no prior firing on that target. Misses on scars with no violation: pattern are not observable from this log.\n  note: firing + violation counts, whether the agent honored an injected scar is unobservable from inside the hook\n"
+        "stdout": "scar stats: 5 firing(s) recorded for <REPO> (<REPO>/state/firing-log.jsonl)\n  #1: 2 fire(s), violations: x1\n  #3: 2 fire(s), violations: not measurable, no tripwire when fired\n  #2: 1 fire(s), violations: not measurable, no tripwire when fired\n  most-fired: #1\n  last fired: 2026-08-30T09:02:00\n  newest firing: 110 day(s) old\n  enforcement: 1 violation(s) / 5 firing(s); 2 on violation-armed scar(s), 1 of unknown capability (logged before it was recorded); evidence: 0 summarized (no raw text), 1 unknown (missing or invalid evidence); summaries alone cannot adjudicate violations\n  retrieval: 0 missed firing(s), LOWER BOUND\n  anchors: 1 command firing(s), not observed edits, excluded from the edit denominators\n  demotions: 4 scar(s) rendered as one-liners; 2 path-only, 2 cooldown\n  co-fires: 2.0 per edit over 2 row(s), 2 edit(s) with 2+; path-only share 50.0% (a proxy for false-anchor rate, not the rate)\n  compliance: 1 violation(s) / 2 armed firing(s) = 50.0%; verdicts 2/2 resolved (100.0%); top scar #1 = 100.0% of F; without it 0/0 = n/a\n  note: a scar is judged only when it carries a violation: regex at the time it fires; `scar agent skill` explains how (Arming a Violation Tripwire)\n  note: retrieval is a LOWER BOUND, not a rate, it counts only violations with no prior firing on that target. Misses on scars with no violation: pattern are not observable from this log.\n  note: firing + violation counts, whether the agent honored an injected scar is unobservable from inside the hook\n"
       }
     ]
   },
@@ -1577,19 +1577,31 @@
           "path_only_ratio": 0.5,
           "per_scar": [
             {
+              "armed_firings": 2,
+              "armed_unknown": 0,
               "count": 2,
               "id": 1,
-              "violations": 1
+              "last_fired": "2026-08-30T09:01:00",
+              "violations": 1,
+              "violations_unmatched": 0
             },
             {
+              "armed_firings": 0,
+              "armed_unknown": 0,
               "count": 2,
               "id": 3,
-              "violations": 0
+              "last_fired": "2026-08-30T09:01:00",
+              "violations": null,
+              "violations_unmatched": 0
             },
             {
+              "armed_firings": 0,
+              "armed_unknown": 0,
               "count": 1,
               "id": 2,
-              "violations": 0
+              "last_fired": "2026-08-30T09:02:00",
+              "violations": null,
+              "violations_unmatched": 0
             }
           ],
           "posttool_silent": false,

@@ -289,7 +289,8 @@ def test_stats_all_repos_terminal_groups_repos_with_bracketed_names(repo, term, 
     # the table title wraps inside a narrow table, so check the names alone
     assert "/work/app[1]" in out and "3 firing(s)" in out
     assert "/work/[other]" in out and "2 firing(s)" in out
-    assert "3 (violations: x1)" in out
+    assert ("3 (violations: not measurable, rows too old to say; "
+            "unmatched violations: x1)") in out
     assert "note: ids are per-repo" in out
 
 

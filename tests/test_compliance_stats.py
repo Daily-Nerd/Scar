@@ -132,7 +132,9 @@ def test_violation_without_an_earlier_armed_firing_is_not_counted(env, tmp_path,
     data = json.loads(_run(capsys)[1].out)
     assert data["compliance"]["V"] == 1
     assert data["compliance"]["violations_unmatched"] == 1
-    assert sum(e["violations"] for e in data["per_scar"]) == 2  # field unchanged
+    # per_scar splits the two the same way (#544): joined and unmatched.
+    (entry,) = data["per_scar"]
+    assert (entry["violations"], entry["violations_unmatched"]) == (1, 1)
 
 
 def _three_repo_rows(env):

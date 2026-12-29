@@ -137,6 +137,11 @@ edit to anchored code, the regex runs against the added lines, a match means
 the forbidden thing was done anyway, and the violation is logged (this feeds
 the fired→violated compliance metric).
 
+- **This is what makes a scar judgeable.** `scar stats` reports a scar whose
+  firings carried no `violation:` as "not measurable" (`violations: null` in
+  JSON), not as zero violations. To fix that, add a regex that matches the bad
+  pattern in what an agent writes. For an active scar, do it with
+  `scar amend <id>`. Only firings recorded after the change can be judged.
 - **Arm only machine-checkable scars.** If the forbidden act has a concrete
   code shape (`time\.sleep\(`, `except \(KeyError`, a banned API call), write
   it. Prose-level deadends ("don't retry this architecture") stay

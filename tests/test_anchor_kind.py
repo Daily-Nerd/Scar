@@ -254,7 +254,7 @@ def test_only_command_rows_still_prove_the_precheck_hook_ran():
 
 def _stage_text(records):
     agg = _aggregate_firings(records)
-    return " ".join(_stage_lines(_stage_block(agg), agg["per_scar"], agg["total"]))
+    return " ".join(_stage_lines(_stage_block(agg), 0, agg["total"]))
 
 
 def test_render_names_command_firings():

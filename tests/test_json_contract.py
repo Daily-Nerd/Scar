@@ -88,7 +88,8 @@ ITEM_KEYS: dict[tuple[str, str], set[str]] = {
     ("sweep", "hits"): {"id", "type", "severity", "title", "source", "path",
                         "line", "excerpt"},
     ("why", "records"): {"id", "type", "status", "title", "file", "body"},
-    ("stats", "per_scar"): {"id", "count", "violations"},
+    ("stats", "per_scar"): {"id", "count", "armed_firings", "armed_unknown",
+                            "violations", "violations_unmatched", "last_fired"},
     ("gc", "candidates"): {"name", "age_days"},
 }
 
@@ -190,6 +191,14 @@ def test_injection_rate_is_null_not_zero_without_zero_hit_logging(repo, capsys):
     """
     data = _payload("stats", capsys)
     assert data["injection_rate"] is None
+
+
+def test_per_scar_violations_is_null_not_zero_without_an_armed_firing(repo, capsys):
+    """SPEC §9.2. The fixture rows carry no `armed_ids`, so nothing about
+    them could be judged."""
+    (entry,) = _payload("stats", capsys)["per_scar"]
+    assert entry["armed_firings"] == 0
+    assert entry["violations"] is None
 
 
 def test_retrieval_misses_is_nullable_and_a_floor_not_a_rate(repo, capsys):
