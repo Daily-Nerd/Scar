@@ -149,6 +149,12 @@ built: copying `.scars/template.md` into `candidates/` plus `scar promote`
 covers authoring without a bespoke command. Shipped
 extras not shown above: `lint`, `orphan`, `hook`, `skill`.
 
+When the reader of stdout leaves early (`scar stats --all-repos | head -1`),
+any command ends quietly with exit status 141 (128 + SIGPIPE), never 0 and
+never the 1 that means findings. A command that was still working may have
+stopped part-way, so 141 does not say what it wrote. A broken pipe from
+anything other than stdout is still reported as an error.
+
 ## 4. Agent integration
 
 ### 4.1 Claude Code hook (reference implementation)

@@ -16,6 +16,7 @@ for non-tty; Rich is strictly additive on top of a real terminal.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any, Callable
 
@@ -43,6 +44,94 @@ def is_tty() -> bool:
     """True when stdout is an interactive terminal. Pulled out as a function so
     tests can monkeypatch the branch without faking a real tty."""
     return sys.stdout.isatty()
+
+
+# --- A reader that leaves early (#551) ------------------------------------------
+#
+# A BrokenPipeError says that some pipe lost its reader, not which one. Only one
+# from stdout means "head has seen enough"; from anything else it is a failure.
+# So stdout itself is wrapped for the length of a command and marks its own.
+
+CLOSED_READER_STATUS = 141  # 128 + SIGPIPE; 1 already means "findings"
+
+
+class StdoutClosed(BrokenPipeError):
+    """A write to stdout found its reader gone."""
+
+
+class _Stdout:
+    """``sys.stdout`` (or its ``.buffer``), remembering that the reader left.
+    The memory matters: argparse, rich and `scar mcp` catch the error."""
+
+    def __init__(self, stream: Any, owner: "_Stdout | None" = None) -> None:
+        self._stream = stream
+        self._owner = owner or self
+        self.reader_gone = False
+
+    def _call(self, name: str, *args: Any) -> Any:
+        try:
+            return getattr(self._stream, name)(*args)
+        except BrokenPipeError as exc:
+            self._owner.reader_gone = True
+            raise StdoutClosed(*exc.args) from None
+
+    def write(self, data: Any) -> Any:
+        return self._call("write", data)
+
+    def writelines(self, lines: Any) -> None:
+        self._call("writelines", lines)
+
+    def flush(self) -> None:
+        self._call("flush")
+
+    @property
+    def buffer(self) -> "_Stdout":
+        return _Stdout(self._stream.buffer, self._owner)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def silence(self) -> None:
+        """Point the dead descriptor at devnull: what is still buffered is
+        flushed again at interpreter shutdown, which would complain."""
+        try:
+            stdout_fd = self._stream.fileno()  # first: it is what can be missing
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(devnull, stdout_fd)
+            finally:
+                os.close(devnull)
+        except (AttributeError, OSError, ValueError):
+            pass  # no real descriptor behind it
+
+
+def run_until_reader_leaves(command: Callable[[], int]) -> int:
+    """Run one command; if the reader of stdout leaves (``| head``), end it
+    quietly with CLOSED_READER_STATUS. ``sys.stdout`` is wrapped only for this
+    call, and nothing else changes unless the reader did leave."""
+    original = sys.stdout
+    if original is None:
+        return command()
+    watched = _Stdout(original)
+    sys.stdout = watched
+    status = 0
+    try:
+        try:
+            status = command()
+        except SystemExit:  # --help, --version, usage errors
+            watched.flush()
+            raise
+        watched.flush()  # small output is still buffered: fail here, not at exit
+    except StdoutClosed:
+        pass
+    except SystemExit:  # rich and argparse exit on their own
+        if not watched.reader_gone:
+            raise
+    finally:
+        sys.stdout = original
+        if watched.reader_gone:
+            watched.silence()
+    return CLOSED_READER_STATUS if watched.reader_gone else status
 
 
 # --- Output channels (#481) ----------------------------------------------------

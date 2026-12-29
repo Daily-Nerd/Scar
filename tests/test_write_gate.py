@@ -382,6 +382,8 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "scar"
 #                log (append_record, #536); the firing log's two writers and
 #                append_candidate_activity all call it
 #   installer.py hook and settings files
+#   output.py    os.devnull, opened to replace a stdout whose reader left
+#                (#551); no file on disk is written
 #   state.py     ~/.scar/state itself (#538): the link (os.symlink), the
 #                scar-made folder's marker and its rename onto the final name,
 #                and the one-time notice marker's exclusive create (os.open)
@@ -397,6 +399,7 @@ ALLOWED_WRITE_SITES = {
     "hooks.py": 3,
     "installer.py": 8,
     "mcp.py": 1,
+    "output.py": 1,
     "state.py": 4,
     "store.py": 5,
 }
