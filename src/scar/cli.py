@@ -2856,6 +2856,57 @@ def _health_block(agg: dict) -> dict:
     return {k: agg[k] for k in HEALTH_KEYS}
 
 
+# How a repository set pools each stage and health key (#568, SPEC 9.19). Every
+# key is in exactly one group, and tests fail when a new one is not.
+# ANY_KEYS are alarms: one repo is enough, because recomputing them from sums
+# would let a healthy repo hide a broken one.
+ANY_KEYS = frozenset({"instrument_disconnected", "posttool_silent"})
+# Never added or averaged: rebuilt from summed parts (_stage_ratios), refused
+# when any repo refused (retrieval_misses), or taken from the newest firing.
+RECOMPUTED_KEYS = frozenset({"retrieval_misses", "cofires_per_edit",
+                             "path_only_ratio", "injection_rate",
+                             "all_firings_advisory", "last_fired_age_days"})
+SUMMED_KEYS = (STAGE_KEYS | HEALTH_KEYS) - ANY_KEYS - RECOMPUTED_KEYS
+
+
+def _stage_ratios(counts: dict, parts: dict, *, zero_hits_logged: bool) -> dict:
+    """The figures derived from counts, for one repo and for a pooled set, so
+    a rate is always computed from sums and never averaged (scar 29).
+
+    A ratio with no denominator is refused, not zeroed (#286). An injection
+    rate is only defensible once zero-hit passes are logged: without them the
+    log holds ONLY edits that matched, so firings/edits is 100% by
+    construction (#217). "Entirely advisory" is a universal claim, so one row
+    of unknown capability is enough to make it unsayable (#278)."""
+    known, total = counts["census_known"], parts["census_total"]
+    edits = counts["edits_observed"]
+    return {
+        "cofires_per_edit": total / known if known else None,
+        "path_only_ratio": parts["census_path_only"] / total if total else None,
+        "injection_rate": (round(parts["injected_edits"] / edits, 3)
+                           if zero_hits_logged and edits else None),
+        "all_firings_advisory": (counts["firings_advisory"] > 0
+                                 and counts["firings_block_capable"] == 0
+                                 and counts["firings_block_unknown"] == 0),
+    }
+
+
+def _pool_stages(aggs: list[dict], last_fired: str | None) -> dict:
+    """The stage and health fields for a set of repos, each aggregated on its
+    own. Only counts cross repos here, never a scar id (#568)."""
+    pooled = {k: sum(a[k] for a in aggs) for k in SUMMED_KEYS}
+    pooled.update({k: any(a[k] for a in aggs) for k in ANY_KEYS})
+    misses = [a["retrieval_misses"] for a in aggs]
+    pooled["retrieval_misses"] = None if None in misses else sum(misses)
+    parts = {k: sum(a["rate_parts"][k] for a in aggs)
+             for k in ("injected_edits", "census_total", "census_path_only")}
+    # One repo without zero-hit logging would add edits that all matched.
+    logged = all(a["rate_parts"]["zero_hit_edits"] for a in aggs if a["edits_observed"])
+    pooled.update(_stage_ratios(pooled, parts, zero_hits_logged=logged))
+    pooled["last_fired_age_days"] = clock.age_in_days(last_fired)
+    return pooled
+
+
 INSTRUMENT_WARNING = (
     "WARNING: violations recorded but NO precheck records, the precheck hook "
     "is almost certainly not installed, so no scar can ever have fired. This "
@@ -3259,12 +3310,6 @@ def _aggregate_firings(records: list[dict], rolled: Tally | None = None) -> dict
     violations_unmatched = sum(total.violations.values()) - sum(total.joined.values())
 
     per_scar = _per_scar_entries(total)
-    # A rate is only defensible once zero-hit passes are being logged. Without
-    # them the log contains ONLY edits that matched, so firings/edits is 100%
-    # by construction, a flattering number that measures nothing (#217).
-    injection_rate = (round(injected_edits / edits_observed, 3)
-                      if zero_hit_edits and edits_observed else None)
-
     # #237: posttool recording violations while precheck records NOTHING is
     # impossible in a healthy install, a scar cannot be violated on a file
     # without having been matchable on that same file a moment earlier. When
@@ -3291,7 +3336,7 @@ def _aggregate_firings(records: list[dict], rolled: Tally | None = None) -> dict
         # retrieval. Refuse it, the way injection_rate is refused (#235).
         retrieval_misses = None
 
-    return {"counts": total.counts, "per_scar": per_scar, "last_fired": total.last_fired,
+    agg = {"counts": total.counts, "per_scar": per_scar, "last_fired": total.last_fired,
             "compliance_raw": {
                 "armed_by_scar": total.armed,
                 "violations_by_scar": total.joined,
@@ -3305,18 +3350,12 @@ def _aggregate_firings(records: list[dict], rolled: Tally | None = None) -> dict
             "demotions_path_only": demotions_path_only,
             "demotions_cooldown": demotions_cooldown,
             "demotions_reason_unknown": demotions_reason_unknown,
-            # #286. Both ratios are REFUSED (null) when nothing carries a
-            # census: 0 would read as "no co-fires" and "no path-only noise".
-            # path_only_ratio is a PROXY for the false-anchor rate, labelled
-            # as one wherever it renders: the true rate needs ground truth
-            # about applicability that nothing here produces.
+            # path_only_ratio (_stage_ratios) is a PROXY for the false-anchor
+            # rate, labelled as one wherever it renders: the true rate needs
+            # ground truth about applicability that nothing here produces.
             "census_known": census_known,
             "census_unknown": census_unknown,
-            "cofires_per_edit": (census_total_sum / census_known
-                                 if census_known else None),
             "edits_multi_fire": edits_multi_fire,
-            "path_only_ratio": (census_path_only_sum / census_total_sum
-                                if census_total_sum else None),
             "edits_observed": edits_observed,
             # #294. `edits_observed`, `zero_hit_edits`, `injection_rate`,
             # `cofires_per_edit` and `path_only_ratio` are all EDIT-scoped;
@@ -3339,19 +3378,59 @@ def _aggregate_firings(records: list[dict], rolled: Tally | None = None) -> dict
             "firings_block_capable": firings_block_capable,
             "firings_advisory": firings_advisory,
             "firings_block_unknown": firings_block_unknown,
-            # "Entirely" is a universal claim, so ONE unplaceable row is
-            # enough to make it unsayable. Reported false in that case, which
-            # means "cannot say", not "some firing could block".
             "firings_context_known": firings_context_known,
             "firings_context_unknown": firings_context_unknown,
-            "all_firings_advisory": (firings_advisory > 0
-                                     and firings_block_capable == 0
-                                     and firings_block_unknown == 0),
             "posttool_silent": bool(verdict_expected_ids) and verdicts_observed == 0,
-            "injection_rate": injection_rate,
             "instrument_disconnected": instrument_disconnected,
             "last_fired_age_days": clock.age_in_days(total.last_fired),
-            "total": sum(total.counts.values())}
+            "total": sum(total.counts.values()),
+            # The numerators a pooled ratio needs (_pool_stages). Not output.
+            "rate_parts": {"injected_edits": injected_edits,
+                           "zero_hit_edits": zero_hit_edits,
+                           "census_total": census_total_sum,
+                           "census_path_only": census_path_only_sum}}
+    agg.update(_stage_ratios(agg, agg["rate_parts"],
+                             zero_hits_logged=bool(zero_hit_edits)))
+    return agg
+
+
+ADVISORY_MIN_TOTAL = 20
+ADVISORY_SHARE = 0.5
+
+
+def _repo_findings(agg: dict, store: ScarStore | None) -> dict:
+    """What only means something inside ONE repo: a bare scar id and a share of
+    that repo's firings. `never_fired` needs the repo's scar files, so it is
+    None, never [], when there is no store to read."""
+    fired = [e for e in agg["per_scar"] if e["count"] > 0]
+    never_fired = None
+    if store is not None:
+        armed = {s.id for _f, s in store.firing() if s.id is not None}
+        never_fired = sorted(armed - set(agg["counts"]))
+    total = agg["total"]
+    return {
+        "most_fired": fired[0]["id"] if fired else None,
+        "never_fired": never_fired,
+        "advisories": [
+            {"id": e["id"], "share": round(e["count"] / total, 2),
+             "note": ("likely over-broad, narrow the path anchor or rely on a "
+                      "pattern/symbol anchor so it fires on relevant edits only")}
+            for e in agg["per_scar"]
+            if total > ADVISORY_MIN_TOTAL and e["count"] / total > ADVISORY_SHARE
+        ],
+    }
+
+
+def _per_scar_line(entry: dict) -> str:
+    """One scar's line, the same in every plain view."""
+    line = f"#{entry['id']}: {entry['count']} fire(s)"
+    if note := _violation_note(entry):
+        line += f", {note}"
+    return line
+
+
+def _advisory_line(adv: dict) -> str:
+    return f"advisory: #{adv['id']} = {int(adv['share'] * 100)}% of firings, {adv['note']}"
 
 
 def _origin_ids(value: object) -> set[int]:
@@ -3669,26 +3748,13 @@ def _cmd_stats(args) -> int:
     repo_key = str(store.root)
     scoped = [r for r in records if r.get("repo") == repo_key]
     agg = _aggregate_firings(scoped, rolled.repos.get(repo_key) if window is None else None)
-    counts, per_scar, last_fired = agg["counts"], agg["per_scar"], agg["last_fired"]
-    fired_scars = [e for e in per_scar if e["count"] > 0]
-    most_fired = fired_scars[0]["id"] if fired_scars else None
-    firing_ids = {s.id for _f, s in store.firing() if s.id is not None}
-    never_fired = sorted(firing_ids - set(counts))
-
-    ADVISORY_MIN_TOTAL = 20
-    ADVISORY_SHARE = 0.5
-    total = sum(counts.values())
-    advisories = [
-        {"id": e["id"], "share": round(e["count"] / total, 2),
-         "note": ("likely over-broad, narrow the path anchor or rely on a "
-                  "pattern/symbol anchor so it fires on relevant edits only")}
-        for e in per_scar
-        if total > ADVISORY_MIN_TOTAL and e["count"] / total > ADVISORY_SHARE
-    ]
+    per_scar, last_fired = agg["per_scar"], agg["last_fired"]
+    findings = _repo_findings(agg, store)
+    most_fired, never_fired = findings["most_fired"], findings["never_fired"]
 
     data = {
         "repo": repo_key,
-        "total_firings": total,
+        "total_firings": agg["total"],
         "per_scar": per_scar,
         "most_fired": most_fired,
         "last_fired": last_fired,
@@ -3698,7 +3764,7 @@ def _cmd_stats(args) -> int:
         "compliance": _compliance_block([(repo_key, agg)]),
         "violation_origin": _origin_block({repo_key: scoped}, duplicates),
         "holdout": _holdout_block(studies, [repo_key], prereg_digest),
-        "advisories": advisories,
+        "advisories": findings["advisories"],
         "rollup": _rollup_block(rolled, [repo_key], bounds),
     }
     if window is not None:
@@ -3710,10 +3776,7 @@ def _cmd_stats(args) -> int:
             "scar stats: {} firing(s) recorded for {} ({})",
             data['total_firings'], repo_key, log_path))
         for e in per_scar:
-            line = f"  #{e['id']}: {e['count']} fire(s)"
-            if note := _violation_note(e):
-                line += f", {note}"
-            output.say(line)
+            output.say(output.fmt("  {}", _per_scar_line(e)))
         if most_fired is not None:
             output.say(output.fmt("  most-fired: #{}", most_fired))
         if last_fired:
@@ -3728,9 +3791,7 @@ def _cmd_stats(args) -> int:
         if _wants_tripwire_note(per_scar):
             output.say(output.fmt("  {}", NOT_MEASURABLE_NOTE))
         for adv in data["advisories"]:
-            output.say(output.fmt(
-                "  advisory: #{} = {}% of firings, {}",
-                adv['id'], int(adv['share'] * 100), adv['note']))
+            output.say(output.fmt("  {}", _advisory_line(adv)))
         output.say(output.fmt("  {}", RETRIEVAL_FLOOR_NOTE))
         output.say("  note: firing + violation counts, whether the agent honored an "
               "injected scar is unobservable from inside the hook")
@@ -3781,10 +3842,7 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
         for g in groups:
             output.say(output.fmt("  {}: {} firing(s)", g['repo'], g['total_firings']))
             for e in g["per_scar"]:
-                line = f"    #{e['id']}: {e['count']} fire(s)"
-                if note := _violation_note(e):
-                    line += f", {note}"
-                output.say(line)
+                output.say(output.fmt("    {}", _per_scar_line(e)))
             for line in _health_lines(g):
                 output.say(output.fmt("    {}", line))
             for line in _stage_lines(g, _observed_violations(g["compliance"]),
@@ -3810,6 +3868,12 @@ def _resolve_repo_key(path_text: str) -> str:
     return str(store.root) if store is not None else str(p)
 
 
+def _store_at(repo_key: str) -> ScarStore | None:
+    """The store whose root is this key. An enclosing store is another repo."""
+    store = ScarStore.discover(Path(repo_key))
+    return store if store is not None and str(store.root) == repo_key else None
+
+
 def _stats_repo_set(records: list[dict], log_path: Path, args,
                     window: dict | None = None, *,
                     studies: dict, duplicates: dict[tuple, list[dict]] | None = None,
@@ -3818,10 +3882,10 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
     """Repository-set scope (#373): `--repo PATH` (repeatable). Records are
     filtered to the set BEFORE any metric runs, the same way the window is, so
     the compliance block is computed by the code that computes it for one repo.
-    Each repo is aggregated on its own and the compliance counts are pooled by
-    `_compliance_block`; scar ids are never merged across repos, so the
-    per-repo stage fields do not appear in this view (use the default scope or
-    --all-repos for those)."""
+    Each repo is aggregated on its own, by the code the other views use. Counts
+    are then pooled (`_pool_stages`, `_compliance_block`); scar ids are never
+    merged across repos, so every `per_scar` entry names its repo, and
+    `per_repo` holds what only means something inside one repo (#568)."""
     keys = sorted({_resolve_repo_key(t) for t in args.repo})
     selected = set(keys)
     by_repo: dict[str, list[dict]] = {k: [] for k in keys}
@@ -3833,12 +3897,22 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
                                     rolled.repos.get(k) if bounds is None else None))
              for k in keys]
     last = [a["last_fired"] for _k, a in parts if a["last_fired"]]
+    last_fired = max(last) if last else None
+    per_scar = sorted(({"repo": k, **e} for k, a in parts for e in a["per_scar"]),
+                      key=lambda e: (-e["count"], e["id"], e["repo"]))
+    per_repo = [{"repo": k, "total_firings": a["total"], "last_fired": a["last_fired"],
+                 **_stage_block(a), **_health_block(a),
+                 **_repo_findings(a, _store_at(k))}
+                for k, a in parts]
     data = {
         "repo": ", ".join(keys),
         "repo_set": True,
         "repos": keys,
         "total_firings": sum(a["total"] for _k, a in parts),
-        "last_fired": max(last) if last else None,
+        "last_fired": last_fired,
+        "per_scar": per_scar,
+        "per_repo": per_repo,
+        **_pool_stages([a for _k, a in parts], last_fired),
         "compliance": _compliance_block(parts),
         "violation_origin": _origin_block(by_repo, duplicates),
         "holdout": _holdout_block(studies, keys, prereg_digest),
@@ -3852,12 +3926,28 @@ def _stats_repo_set(records: list[dict], log_path: Path, args,
         output.say(output.fmt(
             "scar stats: {} firing(s) recorded across {} repo(s) ({})",
             data['total_firings'], len(keys), log_path))
-        for k in keys:
-            output.say(output.fmt("  {}", k))
-        for line in _compliance_lines(data) + _rollup_lines(data, data["total_firings"]):
+        # Scars and health warnings sit under their repo; the stage lines
+        # after them are pooled.
+        for g in per_repo:
+            output.say(output.fmt("  {}", g["repo"]))
+            for e in per_scar:
+                if e["repo"] == g["repo"]:
+                    output.say(output.fmt("    {}", _per_scar_line(e)))
+            if g["never_fired"]:
+                output.say(output.fmt("    never fired: {}",
+                                      ", ".join(f"#{i}" for i in g["never_fired"])))
+            for line in _health_lines(g):
+                output.say(output.fmt("    {}", line))
+            for adv in g["advisories"]:
+                output.say(output.fmt("    {}", _advisory_line(adv)))
+        for line in _stage_lines(data, _observed_violations(data["compliance"]),
+                                 data["total_firings"]):
             output.say(output.fmt("  {}", line))
         output.say("  note: scars are counted per (repo, id); ids are not merged "
               "across repos and rates are computed from pooled counts")
+        if _wants_tripwire_note(per_scar):
+            output.say(output.fmt("  {}", NOT_MEASURABLE_NOTE))
+        output.say(output.fmt("  {}", RETRIEVAL_FLOOR_NOTE))
 
     output.render(data=data, tty=plain, plain=plain)
     return 0

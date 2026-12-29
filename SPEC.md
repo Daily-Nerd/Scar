@@ -340,6 +340,8 @@ load-bearing:
 | `per_scar[].violations` | the entry's `armed_firings` is 0 | No filtered firing of the scar could be judged: none carried a `violation:` tripwire, the rows are too old to say, or the scar was shown only before commands, so nothing could have been observed (#544, #571). |
 
 In each case `null` is a deliberate refusal to report an undefined quantity.
+The `--repo` view can refuse a pooled value that one repository alone would
+report, and adds a nullable `per_repo[].never_fired` (§9.19).
 
 > A consumer that coerces `null` to `0` publishes a confident false number.
 > This is not hypothetical: it is the exact failure that produced a retrieval
@@ -364,7 +366,7 @@ Top-level keys, and the keys of each object inside the listed arrays.
 | `check` | `paths` array of str, `scars` array | `scars[]`: `id`, `type`, `severity`, `confidence`, `status`, `title`, `body` |
 | `sweep` | `files` int (tracked files swept), `skipped` int (tracked files with no readable content: oversized or binary), `scars` int (scars armed on at least one swept file), `hits` array | `hits[]`: `id` int, `type`, `severity`, `title`, `source` (scar file, repo-relative), `path`, `line` int (1-based), `excerpt` |
 | `why` | `path` str, `records` array | `records[]`: `id`, `type`, `status`, `title`, `file`, `body` |
-| `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `rollup` object (additive, §9.18), also on each `--all-repos` group and the `--repo` view. `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count` int, `command_count` int (additive), `armed_firings` int, `armed_unknown` int, `violations` int **or null**, `violations_unmatched` int, `last_fired` str **or null**, `counted_since` str **or null** (additive). `rollup`: `firings`, `left_out`, `left_out_violations`, `unreadable` ints, `counted_since`, `through` str **or null**. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
+| `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `rollup` object (additive, §9.18), also on each `--all-repos` group and the `--repo` view (whose other keys are in §9.19). `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count` int, `command_count` int (additive), `armed_firings` int, `armed_unknown` int, `violations` int **or null**, `violations_unmatched` int, `last_fired` str **or null**, `counted_since` str **or null** (additive). `rollup`: `firings`, `left_out`, `left_out_violations`, `unreadable` ints, `counted_since`, `through` str **or null**. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
 | `gc` | `removed_markers` int, `dropped_firings` int, `dropped_candidate_rows` int (additive), `folded_firings` int, `rollup_unreadable` int, `log_busy` bool (all three additive, §9.18), `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`, `amendment` (bool, additive: the file is an amendment). `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
 | `orphan` | `orphan_detected`, `partial_rot` arrays (list mode). `--apply`: `orphaned` bool, `scar_id` int, `path` str, `reason` str. `--fix-renames`: `fixed`, `skipped`, `refused` arrays | `--fix-renames` `fixed[]`: `scar_id` int, `renamed` object, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `reanchor` | `proposals`, `pattern_diagnostics` arrays (list mode). `--apply`: `fixed`, `skipped`, `refused` arrays | `--apply` `fixed[]`: `anchor_kind`, `dead_anchor`, `proposed_anchor`, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
@@ -379,8 +381,8 @@ Top-level keys, and the keys of each object inside the listed arrays.
 `--dry-run`; `dry_run` echoes back which mode ran. What it keeps of the rows it
 trims is described in §9.18.
 
-Each `stats.per_scar` entry, in the default view and in each `--all-repos`
-group, is computed over the filtered records from the same tallies as
+Each `stats.per_scar` entry, in the default view, in each `--all-repos`
+group and in the `--repo` view, is computed over the filtered records from the same tallies as
 `compliance` (§9.12):
 
 - `count`: firings of the scar. A match withheld by a reminder experiment is not one
@@ -899,10 +901,10 @@ resolve the way the hook stamps a record (the enclosing `.scars/` root, else the
 resolved path). A path with no records is not an error: the block reports zeros
 and nulls. `--repo` and `--all-repos` are mutually exclusive. The output is one
 block with `repo_set: true`, `repos` (the selected repo keys), `total_firings`,
-`last_fired`, `compliance` and `window` when given; the per-repo stage fields
-are not pooled because their ids are not comparable. `F`, `V` and the verdict
-counts are summed and the rate is computed once from the sums; per-repo rates
-are never averaged. `--all-repos` carries one `compliance` block per repo group.
+`last_fired`, `compliance`, the fields of §9.19 and `window` when given. `F`,
+`V` and the verdict counts are summed and the rate is computed once from the
+sums; per-repo rates are never averaged. `--all-repos` carries one `compliance`
+block per repo group.
 
 **`injection_rate` is coverage, not a retrieval rate.** It is the share of
 observed edits where any scar fired. It does not say whether the right scar was
@@ -1247,6 +1249,37 @@ one call appended after gc folded the first is counted again.
 **Older versions of Scar** ignore the row in `stats` counts, so they report the
 rows still in the log. `--all-repos` can list a repo with zero firings, and a
 window counts the row in `excluded_undated`. An older `scar gc` drops it.
+
+### 9.19 A repository set reports per-scar and stage counts
+
+The `--repo` view (§9.12) also carries `per_scar`, every key the default view
+prints about stages and health, and `per_repo` (#568). Each repository is
+aggregated on its own by the code the other views use. Only counts cross
+repositories, never a scar id. With one `--repo` every value equals what
+`scar stats --json` reports inside that repository for the same window.
+
+`per_scar` entries are those of §9.3 plus `repo`. They are sorted by descending
+`count`, then ascending `id`, then `repo`. Scar 19 in one repository and scar 19
+in another are two entries.
+
+`per_repo` has one object per selected repository, in the order of `repos`:
+`repo`, `total_firings`, `last_fired`, `most_fired`, `never_fired`,
+`advisories`, and that repository's own value of every stage and health key.
+
+Each top-level key is pooled in exactly one of these ways:
+
+| Rule | Keys |
+|---|---|
+| Summed | `demotions`, `demotions_path_only`, `demotions_cooldown`, `demotions_reason_unknown`, `census_known`, `census_unknown`, `edits_multi_fire`, `edits_observed`, `command_firings`, `firings_kind_unknown`, `armed_firings`, `armed_unknown`, `violation_evidence_summarized`, `violation_evidence_unknown`, `firings_block_capable`, `firings_advisory`, `firings_block_unknown`, `firings_context_known`, `firings_context_unknown`, `verdicts_expected`, `verdicts_observed`, `verdicts_unresolved`, `verdicts_unplaceable` |
+| Ratio of sums, `null` with no denominator | `cofires_per_edit` (summed census total over `census_known`), `path_only_ratio` (summed path-only matches over the summed census total) |
+| Ratio of sums, or refused | `injection_rate`: `null` unless every repository with an observed edit is logging zero-hit passes. A repository that is not would add edits that all matched (#217) |
+| Refused if any repository refused | `retrieval_misses`: `null` when it is `null` in any repository, so a refusal never counts as 0 |
+| True if true in any repository | `instrument_disconnected`, `posttool_silent`. Recomputing them from sums would let a healthy repository hide a broken one |
+| Recomputed | `all_firings_advisory`, from the summed capability counts. `last_fired_age_days`, from the newest firing in the set, so read `per_repo` to find a repository that has gone quiet |
+| Per repository only, in `per_repo` | `most_fired` (a bare id names no scar across repositories). `never_fired` (ids read from that repository's scar files; `null`, never `[]`, when no store is found at that path). `advisories` (a share of one repository's firings, about an anchor in that repository; pooling would dilute it) |
+
+`window.excluded_undated` and `rollup.unreadable` count rows that cannot be
+placed anywhere in the log, as in the default view. They name no repository.
 
 ## 10. Signed promotion
 
