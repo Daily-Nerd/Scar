@@ -4942,6 +4942,12 @@ def _state_link_notice(args) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """The entry point. A command whose reader of stdout leaves early
+    (``| head``) ends here, quietly, whichever command it is (#551)."""
+    return output.run_until_reader_leaves(lambda: _dispatch(argv))
+
+
+def _dispatch(argv: list[str] | None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     # A global option a command cannot honor is refused, never ignored: the
