@@ -83,19 +83,19 @@ def test_entries_say_what_could_be_judged(repo, log, capsys):
     log(_mixed_rows(repo))
     data = _stats(capsys)
     e = _by_id(data)
-    assert e[1] == {"id": 1, "count": 2, "armed_firings": 1, "armed_unknown": 0,
+    assert e[1] == {"id": 1, "count": 2, "command_count": 0, "armed_firings": 1, "armed_unknown": 0,
                     "violations": 1, "violations_unmatched": 1,
                     "last_fired": "2026-08-02T09:00:00",
                     "counted_since": "2026-08-01T09:00:00"}
-    assert e[2] == {"id": 2, "count": 1, "armed_firings": 0, "armed_unknown": 0,
+    assert e[2] == {"id": 2, "count": 1, "command_count": 0, "armed_firings": 0, "armed_unknown": 0,
                     "violations": None, "violations_unmatched": 1,
                     "last_fired": "2026-08-03T09:00:00",
                     "counted_since": "2026-08-03T09:00:00"}
-    assert e[3] == {"id": 3, "count": 1, "armed_firings": 0, "armed_unknown": 1,
+    assert e[3] == {"id": 3, "count": 1, "command_count": 0, "armed_firings": 0, "armed_unknown": 1,
                     "violations": None, "violations_unmatched": 0,
                     "last_fired": "2026-08-04T09:00:00",
                     "counted_since": "2026-08-04T09:00:00"}
-    assert e[4] == {"id": 4, "count": 0, "armed_firings": 0, "armed_unknown": 0,
+    assert e[4] == {"id": 4, "count": 0, "command_count": 0, "armed_firings": 0, "armed_unknown": 0,
                     "violations": None, "violations_unmatched": 1,
                     "last_fired": None,
                     "counted_since": "2026-08-05T09:00:00"}
@@ -131,7 +131,7 @@ def test_malformed_values_do_not_hide_valid_neighbors(repo, log, capsys):
     ])
     data = _stats(capsys)
     assert _by_id(data)[1] == {
-        "id": 1, "count": 3, "armed_firings": 2, "armed_unknown": 1,
+        "id": 1, "count": 3, "command_count": 0, "armed_firings": 2, "armed_unknown": 1,
         "violations": 1, "violations_unmatched": 1,
         "last_fired": "2026-08-02T09:00:00",
                     "counted_since": "2026-08-01T09:00:00"}

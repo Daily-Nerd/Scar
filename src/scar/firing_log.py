@@ -31,7 +31,7 @@ _TAIL_BLOCK = 64 * 1024
 
 __all__ = ["CANDIDATE_KIND", "append_candidate_activity", "append_record",
            "VIOLATION_ORIGIN_VERSION", "VIOLATION_ORIGINS",
-           "call_identity", "held_out_ids", "holdout_entries",
+           "call_identity", "can_be_judged", "held_out_ids", "holdout_entries",
            "candidate_activity_measured", "candidate_activity_path",
            "read_candidate_activity", "read_firing_log_records", "read_state_lines",
            "NEAR_MISS_KIND", "append_near_miss", "near_miss_path", "read_near_misses",
@@ -216,6 +216,17 @@ def held_out_ids(rec: dict, *, armed_only: bool = False) -> set[int]:
     """Hidden matches never appear in the shown or shown-and-armed lists."""
     return {sid for sid, entry in (holdout_entries(rec) or {}).items()
             if entry and entry["arm"] == "held_out" and (entry["armed"] or not armed_only)}
+
+
+def can_be_judged(rec: dict) -> bool:
+    """Whether a tripwire could ever have been checked against this firing row
+    (#571). THE one rule: every reader of armed firings and expected verdicts
+    asks here. Tripwires run after edits only, so a firing shown before a
+    command cannot be judged, whatever its `armed_ids` (which records that the
+    scar carried a tripwire) or `verdict_expected` say. Only the exact value
+    "command" is excluded: a missing or unrecognised `anchor_kind` is an
+    unknown kind and is treated as before."""
+    return rec.get("anchor_kind") != "command"
 
 
 def call_identity(rec: dict) -> tuple | None:

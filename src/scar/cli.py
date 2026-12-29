@@ -22,8 +22,8 @@ from rich_argparse import RichHelpFormatter
 
 from .disposition import PULL, dispose, render_inputs
 from .firing_log import (
-    VIOLATION_ORIGINS, VIOLATION_ORIGIN_VERSION, call_identity, held_out_ids,
-    holdout_entries, read_firing_log_and_rollups,
+    VIOLATION_ORIGINS, VIOLATION_ORIGIN_VERSION, call_identity, can_be_judged,
+    held_out_ids, holdout_entries, read_firing_log_and_rollups,
 )
 from .holdout_stats import holdout_block as _holdout_block, holdout_deliveries
 from .lint import Finding, _is_redos_prone, lint_text, render_fit_findings
@@ -626,20 +626,35 @@ def _violation_note(entry: dict) -> str:
     violations = entry["violations"]
     parts = []
     if violations is None:
+        commands = entry["command_count"]
+        rest = entry["count"] - commands
         if not entry["count"]:
             why = "no recorded firing"
-        elif not entry["armed_unknown"]:
-            why = "no tripwire when fired"
-        elif entry["armed_unknown"] == entry["count"]:
-            why = "rows too old to say"
+        elif not rest:
+            why = "shown only before commands, tripwires are checked on edits"
         else:
-            why = "no tripwire or rows too old to say"
+            if not entry["armed_unknown"]:
+                why = "no tripwire when fired"
+            elif entry["armed_unknown"] == rest:
+                why = "rows too old to say"
+            else:
+                why = "no tripwire or rows too old to say"
+            if commands:
+                why += f" ({commands} more shown before commands)"
         parts.append(f"violations: not measurable, {why}")
     elif violations:
         parts.append(f"violations: x{violations}")
     if entry["violations_unmatched"]:
         parts.append(f"unmatched violations: x{entry['violations_unmatched']}")
     return "; ".join(parts)
+
+
+def _wants_tripwire_note(entries) -> bool:
+    """Whether the advice to add a tripwire applies to any of these per_scar
+    entries. It cannot help a scar shown only before commands (#571)."""
+    return any(e["violations"] is None
+               and not (e["count"] and e["command_count"] == e["count"])
+               for e in entries)
 
 
 NOT_MEASURABLE_NOTE = (
@@ -679,7 +694,7 @@ def _stats_rich(data: dict) -> None:
     for line in _stage_lines(data, _observed_violations(data["compliance"]),
                              data["total_firings"]):
         output.say(output.plain(line))
-    if any(e["violations"] is None for e in data["per_scar"]):
+    if _wants_tripwire_note(data["per_scar"]):
         output.say(fmt("[dim]{}[/]", NOT_MEASURABLE_NOTE))
     for adv in data.get("advisories", []):
         output.say(fmt("[red]advisory:[/] scar #{} accounts for {}% of firings \u2014 {}",
@@ -713,7 +728,7 @@ def _stats_all_repos_rich(data: dict, log_path: Path) -> None:
             output.say(fmt("  {}", line))
     output.say(fmt("[dim]note: ids are per-repo \u2014 the same number in two repos "
                    "is two different scars[/]"))
-    if any(e["violations"] is None for g in data["repos"] for e in g["per_scar"]):
+    if _wants_tripwire_note(e for g in data["repos"] for e in g["per_scar"]):
         output.say(fmt("[dim]{}[/]", NOT_MEASURABLE_NOTE))
     output.say(fmt("[dim]{}[/]", RETRIEVAL_FLOOR_NOTE))
 
@@ -2924,6 +2939,9 @@ def _stage_lines(block: dict, violations: int, total_firings: int) -> list[str]:
     enforcement = f"enforcement: {violations} violation(s) / {total_firings} firing(s)"
     if armed is not None:
         enforcement += f"; {armed} on violation-armed scar(s)"
+        # Read from per_scar, which gc keeps, so the wording survives a trim.
+        if any(e["command_count"] for e in block.get("per_scar", ())):
+            enforcement += ", command firings not counted"
         if unknown:
             enforcement += f", {unknown} unplaceable (logged before arming was recorded)"
     # #278: what the enforcement number is EVIDENCE of. Zero violations where
@@ -3012,13 +3030,15 @@ _CONTEXT_BYTES_KEY = "context_bytes"
 
 def _per_scar_entries(tally: Tally) -> list[dict]:
     """The per_scar list (#544), from the tallies `compliance` is pooled from.
-    `violations` is None, never 0, when no firing of the scar was armed."""
+    `violations` is None, never 0, when no firing of the scar was armed and
+    could be judged (`can_be_judged`, #571)."""
     entries = []
     for sid in set(tally.counts) | set(tally.armed) | set(tally.violations):
         judged = tally.joined.get(sid, 0)
         entries.append({
             "id": sid,
             "count": tally.counts.get(sid, 0),
+            "command_count": tally.commands.get(sid, 0),
             "armed_firings": tally.armed.get(sid, 0),
             "armed_unknown": tally.unknown.get(sid, 0),
             "violations": judged if tally.armed.get(sid) else None,
@@ -3131,7 +3151,9 @@ def _aggregate_firings(records: list[dict], rolled: Tally | None = None) -> dict
                     census_unknown += 1
             armed = rec.get("armed_ids")
             eid = rec.get("edit_id")
-            if isinstance(armed, list):
+            if not can_be_judged(rec):
+                pass  # #571: no verdict is owed, so neither expected nor unplaceable
+            elif isinstance(armed, list):
                 # A verdict is owed only when something armed actually fired,
                 # AND only when the row was written by a version that could
                 # resolve it. The marker carries the second fact; armed_ids
@@ -3703,7 +3725,7 @@ def _cmd_stats(args) -> int:
         for line in _stage_lines(data, _observed_violations(data["compliance"]),
                                  data["total_firings"]):
             output.say(output.fmt("  {}", line))
-        if any(e["violations"] is None for e in per_scar):
+        if _wants_tripwire_note(per_scar):
             output.say(output.fmt("  {}", NOT_MEASURABLE_NOTE))
         for adv in data["advisories"]:
             output.say(output.fmt(
@@ -3770,7 +3792,7 @@ def _stats_all_repos(records: list[dict], log_path: Path, args,
                 output.say(output.fmt("    {}", line))
         output.say("  note: ids are per-repo, the same number in two repos is "
               "two different scars")
-        if any(e["violations"] is None for g in groups for e in g["per_scar"]):
+        if _wants_tripwire_note(e for g in groups for e in g["per_scar"]):
             output.say(output.fmt("  {}", NOT_MEASURABLE_NOTE))
         output.say(output.fmt("  {}", RETRIEVAL_FLOOR_NOTE))
 

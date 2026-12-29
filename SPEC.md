@@ -337,7 +337,7 @@ load-bearing:
 |---|---|---|
 | `injection_rate` | zero-hit passes are not being logged | Without `SCAR_LOG_ZERO_HITS=1` the log contains only edits that *matched*, so firings/edits is 100% by construction: a flattering number measuring nothing (#217). |
 | `retrieval_misses` | `instrument_disconnected` is `true` | Every violation in such a window has no prior firing *by construction*, so the count measures a broken install, not retrieval (#235, #237). |
-| `per_scar[].violations` | the entry's `armed_firings` is 0 | No filtered firing of the scar carried a `violation:` tripwire, or the rows are too old to say, so nothing could have been judged (#544). |
+| `per_scar[].violations` | the entry's `armed_firings` is 0 | No filtered firing of the scar could be judged: none carried a `violation:` tripwire, the rows are too old to say, or the scar was shown only before commands, so nothing could have been observed (#544, #571). |
 
 In each case `null` is a deliberate refusal to report an undefined quantity.
 
@@ -364,7 +364,7 @@ Top-level keys, and the keys of each object inside the listed arrays.
 | `check` | `paths` array of str, `scars` array | `scars[]`: `id`, `type`, `severity`, `confidence`, `status`, `title`, `body` |
 | `sweep` | `files` int (tracked files swept), `skipped` int (tracked files with no readable content: oversized or binary), `scars` int (scars armed on at least one swept file), `hits` array | `hits[]`: `id` int, `type`, `severity`, `title`, `source` (scar file, repo-relative), `path`, `line` int (1-based), `excerpt` |
 | `why` | `path` str, `records` array | `records[]`: `id`, `type`, `status`, `title`, `file`, `body` |
-| `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `rollup` object (additive, §9.18), also on each `--all-repos` group and the `--repo` view. `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count` int, `armed_firings` int, `armed_unknown` int, `violations` int **or null**, `violations_unmatched` int, `last_fired` str **or null**, `counted_since` str **or null** (additive). `rollup`: `firings`, `left_out`, `left_out_violations`, `unreadable` ints, `counted_since`, `through` str **or null**. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
+| `stats` | `repo` str, `total_firings` int, `per_scar` array, `most_fired` int, `last_fired` str, `never_fired` array of int, `demotions` int, `demotions_path_only` int, `demotions_cooldown` int, `demotions_reason_unknown` int, `census_known` int, `census_unknown` int, `cofires_per_edit` float **or null**, `edits_multi_fire` int, `path_only_ratio` float **or null**, `edits_observed` int, `injection_rate` float **or null**, `retrieval_misses` int **or null**, `instrument_disconnected` bool, `posttool_silent` bool, `last_fired_age_days` int, `armed_firings` int, `armed_unknown` int, `verdicts_expected` int, `verdicts_observed` int, `verdicts_unresolved` int, `verdicts_unplaceable` int, `firings_block_capable` int, `firings_advisory` int, `firings_block_unknown` int, `all_firings_advisory` bool, `firings_context_known` int, `firings_context_unknown` int, `command_firings` int, `firings_kind_unknown` int, `advisories` array, `compliance` object (§9.12). `rollup` object (additive, §9.18), also on each `--all-repos` group and the `--repo` view. `window` object **only when `--since`/`--until` is given** | `per_scar[]`: `id`, `count` int, `command_count` int (additive), `armed_firings` int, `armed_unknown` int, `violations` int **or null**, `violations_unmatched` int, `last_fired` str **or null**, `counted_since` str **or null** (additive). `rollup`: `firings`, `left_out`, `left_out_violations`, `unreadable` ints, `counted_since`, `through` str **or null**. `window`: `since`, `until`, `excluded_undated`. `compliance`: `F`, `V`, `rate`, `violations_unmatched`, `verdicts_expected`, `verdicts_observed`, `verdicts_resolved`, `verdict_completeness`, `top_scar` (`repo`, `id`, `share`, `F`, `V`, `rate`) |
 | `gc` | `removed_markers` int, `dropped_firings` int, `dropped_candidate_rows` int (additive), `folded_firings` int, `rollup_unreadable` int, `log_busy` bool (all three additive, §9.18), `dry_run` bool, `candidates` array, `fp_log` object | `candidates[]`: `name`, `age_days`, `amendment` (bool, additive: the file is an amendment). `fp_log`: `present`, `size`, `lines`, `path` (the state-dir log, #341), `legacy` (`null`, or `path` + `lines` of a leftover `.scars/candidates/fp-log.txt`) |
 | `orphan` | `orphan_detected`, `partial_rot` arrays (list mode). `--apply`: `orphaned` bool, `scar_id` int, `path` str, `reason` str. `--fix-renames`: `fixed`, `skipped`, `refused` arrays | `--fix-renames` `fixed[]`: `scar_id` int, `renamed` object, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
 | `reanchor` | `proposals`, `pattern_diagnostics` arrays (list mode). `--apply`: `fixed`, `skipped`, `refused` arrays | `--apply` `fixed[]`: `anchor_kind`, `dead_anchor`, `proposed_anchor`, `signed` bool. `refused[]`: `scar_id` int, `reason` str, `touch_spent` bool |
@@ -384,8 +384,9 @@ group, is computed over the filtered records from the same tallies as
 `compliance` (§9.12):
 
 - `count`: firings of the scar. A match withheld by a reminder experiment is not one
-- `armed_firings`: firings where the scar was in the row's `armed_ids`. They sum to `compliance.F`
-- `armed_unknown`: firings on rows that predate `armed_ids`, or carry an unreadable one. They sum to `armed_unknown`
+- `command_count`: the part of `count` shown before a command (`anchor_kind: "command"`), which can never be judged. Unlike the top-level `command_firings`, which counts rows still in the log, it counts scar firings and includes the gc rollup
+- `armed_firings`: firings that could be judged and where the scar was in the row's `armed_ids`. They sum to `compliance.F`
+- `armed_unknown`: firings that could be judged, on rows that predate `armed_ids` or carry an unreadable one. They sum to `armed_unknown`
 - `violations`: violations that count toward `compliance.V`, and they sum to it. **`null` when `armed_firings` is 0, never 0**
 - `violations_unmatched`: observed violations of the scar with no earlier armed firing on that target. They sum to `compliance.violations_unmatched`
 - `last_fired`: `ts` of the newest filtered firing; `null` when there is none, as for a scar that only has a violation
@@ -437,6 +438,26 @@ the log alone. The procedure is documented beside the one published number
 that depends on it (the methodology page), and `armed_unknown` names exactly
 the rows it applies to.
 
+**Which firings can be judged** (#571). Tripwires are checked after edits only.
+A row with `anchor_kind: "command"` was shown before a command, so nothing could
+have been observed: it never counts toward `armed_firings`, `armed_unknown`,
+`compliance.F`, `verdicts_expected`, `verdicts_unresolved` or
+`verdicts_unplaceable`, whatever its `armed_ids` or `verdict_expected` say. It
+still counts in `count`, `total_firings`, `command_firings` and
+`command_count`. Its `armed_ids` keeps recording that the scar carried a
+tripwire, and new command rows write `verdict_expected: false`. Only the exact
+value `"command"` is excluded: a row with a missing or unrecognised
+`anchor_kind` is treated as before, because its kind is unknown. A command row
+without `armed_ids` is not `armed_unknown` either, since knowing whether the
+scar was armed would not make it judgeable.
+
+The rule applies when the log is read, so rows already written are covered.
+`F` and the rate can therefore move for a log that holds command firings: `F`
+drops by the armed command firings, so a rate with `V` above 0 goes up, and `F`
+reaching 0 makes the rate `null`. Verdict figures lose the verdicts that could
+never arrive. The reminder experiment counts of §9.17 are not changed by this
+rule: they join a violation by session, not by the firing.
+
 **Candidate activity** (additive, not part of the guaranteed set).
 
 `status --json` and `lint --json` carry an additive `candidate_activity` array: one object per pending candidate (status `candidate`; amendments, archived and unreadable files are not listed), zero included. Keys:
@@ -482,7 +503,7 @@ Both flags are one-directional, exactly like the rest of this section. They can
 show an instrument is broken. Neither certifies one healthy: observing a verdict
 withdraws the alarm and claims nothing further.
 
-`verdicts_unplaceable` counts armed firings that can be neither resolved nor
+`verdicts_unplaceable` counts armed firings shown before an edit, or of unknown kind, that can be neither resolved nor
 called unresolved, because the row predates the mechanism or carries no
 `edit_id` to join on. Same rule as `armed_unknown`: never folded into either
 side.
@@ -762,9 +783,10 @@ from **both** sides, the same way `armed_unknown` and
 therefore reports `edits_observed: 0` and `injection_rate: null`: refused,
 per §9.2, not a rate over an empty denominator.
 
-Per-scar counts are unaffected. A scar that fired on a command fired, and
-`counts`, `per_scar` and `total_firings` include it. Only the edit-scoped
-denominators changed.
+Per-scar firing counts are unaffected. A scar that fired on a command fired, and
+`counts`, `per_scar` and `total_firings` include it. Command rows are also left
+out of the armed denominator and the verdict figures (§9.3, "Which firings can
+be judged").
 
 `instrument_disconnected` also stays unaffected: it asks whether the precheck
 hook recorded **anything**, so command rows and kind-unknown rows answer it
@@ -846,7 +868,7 @@ The keys are additive; no existing key changed.
 
 | Key | Meaning |
 |---|---|
-| `F` | Armed firings: the sum of `armed_ids` over the filtered rows (same count as `armed_firings`) |
+| `F` | Armed firings: the sum of `armed_ids` over the filtered rows that can be judged, so never a command row (§9.3; same count as `armed_firings`) |
 | `V` | Violations that followed an armed firing (definition below) |
 | `rate` | `V / F`, rounded to 3 places; **`null` when `F` is 0, never 0** |
 | `violations_unmatched` | Violations excluded from `V` because no earlier armed firing of that scar on that target is in the filtered records. Retrieval misses, reported apart, never dropped |
@@ -1115,15 +1137,15 @@ indicating whether a selected rule carried a violation pattern. The map adds
 no raw session id, command or source. An empty map means no experiment
 applied. An absent map leaves the group unknown. Withheld ids stay out of
 `scar_ids`, `armed_ids`, `matched_by`, demotions and `count`. A withheld-only
-row has `verdict_expected: false`. The pre-cap `matched` census still records
+row has `verdict_expected: false`, as does every command row. The pre-cap `matched` census still records
 the match. A subsequent violation can have an origin under §9.16.
 
 An edit with every match withheld contributes one observed edit and zero
 showings. It cannot establish that zero-hit logging is on. With one shown
 edit, one withheld edit and a true zero-hit edit, `injection_rate` is 1/3.
 Without a true zero-hit row it stays null. `command_firings` counts command
-rows, including a withheld one. `compliance.F` still counts shown armed
-firings. The target-based definition of `compliance.V` in §9.12 is unchanged.
+rows, including a withheld one. `compliance.F` counts shown armed firings that
+can be judged (§9.3). The target-based definition of `compliance.V` in §9.12 is unchanged.
 With no earlier showing on the target, a violation after withholding can
 increase `retrieval_misses` even though the matcher found the rule.
 
@@ -1186,7 +1208,7 @@ A rollup row is a closed set of fields:
 | `counted_since`, `through` | oldest and newest dated row folded, or `null` |
 | `undated_rows` | folded rows no window can place |
 | `last_fired` | newest folded firing, or `null` |
-| `scars` | by id: `count`, `undated`, `armed_firings`, `armed_unknown`, `violations`, `violations_unmatched`, `counted_since`, `last_fired` |
+| `scars` | by id: `count`, `command_count`, `undated`, `armed_firings`, `armed_unknown`, `violations`, `violations_unmatched`, `counted_since`, `last_fired` |
 | `targets` | target path, then scar id: `[first firing, first armed firing]`, each a `ts` or `null`. A violation still in the log joins to these |
 | `seen` | SHA-256 of the identity of a folded tool call whose second delivery (#250) is still in the log, so it is not counted again |
 
