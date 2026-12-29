@@ -95,9 +95,12 @@ class _Stdout:
         """Point the dead descriptor at devnull: what is still buffered is
         flushed again at interpreter shutdown, which would complain."""
         try:
+            stdout_fd = self._stream.fileno()  # first: it is what can be missing
             devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, self._stream.fileno())
-            os.close(devnull)
+            try:
+                os.dup2(devnull, stdout_fd)
+            finally:
+                os.close(devnull)
         except (AttributeError, OSError, ValueError):
             pass  # no real descriptor behind it
 

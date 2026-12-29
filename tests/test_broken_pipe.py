@@ -5,6 +5,7 @@ the edges of a process: a write into a closed pipe, and the flush the
 interpreter does at shutdown. HOME and SCAR_STATE_DIR are temp directories.
 """
 
+import io
 import json
 import os
 import subprocess
@@ -110,3 +111,44 @@ def test_an_in_process_caller_gets_its_stdout_back(tmp_path, monkeypatch, capsys
     assert sys.stdout is before
     assert "1 repo(s)" in capsys.readouterr().out
     assert output.bound() is None
+
+
+# --- The same handling, called directly ------------------------------------------
+
+
+@pytest.mark.parametrize("command", [
+    lambda: print("x"),
+    lambda: sys.stdout.writelines(["x\n"]),
+    lambda: sys.stdout.buffer.write(b"x"),
+    lambda: (print("x"), sys.exit(0)),
+], ids=["print", "writelines", "buffer", "sys-exit"])
+def test_every_way_to_write_marks_the_closed_reader(monkeypatch, command):
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    stream = open(write_end, "w")
+    monkeypatch.setattr(sys, "stdout", stream)
+    assert output.run_until_reader_leaves(command) == CLOSED
+    assert sys.stdout is stream
+    stream.close()  # flushes what is still buffered: devnull takes it, no error
+
+
+def _next_free_descriptor():
+    fd = os.open(os.devnull, os.O_RDONLY)
+    os.close(fd)
+    return fd
+
+
+def test_a_stdout_with_no_descriptor_is_handled_and_leaks_none(monkeypatch):
+    class NoReader(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr(sys, "stdout", NoReader())
+    before = _next_free_descriptor()
+    assert output.run_until_reader_leaves(lambda: print("x")) == CLOSED
+    assert _next_free_descriptor() == before
+
+
+def test_a_process_with_no_stdout_keeps_the_command_status(monkeypatch):
+    monkeypatch.setattr(sys, "stdout", None)
+    assert output.run_until_reader_leaves(lambda: 3) == 3
