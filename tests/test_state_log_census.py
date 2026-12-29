@@ -66,6 +66,10 @@ OWNER_CALLERS = {
     ("firing_log.py", "read_near_misses"): "parses the near-miss file, per line",
     ("gc.py", "truncate_firing_log"): "keeps the last N byte lines, rewrites unchanged",
     ("gc.py", "_count_lines"): "counts byte lines",
+    ("gc.py", "compact_firing_log"):
+        "hands byte lines to tally.fold, which parses per line; kept lines go back unchanged",
+    ("firing_log.py", "read_firing_log_and_rollups"):
+        "parses the firing log per line, rollup rows apart",
     ("hooks.py", "_read_log_rows"): "hook logs: per-line decode with replacement",
     ("hooks.py", "_append_capped_row"): "hook logs: halving, per-line decode with replacement",
 }

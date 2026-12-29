@@ -24,6 +24,7 @@ from pathlib import Path
 from .atomic import atomic_write_text
 from .firing_log import read_state_lines
 from .store import ScarStore
+from .tally import Folded, fold
 
 MARKER_GLOB = "drafted-*"
 SECONDS_PER_DAY = 86400
@@ -69,9 +70,10 @@ def truncate_firing_log(path: Path, max_entries: int, *, dry_run: bool = False) 
     is part of that row, not a line break.
 
     Atomic: the replacement goes through ``atomic_write_text`` (temp file in
-    the same directory, then ``os.replace``), so a concurrent precheck append
-    (hooks.py's fail-open ``_log_firing``) can never observe, or cause, a
-    partially-written log, and no temp file lingers next to the real log.
+    the same directory, then ``os.replace``), so a reader never observes a
+    partially-written file and no temp file lingers. A row appended between
+    the read and the replace is lost. The firing log goes through
+    ``compact_firing_log``, which also keeps the counts.
     """
     if not path.exists():
         return 0
@@ -87,6 +89,41 @@ def truncate_firing_log(path: Path, max_entries: int, *, dry_run: bool = False) 
     text = b"\n".join(keep).decode("utf-8", "surrogateescape") + "\n" if keep else ""
     atomic_write_text(path, text, errors="surrogateescape")
     return dropped
+
+
+_ATTEMPTS = 5
+
+
+def compact_firing_log(path: Path, max_entries: int, *,
+                       dry_run: bool = False) -> tuple[Folded, bool]:
+    """Trim the firing log as ``truncate_firing_log`` does, but first fold the
+    dropped rows into the rollup rows at its head (#544, ``tally.fold``). Rows
+    and rollup land in one atomic replace, so a crash leaves a firing counted
+    exactly once.
+
+    Hooks append without a lock. If the file changed between the read and the
+    swap, the pass starts again; a row appended between that last check and the
+    swap is still lost. Returns (outcome, busy): busy means the file never held
+    still and nothing was written."""
+    def stamp() -> tuple[int, int, int]:
+        st = path.stat()
+        return st.st_ino, st.st_size, st.st_mtime_ns
+
+    for _ in range(_ATTEMPTS):
+        if not path.exists():
+            break
+        before = stamp()
+        folded = fold(read_state_lines(path), max_entries)
+        if folded.lines is None or dry_run:
+            return folded, False
+        text = b"".join(line + b"\n" for line in folded.lines)
+        if atomic_write_text(path, text.decode("utf-8", "surrogateescape"),
+                             errors="surrogateescape",
+                             only_if=lambda: stamp() == before):
+            return folded, False
+    else:
+        return Folded(None, 0, 0, 0), True
+    return Folded(None, 0, 0, 0), False
 
 
 def candidate_ages(store: ScarStore) -> list[dict]:

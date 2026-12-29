@@ -407,7 +407,9 @@ def test_gc_truncates_the_candidate_file_apart_from_the_firing_log(store, capsys
     assert out["dropped_firings"] == 2
     kept = candidate_activity_path().read_text().splitlines()
     assert len(kept) == 3 and json.loads(kept[-1])["ts"].endswith(":07")
-    assert fl.read_text().splitlines() == before.splitlines()[-3:]
+    head, *rows = fl.read_text().splitlines()
+    assert json.loads(head)["kind"] == "rollup"  # the trimmed counts (#544)
+    assert rows == before.splitlines()[-3:]
 
 
 def test_gc_dry_run_leaves_the_candidate_file_alone(store, capsys):
