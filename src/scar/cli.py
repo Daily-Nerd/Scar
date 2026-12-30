@@ -2819,22 +2819,53 @@ def _filter_window(records: list[dict], lo, hi) -> tuple[list[dict], int]:
     return kept, undated
 
 
+class _OrderedKeySet(frozenset):
+    """A frozenset whose iteration follows its definition tuple (#552)."""
+
+    _order: tuple[str, ...]
+
+    def __new__(cls, keys: tuple[str, ...]) -> _OrderedKeySet:
+        if len(keys) != len(set(keys)):
+            raise ValueError("duplicate key in _OrderedKeySet")
+        self = super().__new__(cls, keys)
+        self._order = keys
+        return self
+
+    def __iter__(self):
+        return iter(self._order)
+
+
 # The measurement stages (#214). ONE definition, so a new stage or a new
 # surface cannot silently reach only some of them, that has now happened
 # twice (#225 Rich, #227 --all-repos). tests/test_cli.py asserts every stats
-# surface exposes exactly these keys.
-STAGE_KEYS = frozenset({"retrieval_misses", "demotions",
-                        "demotions_path_only", "demotions_cooldown",
-                        "demotions_reason_unknown",
-                        "census_known", "census_unknown", "cofires_per_edit",
-                        "edits_multi_fire", "path_only_ratio",
-                        "edits_observed", "injection_rate",
-                        "command_firings", "firings_kind_unknown",
-                        "armed_firings", "armed_unknown",
-                        "violation_evidence_summarized", "violation_evidence_unknown",
-                        "firings_block_capable", "firings_advisory",
-                        "firings_block_unknown", "all_firings_advisory",
-                        "firings_context_known", "firings_context_unknown"})
+# surface exposes exactly these keys. Ordered as documented in SPEC.md (§9)
+# so `scar stats --json` is byte-identical across PYTHONHASHSEED runs (#552).
+STAGE_KEYS = _OrderedKeySet((
+    "demotions",
+    "demotions_path_only",
+    "demotions_cooldown",
+    "demotions_reason_unknown",
+    "census_known",
+    "census_unknown",
+    "cofires_per_edit",
+    "edits_multi_fire",
+    "path_only_ratio",
+    "edits_observed",
+    "injection_rate",
+    "retrieval_misses",
+    "armed_firings",
+    "armed_unknown",
+    "violation_evidence_summarized",
+    "violation_evidence_unknown",
+    "firings_block_capable",
+    "firings_advisory",
+    "firings_block_unknown",
+    "all_firings_advisory",
+    "firings_context_known",
+    "firings_context_unknown",
+    "command_firings",
+    "firings_kind_unknown",
+))
 
 
 def _stage_block(agg: dict) -> dict:
@@ -2845,10 +2876,15 @@ def _stage_block(agg: dict) -> dict:
 # Instrument health (#237). Separate from STAGE_KEYS on purpose: the stages
 # are measurements, these say whether the measurements can be believed at
 # all. Same parity discipline, one definition, every surface.
-HEALTH_KEYS = frozenset({"instrument_disconnected", "last_fired_age_days",
-                         "posttool_silent", "verdicts_expected",
-                         "verdicts_observed", "verdicts_unresolved",
-                         "verdicts_unplaceable"})
+HEALTH_KEYS = _OrderedKeySet((
+    "instrument_disconnected",
+    "posttool_silent",
+    "last_fired_age_days",
+    "verdicts_expected",
+    "verdicts_observed",
+    "verdicts_unresolved",
+    "verdicts_unplaceable",
+))
 
 
 def _health_block(agg: dict) -> dict:
@@ -2904,7 +2940,7 @@ def _pool_stages(aggs: list[dict], last_fired: str | None) -> dict:
     logged = all(a["rate_parts"]["zero_hit_edits"] for a in aggs if a["edits_observed"])
     pooled.update(_stage_ratios(pooled, parts, zero_hits_logged=logged))
     pooled["last_fired_age_days"] = clock.age_in_days(last_fired)
-    return pooled
+    return {**_stage_block(pooled), **_health_block(pooled)}
 
 
 INSTRUMENT_WARNING = (
