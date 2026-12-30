@@ -3957,6 +3957,50 @@ def test_every_stats_surface_exposes_the_same_stage_keys(repo, capsys, monkeypat
         assert STAGE_KEYS <= g.keys(), (g["repo"], STAGE_KEYS - g.keys())
 
 
+def test_stats_json_field_order_is_deterministic_across_hash_seeds(repo):
+    """`scar stats --json` (default, --all-repos, and --repo) must produce
+    byte-identical output across different PYTHONHASHSEED values (#552)."""
+    import os
+    import subprocess
+    import sys
+
+    from scar.cli import HEALTH_KEYS, STAGE_KEYS
+
+    init_scars(repo)
+    (repo / ".scars" / "0001-a.deadend.md").write_text(_active_scar(1, "Scar one"))
+    state_dir = repo / "state"
+    _write_firing_log(state_dir, [
+        {"ts": "2026-06-10T10:00:00", "repo": str(repo), "target": "src/a.py",
+         "scar_ids": [1], "count": 1, "demoted_ids": [2], "anchor_kind": "edit"},
+    ])
+
+    def run_stats(seed: str, *extra_args: str) -> bytes:
+        env = {
+            **os.environ,
+            "PYTHONHASHSEED": seed,
+            "SCAR_STATE_DIR": str(state_dir),
+            "TZ": "UTC",
+        }
+        proc = subprocess.run(
+            [sys.executable, "-m", "scar.cli", "stats", *extra_args, "--json"],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            check=True,
+        )
+        return proc.stdout
+
+    expected_order = [*STAGE_KEYS, *HEALTH_KEYS]
+    for extra in ((), ("--all-repos",), ("--repo", str(repo))):
+        out_seed_1 = run_stats("1", *extra)
+        out_seed_2 = run_stats("2", *extra)
+        assert out_seed_1 == out_seed_2
+        parsed = json.loads(out_seed_1.decode("utf-8"))
+        block = parsed["repos"][0] if extra == ("--all-repos",) else parsed
+        present = [k for k in block if k in (STAGE_KEYS | HEALTH_KEYS)]
+        assert present == expected_order
+
+
 def test_stats_reports_injection_rate_when_zero_hit_records_exist(
         repo, capsys, monkeypatch):
     """With zero-hit passes logged, 'edits the hook saw' becomes a real
